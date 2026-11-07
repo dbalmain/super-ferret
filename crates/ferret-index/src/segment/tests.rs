@@ -573,6 +573,78 @@ fn mutation_fuzz_long() {
     mutation_fuzz(iterations);
 }
 
+// ── diagnostic sweep ──
+
+/// Recomputes every checksum of a codec 1 segment after a test edits it, so
+/// only [`Segment::verify`]'s decoding checks can find the edit.
+fn reseal(bytes: &mut [u8]) {
+    let entry = |i: usize| FIELDS + i * TABLE_ENTRY;
+    let extent = |bytes: &[u8], i: usize| {
+        let at = entry(i);
+        (u64_at(bytes, at) as usize, u64_at(bytes, at + 8) as usize)
+    };
+    let (sums_at, _) = extent(bytes, 3);
+    let mut sums = Vec::new();
+    for i in 0..2 {
+        let (offset, len) = extent(bytes, i);
+        let own: Vec<u8> = bytes[offset..offset + len]
+            .chunks(CHUNK)
+            .flat_map(checksum)
+            .collect();
+        bytes[entry(i) + 16..entry(i) + 32].copy_from_slice(&checksum(&own));
+        sums.extend(own);
+    }
+    bytes[sums_at..sums_at + sums.len()].copy_from_slice(&sums);
+    bytes[entry(3) + 16..entry(3) + 32].copy_from_slice(&checksum(&sums));
+    let digest = checksum(&bytes[..HEAD - 16]);
+    bytes[HEAD - 16..HEAD].copy_from_slice(&digest);
+}
+
+#[test]
+fn verify_sweeps_a_healthy_segment() {
+    let (bytes, _) = fuzz_segment();
+    let segment = Segment::open(&bytes[..]).unwrap();
+    assert!(segment.verify().unwrap() > 2 * CHUNK as u64);
+}
+
+/// A dictionary df larger than its list holds sends intpack's decoder past
+/// the list's bytes; under valid checksums only the sweep can say so, and
+/// it must say so as an error rather than a panic.
+#[test]
+fn verify_reports_a_list_its_dictionary_miscounts() {
+    let terms = Terms::from([(b"a".to_vec(), vec![100, 101])]);
+    let (mut bytes, _) = write(100, 3099, &terms);
+    // Block 0's entry 0 carries no term bytes: its first byte is vbyte df.
+    assert_eq!(bytes[HEAD], 2);
+    bytes[HEAD] = 127;
+    reseal(&mut bytes);
+    let segment = Segment::open(&bytes[..]).unwrap();
+    assert!(matches!(
+        segment.verify(),
+        Err(ReadError::Corrupt(Section::Postings))
+    ));
+}
+
+/// Relative ids beyond the segment's span must fail before the rebase: here
+/// every id wraps past `u32::MAX` to below `first`, ascending and under
+/// `last`, which the old after-rebase check (ascending, `<= last`) passed.
+#[test]
+fn verify_reports_relative_ids_that_wrap_into_range() {
+    let terms = Terms::from([(b"a".to_vec(), vec![3_500_000_000, 3_600_000_000])]);
+    let (mut bytes, _) = write(0, 3_600_000_000, &terms);
+    let (first, last) = (1_000_000_000u32, 1_000_000_010u32);
+    let rebased = [3_500_000_000u32, 3_600_000_000].map(|doc| doc.wrapping_add(first));
+    assert!(rebased[0] < rebased[1] && rebased[1] < first);
+    bytes[24..28].copy_from_slice(&first.to_le_bytes());
+    bytes[28..32].copy_from_slice(&last.to_le_bytes());
+    reseal(&mut bytes);
+    let segment = Segment::open(&bytes[..]).unwrap();
+    assert!(matches!(
+        segment.verify(),
+        Err(ReadError::Corrupt(Section::Postings))
+    ));
+}
+
 /// Every one- and two-byte term hashes apart, spread over the low bits a
 /// table indexes by and the high seven it tags slots with: a hash that
 /// dropped a short term's tail, or mixed weakly, would still invert

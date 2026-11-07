@@ -8171,6 +8171,13 @@ release build with a 50k-file, 20 MB fixture index: fast under 10 ms, full
 singly, fails `--full`; the fast tier catches the head, block index and sums
 and leaves the chunked payload to `--full`. `Segment::verify` is the one new
 sweep: every chunk against its sum, then every term, list and record decoded.
+It checks each list's df and relative ids before rebasing, and reports as
+corruption a checksummed list that intpack's decoder would panic on. The
+scoped policy pass runs both the crawl and grep loaders (grep follows a
+symlinked `.git`), and a catalogued directory that no longer opens is a
+warning naming how many directories below it went uninspected. The log is
+read one line at a time; lines over 1 MiB are counted, not parsed. A missing
+root is an error.
 
 > Dave (2026-11-07, in chat): Accept D141 as recommended, go ahead.
 

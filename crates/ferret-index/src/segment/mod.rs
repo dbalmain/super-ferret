@@ -52,8 +52,9 @@
 //! that reaches the damage, never a panic: intpack's decoders index their
 //! input unchecked, and only checksummed bytes reach them. A file crafted
 //! with valid checksums and an inconsistent list could still panic inside
-//! intpack; that is outside the contract, as for the catalog's packed
-//! columns.
+//! intpack on a query; that is outside the contract, as for the catalog's
+//! packed columns. [`Segment::verify`], the diagnostic sweep, reports such
+//! a list as corrupt instead.
 //!
 //! **Dictionary codec 2: fingerprints (S3 D65 H).** The same dictionary,
 //! except that a term with df = 1 is not in it: its one occurrence is a

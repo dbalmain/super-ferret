@@ -2,8 +2,9 @@
 //! complete lines and the ignore inputs of catalogued directories. It still
 //! reads no source-file content and discovers no uncatalogued directory.
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -15,6 +16,7 @@ use ferret_policy::{Config, DirRules};
 
 use super::{Report, Severity};
 use crate::cli::Context;
+use crate::protocol::{MAX_LINE_BYTES, Value, parse_object};
 
 /// Findings per check before the rest are only counted.
 const SHOWN: usize = 50;
@@ -23,7 +25,6 @@ pub(super) fn check(
     context: &Context,
     catalog: Option<&Catalog>,
     content: Option<&View>,
-    global: Option<&str>,
     report: &mut Report,
 ) {
     match content {
@@ -53,7 +54,7 @@ pub(super) fn check(
         ),
     }
     match catalog {
-        Some(catalog) => scoped(catalog, global, report),
+        Some(catalog) => scoped(catalog, report),
         None => report.finding(
             "policy.scoped",
             Severity::Info,
@@ -79,8 +80,19 @@ fn payload(dir: &Path, view: &View, report: &mut Report) {
         );
     let mut failed = 0;
     let mut swept = 0;
-    for (segment, name) in view.segments().iter().chain(view.trigrams()).zip(names) {
-        match segment.verify() {
+    // `verify` catches intpack's panic on a list its dictionary miscounts and
+    // returns it as corruption; keep the default hook from also printing it.
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let verified: Vec<_> = view
+        .segments()
+        .iter()
+        .chain(view.trigrams())
+        .map(|segment| segment.verify())
+        .collect();
+    std::panic::set_hook(hook);
+    for (result, name) in verified.into_iter().zip(names) {
+        match result {
             Ok(bytes) => swept += bytes,
             Err(error) => {
                 failed += 1;
@@ -110,6 +122,16 @@ fn payload(dir: &Path, view: &View, report: &mut Report) {
 }
 
 fn history(path: &Path, report: &mut Report) {
+    let failed = |report: &mut Report, error: std::io::Error| {
+        report.finding(
+            "query_log.history",
+            Severity::Warning,
+            "failed",
+            Some(path),
+            error.to_string(),
+            "restore log access/type; no query text was printed",
+        );
+    };
     let file = match crate::config_file::open_read(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -123,57 +145,67 @@ fn history(path: &Path, report: &mut Report) {
             );
             return;
         }
-        Err(error) => {
-            report.finding(
-                "query_log.history",
-                Severity::Warning,
-                "failed",
-                Some(path),
-                error.to_string(),
-                "restore log access/type; no query text was read",
-            );
-            return;
-        }
+        Err(error) => return failed(report, error),
     };
     // Capture the length first: an append racing this read is not examined.
-    let captured = file.metadata().map_or(0, |meta| meta.len());
-    let mut bytes = Vec::new();
-    if let Err(error) = file.take(captured).read_to_end(&mut bytes) {
-        report.finding(
-            "query_log.history",
-            Severity::Warning,
-            "failed",
-            Some(path),
-            error.to_string(),
-            "restore log access; no query text was read",
-        );
-        return;
+    let captured = match file.metadata() {
+        Ok(meta) => meta.len(),
+        Err(error) => return failed(report, error),
+    };
+    let mut reader = BufReader::new(file.take(captured));
+    let mut tally = Tally::default();
+    // One line at a time, held only up to the parser's own limit.
+    let (mut line, mut oversized, mut fragment) = (Vec::new(), false, 0u64);
+    loop {
+        let buffer = match reader.fill_buf() {
+            Ok([]) => break,
+            Ok(buffer) => buffer,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return failed(report, error),
+        };
+        let newline = buffer.iter().position(|&b| b == b'\n');
+        let piece = &buffer[..newline.unwrap_or(buffer.len())];
+        oversized |= line.len() + piece.len() > MAX_LINE_BYTES;
+        if oversized {
+            line.clear();
+        } else {
+            line.extend_from_slice(piece);
+        }
+        fragment += piece.len() as u64;
+        let used = newline.map_or(piece.len(), |at| at + 1);
+        reader.consume(used);
+        if newline.is_some() {
+            tally.line(&line, oversized);
+            (oversized, fragment) = (false, 0);
+            line.clear();
+        }
     }
-    report.bytes += bytes.len() as u64;
-    // A trailing line without its newline may be an append in flight.
-    let end = bytes
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .map_or(0, |at| at + 1);
-    let (mut lines, mut malformed) = (0u64, 0u64);
-    for line in bytes[..end].split_inclusive(|&b| b == b'\n') {
-        let line = &line[..line.len() - 1];
-        lines += 1;
-        let valid = crate::protocol::parse_object(line)
-            .is_some_and(|value| value.field("v").and_then(|v| v.number()).is_some());
-        malformed += u64::from(!valid);
-    }
+    report.bytes += captured;
+    let Tally {
+        lines,
+        malformed,
+        unsupported,
+        oversized,
+    } = tally;
+    let warn = malformed > 0 || unsupported > 0;
     report.finding(
         "query_log.history",
-        if malformed > 0 {
+        if warn {
             Severity::Warning
         } else {
             Severity::Info
         },
         "observed",
         Some(path),
-        format!("{lines} complete lines, {malformed} malformed; line contents are never printed"),
-        if malformed > 0 {
+        format!(
+            "{lines} complete lines in {captured} bytes: {malformed} malformed or missing the \
+             v{} envelope, {unsupported} of another version, {oversized} over \
+             {MAX_LINE_BYTES} bytes left unparsed; a {fragment}-byte trailing fragment \
+             (an append in flight, or a torn write) is unchecked; line contents are never \
+             printed",
+            crate::log::VERSION
+        ),
+        if warn {
             "malformed lines only lose their own records; move the log aside to start afresh"
         } else {
             ""
@@ -181,54 +213,115 @@ fn history(path: &Path, report: &mut Report) {
     );
 }
 
-/// Loads each catalogued directory's ignore inputs with the crawler's loader,
-/// parents first, and reports unreadable inputs and dropped patterns.
-fn scoped(catalog: &Catalog, global: Option<&str>, report: &mut Report) {
-    let (mut dirs, mut faults) = (0u64, 0usize);
-    let mut stack: Vec<(InoId, PathBuf, Option<Rc<DirRules>>)> = catalog
+/// Complete query-log lines by outcome.
+#[derive(Default)]
+struct Tally {
+    lines: u64,
+    malformed: u64,
+    unsupported: u64,
+    oversized: u64,
+}
+
+impl Tally {
+    /// Counts one complete line, its newline removed; `oversized` lines were
+    /// not kept.
+    fn line(&mut self, line: &[u8], oversized: bool) {
+        self.lines += 1;
+        if oversized {
+            self.oversized += 1;
+            return;
+        }
+        let Some(value) = parse_object(line) else {
+            self.malformed += 1;
+            return;
+        };
+        match value.field("v").and_then(Value::number) {
+            Some(v) if v == u64::from(crate::log::VERSION) => {
+                let envelope = value.field("cmd").and_then(Value::text).is_some()
+                    && value.field("at_ms").and_then(Value::number).is_some();
+                self.malformed += u64::from(!envelope);
+            }
+            Some(_) => self.unsupported += 1,
+            None => self.malformed += 1,
+        }
+    }
+}
+
+/// Loads each catalogued directory's ignore inputs with the crawler's and
+/// grep's loaders, parents first, and reports unreadable inputs, dropped
+/// patterns and directories that no longer open. Grep follows a symlinked
+/// `.git` that the crawler leaves alone, so the two read different inputs;
+/// a fault both report is counted once. Global patterns are the fast
+/// tier's `config.*` checks, so neither loader is given them here.
+fn scoped(catalog: &Catalog, report: &mut Report) {
+    let (mut dirs, mut faults, mut unopened, mut uninspected) = (0u64, 0usize, 0u64, 0u64);
+    let mut seen = HashSet::new();
+    let mut stack: Vec<(InoId, PathBuf, Option<Parents>)> = catalog
         .roots()
         .map(|(id, bytes)| (id, PathBuf::from(OsStr::from_bytes(bytes)), None))
         .collect();
-    while let Some((id, path, parent)) = stack.pop() {
-        let mut visit = |event: Event<'_, ()>| {
-            let (evidence, at) = match event {
-                Event::Io {
-                    path: input, error, ..
-                } => (error.to_string(), path.join(input)),
-                Event::Pattern(error) => {
-                    let ferret_policy::PatternError::Line { line, detail, .. } = error;
-                    (
-                        format!("invalid ignore pattern at line {line}: {detail}"),
-                        path.clone(),
-                    )
+    while let Some((id, path, parents)) = stack.pop() {
+        let mut fault = |at: PathBuf, evidence: String| {
+            if seen.insert((at.clone(), evidence.clone())) {
+                faults += 1;
+                if faults <= SHOWN {
+                    report.finding(
+                        "policy.scoped",
+                        Severity::Warning,
+                        "failed",
+                        Some(&at),
+                        evidence,
+                        "correct the reported ignore input; other patterns still apply",
+                    );
                 }
-                _ => return,
-            };
-            faults += 1;
-            if faults <= SHOWN {
-                report.finding(
-                    "policy.scoped",
-                    Severity::Warning,
-                    "failed",
-                    Some(&at),
-                    evidence,
-                    "correct the reported ignore input; other patterns still apply",
-                );
             }
         };
-        let global = if parent.is_none() { global } else { None };
-        let rules = match ferret_crawl::load_policy(
-            &path,
-            parent.as_deref(),
-            global,
-            Config::default(),
-            None,
-            &mut visit,
-        ) {
-            Ok(rules) => Rc::new(rules),
-            // The root probe and coverage findings already report directories
-            // that no longer open; their descendants are not reachable here.
-            Err(_) => continue,
+        let mut visit = |event: Event<'_, ()>| match event {
+            Event::Io {
+                path: input, error, ..
+            } => fault(path.join(input), error.to_string()),
+            Event::Pattern(ferret_policy::PatternError::Line { line, detail, .. }) => fault(
+                path.clone(),
+                format!("invalid ignore pattern at line {line}: {detail}"),
+            ),
+            _ => {}
+        };
+        let (crawl, grep) = match &parents {
+            Some(parents) => (Some(&*parents.crawl), Some(&*parents.grep)),
+            None => (None, None),
+        };
+        let loaded =
+            ferret_crawl::load_policy(&path, crawl, None, Config::default(), None, &mut visit)
+                .and_then(|crawl| {
+                    ferret_crawl::load_grep_policy(&path, grep, None, None, &mut visit)
+                        .map(|grep| (crawl, grep))
+                });
+        let rules = match loaded {
+            Ok((crawl, grep)) => Rc::new(Parents {
+                crawl: Rc::new(crawl),
+                grep: Rc::new(grep),
+            }),
+            Err(error) => {
+                // A directory replaced, unmounted or denied since indexing:
+                // neither its inputs nor its descendants' can be read.
+                let below = descendants(catalog, id);
+                unopened += 1;
+                uninspected += below;
+                if unopened as usize <= SHOWN {
+                    report.finding(
+                        "policy.scoped",
+                        Severity::Warning,
+                        "unopened",
+                        Some(&path),
+                        format!(
+                            "{error}; this directory and {below} catalogued directories \
+                             below it were not inspected"
+                        ),
+                        "restore access, or let the next refresh record the change",
+                    );
+                }
+                continue;
+            }
         };
         dirs += 1;
         for name in catalog.children(id) {
@@ -239,14 +332,15 @@ fn scoped(catalog: &Catalog, global: Option<&str>, report: &mut Report) {
                 stack.push((
                     child,
                     path.join(OsStr::from_bytes(name.bytes)),
-                    Some(Rc::clone(&rules)),
+                    Some(Parents::clone(&rules)),
                 ));
             }
         }
     }
+    let failed = faults > 0 || unopened > 0;
     report.finding(
         "policy.scoped",
-        if faults > 0 {
+        if failed {
             Severity::Warning
         } else {
             Severity::Info
@@ -254,14 +348,39 @@ fn scoped(catalog: &Catalog, global: Option<&str>, report: &mut Report) {
         "observed",
         None,
         format!(
-            "{dirs} catalogued directories' ignore inputs loaded; {faults} faults{}; \
-             uncatalogued directories are not discovered",
-            if faults > SHOWN {
-                format!(", first {SHOWN} shown")
+            "{dirs} catalogued directories' crawl and grep ignore inputs loaded; \
+             {faults} faults; {unopened} directories did not open, hiding \
+             {uninspected} below them{}; uncatalogued directories are not \
+             discovered",
+            if faults > SHOWN || unopened as usize > SHOWN {
+                format!("; first {SHOWN} of each shown")
             } else {
                 String::new()
             }
         ),
         "",
     );
+}
+
+/// A directory's rules under both loaders, shared by its children.
+#[derive(Clone)]
+struct Parents {
+    crawl: Rc<DirRules>,
+    grep: Rc<DirRules>,
+}
+
+/// Catalogued directories strictly below `id`.
+fn descendants(catalog: &Catalog, id: InoId) -> u64 {
+    let (mut count, mut stack) = (0, vec![id]);
+    while let Some(id) = stack.pop() {
+        for name in catalog.children(id) {
+            if let Target::Inode(child) = catalog.name(name).target()
+                && catalog.is_directory(child)
+            {
+                count += 1;
+                stack.push(child);
+            }
+        }
+    }
+    count
 }

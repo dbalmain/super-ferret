@@ -231,13 +231,10 @@ fn roots(catalog: &Catalog, report: &mut Report) {
                     },
                 );
             }
+            // A missing mount or path is as unusable as a denied one (D141).
             Err(error) => report.finding(
                 "roots.access",
-                if error.kind() == io::ErrorKind::NotFound {
-                    Severity::Warning
-                } else {
-                    Severity::Error
-                },
+                Severity::Error,
                 "failed",
                 Some(path),
                 error.to_string(),

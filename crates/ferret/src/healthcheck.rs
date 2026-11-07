@@ -223,12 +223,10 @@ pub(crate) fn run(context: &Context, full: bool, json: bool) -> Exit {
         "",
     );
     if full {
-        let global = globals.known.then_some(globals.ferret.as_str());
         full::check(
             context,
             pins.catalog.as_ref(),
             pins.content.as_ref(),
-            global,
             &mut report,
         );
     } else {

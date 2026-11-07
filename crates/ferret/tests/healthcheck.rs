@@ -216,14 +216,14 @@ fn fast_reports_the_corrupt_section_that_local_find_skips() {
 }
 
 #[test]
-fn missing_root_warns_and_other_build_is_observed_without_drain() {
+fn missing_root_fails_and_other_build_is_observed_without_drain() {
     let fixture = Fixture::new("root-build");
     fixture.index();
     fs::rename(fixture.0.join("tree"), fixture.0.join("moved")).unwrap();
     let output = fixture.run(&["healthcheck", "--json"]);
     assert_eq!(
         output.status.code(),
-        Some(1),
+        Some(3),
         "{}",
         String::from_utf8_lossy(&output.stdout)
     );
@@ -318,4 +318,95 @@ fn full_finds_payload_damage_the_fast_tier_leaves_to_it() {
     let text = json_lines(&output);
     assert!(text.contains("\"check\":\"query_log.history\""));
     assert!(text.contains("\"check\":\"policy.scoped\""));
+}
+
+/// The `policy.scoped` and `query_log.history` rows of a full run.
+fn full_rows(fixture: &Fixture) -> Vec<String> {
+    let output = fixture.run(&["healthcheck", "--full", "--json"]);
+    json_lines(&output)
+        .lines()
+        .filter(|row| row.contains("policy.scoped") || row.contains("query_log.history"))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn full_history_counts_each_kind_of_line_without_printing_it() {
+    let fixture = Fixture::new("history");
+    fixture.index();
+    let log = fixture.0.join("state/ferret/log.jsonl");
+    let mut bytes = fs::read(&log).unwrap();
+    let indexed = bytes.iter().filter(|&&b| b == b'\n').count();
+    bytes.extend_from_slice(b"{\"v\":1,\"cmd\":\"search\",\"at_ms\":5,\"query\":\"secret\"}\n");
+    bytes.extend_from_slice(b"not json secret\n");
+    bytes.extend_from_slice(b"{\"v\":1}\n");
+    bytes.extend_from_slice(b"{\"v\":9,\"cmd\":\"search\"}\n");
+    // Valid JSON over the parser's limit is counted apart, not as malformed.
+    bytes.extend_from_slice(b"{\"v\":1,\"cmd\":\"search\",\"at_ms\":5,\"q\":\"");
+    bytes.resize(bytes.len() + (2 << 20), b'x');
+    bytes.extend_from_slice(b"\"}\n{\"v\":1,\"cm");
+    fs::write(&log, &bytes).unwrap();
+    let rows = full_rows(&fixture);
+    let history = rows
+        .iter()
+        .find(|row| row.contains("query_log.history"))
+        .unwrap();
+    let lines = indexed + 5;
+    assert!(
+        history.contains(&format!(
+            "{lines} complete lines in {} bytes: 2 malformed or missing the v1 envelope, \
+             1 of another version, 1 over 1048576 bytes left unparsed; a 10-byte \
+             trailing fragment",
+            bytes.len()
+        )),
+        "{history}"
+    );
+    assert!(history.contains("\"severity\":\"warning\""));
+    assert!(!rows.iter().any(|row| row.contains("secret")));
+}
+
+#[test]
+fn full_policy_reports_a_directory_that_no_longer_opens() {
+    let fixture = Fixture::new("unopened");
+    let sub = fixture.0.join("tree/sub/deeper");
+    fs::create_dir_all(&sub).unwrap();
+    fixture.index();
+    let sub = fixture.0.join("tree/sub");
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o000)).unwrap();
+    let rows = full_rows(&fixture);
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o755)).unwrap();
+    let unopened = rows
+        .iter()
+        .find(|row| row.contains("\"outcome\":\"unopened\""))
+        .unwrap_or_else(|| panic!("{rows:?}"));
+    assert!(unopened.contains("\"severity\":\"warning\""), "{unopened}");
+    assert!(unopened.contains("and 1 catalogued directories below it"));
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("1 directories did not open, hiding 1 below them")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn full_policy_reads_grep_inputs_behind_a_symlinked_git() {
+    let fixture = Fixture::new("grep-git");
+    let gitdir = fixture.0.join("gitdir");
+    fs::create_dir_all(gitdir.join("info")).unwrap();
+    fs::create_dir_all(fixture.0.join("tree/repo")).unwrap();
+    std::os::unix::fs::symlink(&gitdir, fixture.0.join("tree/repo/.git")).unwrap();
+    fixture.index();
+    let clean = full_rows(&fixture);
+    assert!(
+        clean.iter().any(|row| row.contains("0 faults")),
+        "{clean:?}"
+    );
+    // Over the ignore-input cap: only grep follows the symlink to read it.
+    fs::write(gitdir.join("info/exclude"), vec![b'#'; (1 << 20) + 1]).unwrap();
+    let rows = full_rows(&fixture);
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("\"outcome\":\"failed\"") && row.contains("exclude")),
+        "{rows:?}"
+    );
 }

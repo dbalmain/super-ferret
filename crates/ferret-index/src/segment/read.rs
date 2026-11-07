@@ -634,20 +634,36 @@ impl<R: ReadAt> Segment<R> {
             }
             swept += len;
         }
+        // Relative ids are checked before any rebase: a wrapping add would
+        // fold an out-of-range id back into `[first, last]`.
+        let span = self.info.last - self.info.first;
+        let corrupt = || ReadError::Corrupt(Section::Postings);
         let mut terms = self.terms();
-        let mut docs = Vec::new();
+        let mut relative = Vec::new();
         while let Some((_, entry)) = terms.next_term()? {
-            let Hit::Postings(postings) = self.read(&entry)? else {
+            let Location::List { offset, len } = entry.location else {
                 continue;
             };
-            docs.clear();
-            postings.decode(&mut docs);
-            let ordered = docs.windows(2).all(|pair| pair[0] < pair[1]);
-            if docs.len() != entry.df as usize
+            let end = offset.checked_add(len).ok_or_else(corrupt)?;
+            if entry.df < 2 || u64::from(entry.df) > u64::from(span) + 1 {
+                return Err(corrupt());
+            }
+            let (bytes, start) = self.read_checked(Section::Postings, offset, end)?;
+            let list = bytes.get(start..start + len as usize).ok_or_else(corrupt)?;
+            relative.clear();
+            // intpack's decoder trusts its count and panics past the bytes
+            // it is given; a checksummed list the dictionary miscounts is
+            // exactly what this sweep exists to report.
+            let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                pfor128skip::decode_sorted(entry.df as usize, list, &mut relative);
+            }));
+            let ordered = relative.windows(2).all(|pair| pair[0] < pair[1]);
+            if decoded.is_err()
+                || relative.len() != entry.df as usize
                 || !ordered
-                || docs.last().is_some_and(|&doc| doc > self.info.last)
+                || relative.last().is_some_and(|&doc| doc > span)
             {
-                return Err(ReadError::Corrupt(Section::Postings));
+                return Err(corrupt());
             }
         }
         let mut records = self.records();
