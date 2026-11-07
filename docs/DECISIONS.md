@@ -8160,3 +8160,172 @@ a find that succeeds on a damaged index hides the damage from the command
 people run most. The fact that would change it: if nobody relies on `find` to
 surface index damage, because the daemon's open or `ferret status` checks it
 anyway, A.
+
+## D141 — What `ferret healthcheck` checks, and where it runs
+
+**Status: open, 2026-11-07.** Options for Dave; no implementation yet.
+
+**Question:** Should one read-only command check the whole installation,
+with every catalog section checked by default and a separate full pass over
+stored content, now that D140 A leaves unrelated sections unchecked by a
+local find?
+
+Dave asked for the installation alongside the index (ROADMAP, Later).
+The code already supplies most checks. `Catalog::load_all` checks all 28
+sections, all committed log families and the effective overlay. Search and
+the daemon's open use that validation; local find loads its plan's sections.
+Content is different: `View::open_unpaired` and `Segment::open` check the
+manifest, both segment heads, indexes and checksum tables; queries verify
+only the chunks they touch. A successful search is not a full content check.
+A resident catalog's cached validation is not a new read of disk either.
+
+Costs below are estimates from code and recorded measurements, not probes
+of Dave's index or daemon. Assume msa2's supplied 93k entries and 3.8 MiB
+catalog. Reading 3.8 MiB at an assumed 1 GiB/s warm or 100 MiB/s cold takes
+about 4 or 38 ms before decoding and syscall costs. D140 measured 3.5 ms
+extra validation on 227k entries; linear scaling gives about 1.4 ms here,
+only for that incremental work. No total latency promise follows. The log,
+segment sizes, root count and filesystem latency are unknown. Their costs
+must be reported as bytes and operations, not guessed from entry count.
+
+### Scope
+
+- **A. Index only.** Check catalog, committed log and content store. Smallest
+  surface; misses missing roots, a broken daemon, config and logging faults.
+- **B. Installation summary.** A plus root open/list probes, retained and
+  opaque coverage, content coverage, daemon identity/freshness, config and
+  global ignores, query-log metadata, disk headroom and find's local zone.
+  Costs one probe per root plus small file reads and a socket exchange.
+  Root probes do not certify descendants. Scoped ignore parsing and log
+  history are explicitly deferred to the full pass below. Slow mounts and
+  uncapped global config/log sizes prevent a hard latency bound.
+- **C. Audit the current tree too.** B plus every source file's version and
+  hash. Up to roughly 93k entry probes and all source bytes here; permission
+  faults and ordinary edits need separating from corruption. This largely
+  duplicates crawl/hash and cannot promise a coherent live-tree snapshot.
+
+**Recommendation: B.** It answers Dave's request without making a health
+check a refresh. Change to C if the complaint is silent divergence between
+indexed and current source bytes, rather than storage or installation faults.
+
+### Cost tiers
+
+- **A. One fast mode.** All catalog sections and committed log payloads,
+  content metadata only. Cheapest implementation; untouched bad postings
+  can still escape. Its success must say that content payloads were skipped.
+- **B. Fast default, `--full` for stored bytes and policy.** A by default;
+  full also streams both term and trigram dictionaries, postings and
+  fingerprint records through existing checked readers, covers every stored
+  chunk, scans complete query-log lines up to a captured length, and checks
+  scoped ignore inputs in catalogued directories using crawl's loaders.
+  Cost is O(segment bytes + log bytes + catalogued directories and policy
+  bytes); new, unindexed directories remain outside this policy check.
+  At an assumed 100 MiB/s, each GiB adds about 10 s of raw reading, before
+  decode and path probes. Neither mode rehashes source content.
+- **C. One full mode.** B's full checks every time. One guarantee and no flag,
+  but seconds or minutes as stored bytes grow, including an unbounded log.
+
+**Recommendation: B.** Both modes check every catalog section. Full means
+all stored content-index bytes, not all source-file bytes; print that scope.
+Use chunk verification and existing stream decoders, with an explicit check
+for any bytes their iteration leaves untouched. A checksum sweep alone does
+not prove index semantics. Do not add another format parser. Change to C if
+measured full checks remain comfortably interactive at the intended scale.
+
+### Host and concurrent writers
+
+- **A. Daemon only.** Can borrow coherent pins and report watch state; fails
+  when the daemon itself cannot open. Cached buffers can hide later damage.
+- **B. Client only, inspecting disk afresh.** Works with a stopped or broken
+  daemon and does not need writer ownership. Reuse the engine's content-first,
+  catalog-second pin order and compatibility test (D60 A′). Probe an existing
+  daemon for hello/status, with a bounded wait and no spawn or drain. Report
+  its build, index device/inode identity, incarnation and generation beside
+  the checked disk pin, allowing ordinary sequence lag. New plumbing must
+  preserve mismatch details instead of collapsing them to absent coverage.
+- **C. Either host.** Shared checker plus RPC, scheduling and cancellation in
+  two hosts. Useful for remote consumers; extra first-version work without
+  improving local disk validation.
+
+**Recommendation: B.** No stop or writer lock for either tier. Pinned immutable
+files survive unlink; opening already retries publication races. Exhausted
+retries are an incomplete check, not corruption. Report the generations and
+check time; this certifies a selected publication, not every later write.
+Directory inventories can race an active output: report candidates, never
+call an unnamed file an orphan solely because the manifest does not name it.
+Change to C if long full passes need daemon resource admission or remote use.
+
+### Repairs
+
+- **A. Diagnose only.** Read-only opens; no query-log append, setup, restart,
+  truncation, deletion or lock-file removal. Give the affected path and a
+  specific next action: fix access/config, retry `ferret index DIR`, or
+  inspect `ferret status --json`. Indexing is not a universal repair for a
+  corrupt catalog; preserve it and explain recovery instead of promising it.
+- **B. `--fix`.** Convenient cleanup and rebuild, but needs writer ownership,
+  explicit repair semantics and crash tests. `IndexWriter::open` can reset
+  incompatible derived state and remove unnamed files; catalog writer open
+  can truncate an unpublished log suffix. Neither is a diagnostic open.
+
+**Recommendation: A.** A persistent `lock` file is normal advisory-lock
+infrastructure, not evidence of a stale owner. Reuse writer recovery only
+when a later, separately chosen repair actually requests it. Change to B if
+repeated, well-defined recoverable faults justify that additional command.
+
+### Output and exits
+
+- **A. Text and one failure status.** Smallest CLI, but scripts must parse
+  prose to distinguish degraded coverage from damaged storage.
+- **B. Text plus `--json`, with severity exits.** A versioned JSON-lines
+  finding stream and final summary: stable check id, severity, outcome,
+  scope/path, evidence, suggested action; summary includes tier, generations,
+  bytes checked and skipped/incomplete checks. Reuse JSON writers and the
+  exact-byte path convention in DESIGN. Never include query text or log
+  lines. Exit 0 healthy, 1 warnings only, 2 usage, 3 error or incomplete
+  required checks; the highest applicable severity wins. These are command
+  meanings: preserve the existing numeric usage/error convention in `Exit`.
+- **C. JSON only.** One renderer, but worse for a person diagnosing a broken
+  installation at a terminal.
+
+**Recommendation: B.** Corruption, an unusable catalog/root or required
+check failure is an error; retained/opaque coverage, lag, content backlog,
+low headroom, optional daemon absence, zone fallback and log faults are
+warnings. An absent catalog is an error even if other checks finish.
+Continue independent checks after a failure; dependent checks say skipped,
+never passed. A malformed complete log line warns; an in-flight trailing
+fragment is not corruption. Explicit UTC and absent optional config are
+healthy. Unknown optional observations are labelled, never fabricated.
+Change to A if no script consumer needs the severity distinction.
+
+### Periodic execution
+
+- **A. Manual in v1.** No timer, stored reports or new background I/O.
+- **B. Daemon timer.** Earlier detection, but needs admission, cancellation,
+  deduplication of warnings and a policy for a full scan competing with
+  indexing. Existing refresh/backstop coverage is not a content scrub.
+
+**Recommendation: A.** Change to B if corruption is being discovered too
+late despite manual checks; measure the full pass before choosing a period.
+
+### Reuse and later
+
+Reuse `Catalog::load_all`, the read-only engine pair ordering, segment checked
+streams, status coverage fields, `Settings::read`, find's config parser,
+crawl's policy loaders and `available_disk`. Expose diagnostics from the
+same zone loader rather than creating a second TZif parser: its current API
+silently falls back and loses the failure reason. Its plain open can block
+on a FIFO despite the 1 MiB read cap; use a regular-file-only read.
+Extract pure reading from global-ignore setup and read-only endpoint
+discovery from endpoint creation; reuse hello comparisons without the query
+client's spawn/drain behaviour.
+New code is orchestration, reporting, a complete segment sweep and query-log
+history validation. A second catalog, ignore, manifest or segment decoder
+would duplicate existing checks. Share disk admission arithmetic rather than
+inventing another low-space threshold: the default minimum is 16 MiB here,
+plus dormant/operation headroom, not a guarantee that every merge fits.
+
+Later: source-byte/hash audit, discovery of new policy files outside the
+catalog, repairs, daemon RPC/timers and persisted health history. V1 reports
+known watch failures, pending age and refresh errors through existing status;
+it does not verify systemd units, every installation on PATH, or every file
+under the user's home. These limits must appear in full as well as fast output.
