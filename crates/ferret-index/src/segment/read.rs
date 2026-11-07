@@ -654,15 +654,34 @@ impl<R: ReadAt> Segment<R> {
             // intpack's decoder trusts its count and panics past the bytes
             // it is given; a checksummed list the dictionary miscounts is
             // exactly what this sweep exists to report.
+            let df = entry.df as usize;
             let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                pfor128skip::decode_sorted(entry.df as usize, list, &mut relative);
+                pfor128skip::decode_sorted(df, list, &mut relative);
             }));
             let ordered = relative.windows(2).all(|pair| pair[0] < pair[1]);
             if decoded.is_err()
-                || relative.len() != entry.df as usize
+                || relative.len() != df
                 || !ordered
                 || relative.last().is_some_and(|&doc| doc > span)
             {
+                return Err(corrupt());
+            }
+            // The sequential decode skips the skip table that query cursors
+            // read: drive a cursor through the list, then seek a fresh one
+            // to each block's first and last id. A wrong offset lands
+            // elsewhere or panics; a wrong last value misplaces a seek or
+            // shifts the next block's delta base.
+            let agrees = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut cursor = SortedCursor::new(df, list);
+                relative.iter().all(|&doc| cursor.next() == Some(doc))
+                    && cursor.next().is_none()
+                    && relative.chunks(intpack::bitpack::BLOCK).all(|block| {
+                        [block[0], block[block.len() - 1]]
+                            .iter()
+                            .all(|&doc| SortedCursor::new(df, list).next_geq(doc) == Some(doc))
+                    })
+            }));
+            if !matches!(agrees, Ok(true)) {
                 return Err(corrupt());
             }
         }

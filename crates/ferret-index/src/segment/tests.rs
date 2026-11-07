@@ -645,6 +645,44 @@ fn verify_reports_relative_ids_that_wrap_into_range() {
     ));
 }
 
+/// A list of three pfor blocks and a tail, alone in its segment, with the
+/// byte offset of its skip table: entry `b` is block `b`'s last relative id
+/// then its payload offset, both u32.
+fn skip_table_segment() -> (Vec<u8>, usize) {
+    let docs: Vec<u32> = (0..400).map(|i| 100 + i * 5 + i % 3).collect();
+    let terms = Terms::from([(b"a".to_vec(), docs)]);
+    let (bytes, _) = write(100, 3099, &terms);
+    let at = u64_at(&bytes, FIELDS + TABLE_ENTRY) as usize;
+    (bytes, at)
+}
+
+/// Queries seek through the skip table, which the sequential decode never
+/// reads: a damaged offset or last value under valid checksums must still
+/// fail the sweep.
+#[test]
+fn verify_reports_a_damaged_skip_table() {
+    let (healthy, table) = skip_table_segment();
+    Segment::open(&healthy[..]).unwrap().verify().unwrap();
+    let word = |at: usize| u32::from_le_bytes(healthy[at..at + 4].try_into().unwrap());
+    // Block 0's offset, block 1's offset one byte late, block 0's last id
+    // one low (block 1's delta base).
+    let edits = [
+        (table + 4, u32::MAX),
+        (table + 12, word(table + 12) + 1),
+        (table, word(table) - 1),
+    ];
+    for (at, value) in edits {
+        let mut bytes = healthy.clone();
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        reseal(&mut bytes);
+        let segment = Segment::open(&bytes[..]).unwrap();
+        assert!(
+            matches!(segment.verify(), Err(ReadError::Corrupt(Section::Postings))),
+            "skip-table edit at {at} passed"
+        );
+    }
+}
+
 /// Every one- and two-byte term hashes apart, spread over the low bits a
 /// table indexes by and the high seven it tags slots with: a hash that
 /// dropped a short term's tail, or mixed weakly, would still invert

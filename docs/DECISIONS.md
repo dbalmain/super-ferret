@@ -8167,15 +8167,19 @@ anyway, A.
 repairs A, output B, periodic A).** `ferret healthcheck [--full] [--json]`.
 Text output lists warnings and errors only; `--json` lists every check. On a
 release build with a 50k-file, 20 MB fixture index: fast under 10 ms, full
-0.59 s, both under 9 MB RSS. Every one of a segment's 2,379 bytes, flipped
+0.59 s, both under 9 MB RSS. After the round-1 review fixes, which run both
+policy loaders and cross-check every list's skip table with a cursor, a 50k-file, 16 MB fixture in 501 directories: fast under
+10 ms, full 0.91 s (0.73 s before the cursor cross-check), both under
+9.3 MB RSS. Every one of a segment's 2,379 bytes, flipped
 singly, fails `--full`; the fast tier catches the head, block index and sums
 and leaves the chunked payload to `--full`. `Segment::verify` is the one new
 sweep: every chunk against its sum, then every term, list and record decoded.
 It checks each list's df and relative ids before rebasing, and reports as
 corruption a checksummed list that intpack's decoder would panic on. The
 scoped policy pass runs both the crawl and grep loaders (grep follows a
-symlinked `.git`), and a catalogued directory that no longer opens is a
-warning naming how many directories below it went uninspected. The log is
+symlinked `.git`), and a catalogued directory that no longer opens is an
+error (the requested check is incomplete) naming how many directories below
+it went uninspected. The log is
 read one line at a time; lines over 1 MiB are counted, not parsed. A missing
 root is an error.
 

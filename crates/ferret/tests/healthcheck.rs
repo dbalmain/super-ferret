@@ -374,12 +374,14 @@ fn full_policy_reports_a_directory_that_no_longer_opens() {
     let sub = fixture.0.join("tree/sub");
     fs::set_permissions(&sub, fs::Permissions::from_mode(0o000)).unwrap();
     let rows = full_rows(&fixture);
+    let exit = fixture.run(&["healthcheck", "--full"]).status.code();
     fs::set_permissions(&sub, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(exit, Some(3), "an incomplete required check is an error");
     let unopened = rows
         .iter()
         .find(|row| row.contains("\"outcome\":\"unopened\""))
         .unwrap_or_else(|| panic!("{rows:?}"));
-    assert!(unopened.contains("\"severity\":\"warning\""), "{unopened}");
+    assert!(unopened.contains("\"severity\":\"error\""), "{unopened}");
     assert!(unopened.contains("and 1 catalogued directories below it"));
     assert!(
         rows.iter()

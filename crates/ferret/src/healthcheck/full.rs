@@ -80,17 +80,14 @@ fn payload(dir: &Path, view: &View, report: &mut Report) {
         );
     let mut failed = 0;
     let mut swept = 0;
-    // `verify` catches intpack's panic on a list its dictionary miscounts and
-    // returns it as corruption; keep the default hook from also printing it.
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let verified: Vec<_> = view
-        .segments()
-        .iter()
-        .chain(view.trigrams())
-        .map(|segment| segment.verify())
-        .collect();
-    std::panic::set_hook(hook);
+    let verified: Vec<_> = {
+        let _quiet = Quiet::new();
+        view.segments()
+            .iter()
+            .chain(view.trigrams())
+            .map(|segment| segment.verify())
+            .collect()
+    };
     for (result, name) in verified.into_iter().zip(names) {
         match result {
             Ok(bytes) => swept += bytes,
@@ -118,6 +115,31 @@ fn payload(dir: &Path, view: &View, report: &mut Report) {
             format!("{swept} stored payload bytes checked chunk by chunk and decoded"),
             "",
         );
+    }
+}
+
+type Hook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send>;
+
+/// Silences the process's panic hook until dropped. `verify` catches
+/// intpack's panics on malformed lists and returns them as corruption, so
+/// the default hook would print a report for an error already handled.
+/// Dropping restores the hook even while an unexpected panic unwinds, so
+/// that one still reaches whatever reports it.
+struct Quiet(Option<Hook>);
+
+impl Quiet {
+    fn new() -> Self {
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        Self(Some(hook))
+    }
+}
+
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        if let Some(hook) = self.0.take() {
+            std::panic::set_hook(hook);
+        }
     }
 }
 
@@ -303,14 +325,16 @@ fn scoped(catalog: &Catalog, report: &mut Report) {
             }),
             Err(error) => {
                 // A directory replaced, unmounted or denied since indexing:
-                // neither its inputs nor its descendants' can be read.
+                // neither its inputs nor its descendants' can be read, so the
+                // requested check is incomplete, an error under D141. A crawl
+                // open failure also skips the grep loader's attempt.
                 let below = descendants(catalog, id);
                 unopened += 1;
                 uninspected += below;
                 if unopened as usize <= SHOWN {
                     report.finding(
                         "policy.scoped",
-                        Severity::Warning,
+                        Severity::Error,
                         "unopened",
                         Some(&path),
                         format!(
@@ -337,10 +361,11 @@ fn scoped(catalog: &Catalog, report: &mut Report) {
             }
         }
     }
-    let failed = faults > 0 || unopened > 0;
     report.finding(
         "policy.scoped",
-        if failed {
+        if unopened > 0 {
+            Severity::Error
+        } else if faults > 0 {
             Severity::Warning
         } else {
             Severity::Info
