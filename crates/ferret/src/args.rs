@@ -58,6 +58,12 @@ pub enum Command {
         args: Vec<OsString>,
         json: bool,
     },
+    /// Read-only installation diagnostics, optionally including stored
+    /// payloads.
+    Healthcheck {
+        full: bool,
+        json: bool,
+    },
     /// `stats`.
     Stats,
     StatsJson,
@@ -122,6 +128,7 @@ impl std::error::Error for UsageError {}
 pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, UsageError> {
     let mut index = None;
     let mut json = false;
+    let mut full = false;
     let mut limit = None;
     let mut scan_uncovered = false;
     let (mut help, mut version) = (false, false);
@@ -129,6 +136,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, UsageErr
     let mut flags_done = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
+        if operands.is_empty() && matches!(arg.to_str(), Some("grep" | "find")) && full {
+            return Err(UsageError::NotFor("--full", "find/grep"));
+        }
         if operands.is_empty() && arg == "grep" {
             if limit.is_some() {
                 return Err(UsageError::NotFor("--limit", "grep"));
@@ -186,6 +196,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, UsageErr
                 limit = Some(n);
             }
             b"--json" if inline.is_none() => json = true,
+            b"--full" if inline.is_none() => full = true,
             b"--scan" | b"--scan-uncovered" if inline.is_none() => scan_uncovered = true,
             b"-h" | b"--help" if inline.is_none() => help = true,
             b"--version" if inline.is_none() => version = true,
@@ -213,6 +224,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, UsageErr
         None => Ok(()),
     };
     let paths = |rest: Vec<OsString>| rest.into_iter().map(PathBuf::from).collect();
+    if full && name != "healthcheck" {
+        return Err(UsageError::NotFor("--full", "this command"));
+    }
     let command = match name.as_bytes() {
         b"search" => Command::Search {
             atoms: rest,
@@ -222,6 +236,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, UsageErr
         },
         other => {
             let command = match other {
+                b"healthcheck" => "healthcheck",
                 b"index" => "index",
                 b"roots" => "roots",
                 b"status" => "status",
@@ -230,7 +245,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, UsageErr
                 b"help" => "help",
                 _ => return Err(UsageError::UnknownCommand(name)),
             };
-            if json && !matches!(other, b"status" | b"stats") {
+            if json && !matches!(other, b"status" | b"stats" | b"healthcheck") {
                 return Err(UsageError::NotFor("--json", command));
             }
             if limit.is_some() {
@@ -240,6 +255,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, UsageErr
                 return Err(UsageError::NotFor("--scan-uncovered", command));
             }
             match other {
+                b"healthcheck" => {
+                    none("healthcheck", rest).map(|()| Command::Healthcheck { full, json })?
+                }
                 b"index" => Command::Index(paths(rest)),
                 b"status" => {
                     if rest.len() == 1 && rest[0] == "--json" {
@@ -308,6 +326,27 @@ mod tests {
             (
                 &["roots", "remove", "x"],
                 Command::RootsRemove(vec!["x".into()]),
+            ),
+            (
+                &["healthcheck"],
+                Command::Healthcheck {
+                    full: false,
+                    json: false,
+                },
+            ),
+            (
+                &["healthcheck", "--full", "--json"],
+                Command::Healthcheck {
+                    full: true,
+                    json: true,
+                },
+            ),
+            (
+                &["--json", "healthcheck"],
+                Command::Healthcheck {
+                    full: false,
+                    json: true,
+                },
             ),
             (&["stats"], Command::Stats),
             (&["stats", "--json"], Command::StatsJson),
@@ -400,6 +439,18 @@ mod tests {
     fn bad_command_lines_are_usage_errors() {
         let cases: &[(&[&str], UsageError)] = &[
             (&[], UsageError::NoCommand),
+            (
+                &["healthcheck", "operand"],
+                UsageError::Unexpected("healthcheck", "operand".into()),
+            ),
+            (
+                &["healthcheck", "--fix"],
+                UsageError::UnknownFlag("--fix".into()),
+            ),
+            (
+                &["search", "--full"],
+                UsageError::NotFor("--full", "this command"),
+            ),
             (&["unknown"], UsageError::UnknownCommand("unknown".into())),
             (&["search", "-x"], UsageError::UnknownFlag("-x".into())),
             (

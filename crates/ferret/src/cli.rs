@@ -20,7 +20,7 @@ use crate::xdg::Dirs;
 pub enum Exit {
     /// The command succeeded; for `search`, at least one row was printed.
     Ok = 0,
-    /// `search` matched nothing, or `find` encountered an error.
+    /// `search` matched nothing, `find` failed, or healthcheck has warnings.
     NoMatch = 1,
     /// The command line, or a query atom in it, is not valid. Nothing ran.
     Usage = 2,
@@ -91,6 +91,11 @@ usage:
                                 print each path that matches the query
   ferret batch [--input FILE]   process sequential JSON-lines requests
   ferret import-v3              import the legacy snapshot, preserving roots and DocIds
+  ferret healthcheck [--full] [--json]
+                                read-only installation checks; --full checks stored
+                                index bytes, log history and known scoped policies,
+                                never source-file bytes; no repairs or daemon start
+                                exits: 0 healthy, 1 warnings, 2 usage, 3 errors
   ferret stats                  counts, sizes and a census of the index
   ferret help | --version
 
@@ -259,6 +264,7 @@ fn run(args: impl IntoIterator<Item = OsString>) -> Exit {
             limit,
             scan_uncovered,
         } => crate::search::run(&context, &atoms, json, limit, scan_uncovered),
+        Command::Healthcheck { full, json } => crate::healthcheck::run(&context, full, json),
         Command::Index(roots) => crate::index::index(&context, &roots),
         Command::RootsList => crate::index::list(&context),
         Command::RootsRemove(roots) => crate::index::remove(&context, &roots),

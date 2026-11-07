@@ -127,3 +127,21 @@ so `search` and a recursive `grep` or `find` never return them. A file named on
 the command line is still read. `.ignore` and `.rgignore` do not apply to the
 index, so ferret can return files rg would skip; only `grep` outside the
 indexed roots honours them.
+
+
+## Installation health
+
+Run `ferret healthcheck --json` to diagnose storage, roots, configuration and
+an existing daemon without starting it or repairing anything. Add `--full`
+to check every stored content-index byte, query-log history and scoped policy
+inputs in catalogued directories. Neither tier rehashes source files or
+discovers new files outside the catalog. Fast mode checks every catalog
+section even when a local find does not read it.
+
+JSON lines contain versioned findings (stable `check`, `severity`, `outcome`,
+`evidence`, `action`, optional `path`) followed by a summary with the tier,
+generations, checked bytes and skipped checks. Paths preserve exact bytes via
+`path_base64` when necessary. Query-log text is never printed.
+Exit 0 is healthy, 1 warnings only (including an absent daemon), 2 usage,
+and 3 errors or incomplete required checks. Follow each finding's action;
+indexing is not a universal repair for a corrupt catalog.

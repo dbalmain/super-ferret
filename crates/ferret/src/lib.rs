@@ -47,6 +47,7 @@ pub mod engine;
 pub mod find;
 mod find_json;
 pub mod grep;
+mod healthcheck;
 pub mod index;
 pub mod json;
 pub mod log;
