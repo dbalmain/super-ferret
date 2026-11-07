@@ -8163,7 +8163,10 @@ anyway, A.
 
 ## D141 — What `ferret healthcheck` checks, and where it runs
 
-**Status: open, 2026-11-07.** Options for Dave; no implementation yet.
+**Status: answered, 2026-11-07: every recommendation (scope B, cost B,
+host B, repairs A, output B, periodic A).** Building.
+
+> Dave (2026-11-07, in chat): Accept D141 as recommended, go ahead.
 
 **Question:** Should one read-only command check the whole installation,
 with every catalog section checked by default and a separate full pass over
