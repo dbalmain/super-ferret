@@ -80,14 +80,13 @@ fn payload(dir: &Path, view: &View, report: &mut Report) {
         );
     let mut failed = 0;
     let mut swept = 0;
-    let verified: Vec<_> = {
-        let _quiet = Quiet::new();
+    let verified: Vec<_> = quietly(|| {
         view.segments()
             .iter()
             .chain(view.trigrams())
             .map(|segment| segment.verify())
             .collect()
-    };
+    });
     for (result, name) in verified.into_iter().zip(names) {
         match result {
             Ok(bytes) => swept += bytes,
@@ -118,28 +117,20 @@ fn payload(dir: &Path, view: &View, report: &mut Report) {
     }
 }
 
-type Hook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send>;
-
-/// Silences the process's panic hook until dropped. `verify` catches
+/// Runs `sweep` with the process's panic hook silenced. `verify` catches
 /// intpack's panics on malformed lists and returns them as corruption, so
-/// the default hook would print a report for an error already handled.
-/// Dropping restores the hook even while an unexpected panic unwinds, so
-/// that one still reaches whatever reports it.
-struct Quiet(Option<Hook>);
-
-impl Quiet {
-    fn new() -> Self {
-        let hook = std::panic::take_hook();
-        std::panic::set_hook(Box::new(|_| {}));
-        Self(Some(hook))
-    }
-}
-
-impl Drop for Quiet {
-    fn drop(&mut self) {
-        if let Some(hook) = self.0.take() {
-            std::panic::set_hook(hook);
-        }
+/// the default hook would print a report for an error already handled. Any
+/// other panic is caught here so the hook can be restored outside the
+/// unwind (`set_hook` itself panics while unwinding), then resumed; its
+/// own report was already silenced and is not replayed.
+fn quietly<T>(sweep: impl FnOnce() -> T) -> T {
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(sweep));
+    std::panic::set_hook(hook);
+    match result {
+        Ok(value) => value,
+        Err(payload) => std::panic::resume_unwind(payload),
     }
 }
 
@@ -408,4 +399,19 @@ fn descendants(catalog: &Catalog, id: InoId) -> u64 {
         }
     }
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An unexpected panic in the sweep reaches the caller as a panic, not a
+    /// process abort from restoring the hook mid-unwind.
+    #[test]
+    fn quietly_resumes_an_unexpected_panic() {
+        assert_eq!(quietly(|| 7), 7);
+        let caught = std::panic::catch_unwind(|| quietly(|| panic!("unexpected")));
+        let payload = caught.err().and_then(|p| p.downcast::<&str>().ok());
+        assert_eq!(payload.as_deref(), Some(&"unexpected"));
+    }
 }

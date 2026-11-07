@@ -668,17 +668,24 @@ impl<R: ReadAt> Segment<R> {
             }
             // The sequential decode skips the skip table that query cursors
             // read: drive a cursor through the list, then seek a fresh one
-            // to each block's first and last id. A wrong offset lands
-            // elsewhere or panics; a wrong last value misplaces a seek or
-            // shifts the next block's delta base.
+            // to each block's first id, its last id and one past it, which
+            // must give the next id or none. A wrong offset lands elsewhere
+            // or panics; a last value too low skips its block, one too high
+            // claims a target the block lacks, and either shifts the next
+            // block's delta base.
             let agrees = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut cursor = SortedCursor::new(df, list);
+                let seek = |target: u32| SortedCursor::new(df, list).next_geq(target);
                 relative.iter().all(|&doc| cursor.next() == Some(doc))
                     && cursor.next().is_none()
-                    && relative.chunks(intpack::bitpack::BLOCK).all(|block| {
-                        [block[0], block[block.len() - 1]]
-                            .iter()
-                            .all(|&doc| SortedCursor::new(df, list).next_geq(doc) == Some(doc))
+                    && (0..df).step_by(intpack::bitpack::BLOCK).all(|from| {
+                        let to = (from + intpack::bitpack::BLOCK).min(df) - 1;
+                        let (first, last) = (relative[from], relative[to]);
+                        seek(first) == Some(first)
+                            && seek(last) == Some(last)
+                            && last
+                                .checked_add(1)
+                                .is_none_or(|past| seek(past) == relative.get(to + 1).copied())
                     })
             }));
             if !matches!(agrees, Ok(true)) {

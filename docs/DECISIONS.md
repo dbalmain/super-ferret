@@ -8169,7 +8169,7 @@ Text output lists warnings and errors only; `--json` lists every check. On a
 release build with a 50k-file, 20 MB fixture index: fast under 10 ms, full
 0.59 s, both under 9 MB RSS. After the round-1 review fixes, which run both
 policy loaders and cross-check every list's skip table with a cursor, a 50k-file, 16 MB fixture in 501 directories: fast under
-10 ms, full 0.91 s (0.73 s before the cursor cross-check), both under
+10 ms, full 0.94 s (0.73 s before the cursor cross-check), both under
 9.3 MB RSS. Every one of a segment's 2,379 bytes, flipped
 singly, fails `--full`; the fast tier catches the head, block index and sums
 and leaves the chunked payload to `--full`. `Segment::verify` is the one new

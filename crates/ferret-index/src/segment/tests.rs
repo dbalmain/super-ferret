@@ -683,6 +683,25 @@ fn verify_reports_a_damaged_skip_table() {
     }
 }
 
+/// A last value one too high on a list with no tail: no later block takes
+/// it as a delta base and every stored id still seeks, but a query seeking
+/// one past the list lands in a block without its target and panics.
+#[test]
+fn verify_reports_an_overlarge_final_last_value() {
+    let terms = Terms::from([(b"a".to_vec(), (0..128).collect())]);
+    let (mut bytes, _) = write(0, 300, &terms);
+    Segment::open(&bytes[..]).unwrap().verify().unwrap();
+    let table = u64_at(&bytes, FIELDS + TABLE_ENTRY) as usize;
+    assert_eq!(bytes[table..table + 4], 127u32.to_le_bytes());
+    bytes[table..table + 4].copy_from_slice(&128u32.to_le_bytes());
+    reseal(&mut bytes);
+    let segment = Segment::open(&bytes[..]).unwrap();
+    assert!(matches!(
+        segment.verify(),
+        Err(ReadError::Corrupt(Section::Postings))
+    ));
+}
+
 /// Every one- and two-byte term hashes apart, spread over the low bits a
 /// table indexes by and the high seven it tags slots with: a hash that
 /// dropped a short term's tail, or mixed weakly, would still invert
