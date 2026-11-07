@@ -208,6 +208,15 @@ fn ask_for_root() -> Option<Result<PathBuf, String>> {
     (!answer.is_empty()).then(|| new_root(Path::new(answer)))
 }
 
+/// Reads global rules without seeding setup or creating any file.
+pub(crate) fn read_ignore(path: &Path) -> io::Result<Option<String>> {
+    match config_file::read(path)? {
+        Contents::Bytes(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+        Contents::Missing => Ok(None),
+        Contents::NotRegular => Err(config_file::not_regular()),
+    }
+}
+
 /// The global ignore file's text, seeded with the defaults on first use
 /// (`setup`). A file that is missing even after setup (no config directory,
 /// or one setup could not write) is the defaults, which is what setup would
@@ -240,18 +249,17 @@ pub(crate) fn global_ignore(context: &Context) -> Result<String, String> {
             path.display()
         )
     };
-    match config_file::read(&path) {
-        Ok(Contents::Bytes(bytes)) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+    match read_ignore(&path) {
+        Ok(Some(text)) => Ok(text),
         // Only an absent destination means "no rules file". A dangling
         // symlink is an error from `read`: the user's rules are behind it.
-        Ok(Contents::Missing) => {
+        Ok(None) => {
             warn(&format!(
                 "{}: no such file; using the default ignore rules",
                 path.display()
             ));
             Ok(DEFAULT_IGNORE.to_owned())
         }
-        Ok(Contents::NotRegular) => Err(unreadable(config_file::not_regular())),
         Err(e) => Err(unreadable(e)),
     }
 }

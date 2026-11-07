@@ -862,6 +862,8 @@ find by walking the checked catalog without building the name planner. Such an
 answer from a catalog whose `current` was renamed into place over 60 s ago
 prints one stderr warning that it may miss later changes;
 `FERRET_STALE_NOTICE=0` silences it (D117 B).
+`healthcheck` never spawns or drains: it reads disk afresh in the client and
+asks an existing daemon only for hello and status, within 500 ms (D141).
 D56 A keeps effectful find in the local client; live/information-only find
 and batch remain local too. M5a retains one WriterSession and its lock;
 explicit index/root commands are ordering barriers in one writer queue. Each

@@ -44,6 +44,12 @@ fn anchored(file: &File) -> PathBuf {
 
 impl Endpoint {
     pub(super) fn open(index: &Path) -> io::Result<Self> {
+        Self::open_mode(index, true)
+    }
+    pub(super) fn inspect(index: &Path) -> io::Result<Self> {
+        Self::open_mode(index, false)
+    }
+    fn open_mode(index: &Path, create: bool) -> io::Result<Self> {
         let runtime = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
@@ -51,10 +57,12 @@ impl Endpoint {
         let uid = uid()?;
         let runtime = directory(&runtime, uid)?;
         let path = anchored(&runtime).join("ferret");
-        match DirBuilder::new().mode(0o700).create(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
+        if create {
+            match DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
         }
         let directory = directory(&path, uid)?;
         let metadata = fs::metadata(index)?;
@@ -98,7 +106,7 @@ impl Endpoint {
     }
 }
 
-pub(super) fn uid() -> io::Result<u32> {
+pub(crate) fn uid() -> io::Result<u32> {
     let status = fs::read_to_string("/proc/self/status")?;
     status
         .lines()

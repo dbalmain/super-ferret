@@ -28,7 +28,45 @@ pub(super) struct Zone {
     leap_seconds: bool,
 }
 
-static ZONE: OnceLock<Zone> = OnceLock::new();
+/// Provenance of the same zone snapshot find uses, including silent fallback.
+#[derive(Clone, Debug)]
+pub struct ZoneDiagnostic {
+    /// Selected zone file, or none for explicit UTC/POSIX rules.
+    pub source: Option<PathBuf>,
+    /// Why file loading fell back to a zero offset; none for valid rules.
+    pub fallback: Option<String>,
+    /// Bytes read from the selected file (bounded by 1 MiB plus one).
+    pub bytes: u64,
+    /// Leap-bearing TZif files cannot be used by find.
+    pub leap_seconds: bool,
+}
+
+struct Loaded {
+    zone: Zone,
+    diagnostic: ZoneDiagnostic,
+}
+
+impl Loaded {
+    fn new(zone: Zone, source: Option<PathBuf>, bytes: u64, fallback: Option<String>) -> Self {
+        let leap_seconds = zone.leap_seconds;
+        Self {
+            zone,
+            diagnostic: ZoneDiagnostic {
+                source,
+                fallback,
+                bytes,
+                leap_seconds,
+            },
+        }
+    }
+}
+
+static ZONE: OnceLock<Loaded> = OnceLock::new();
+
+/// Reports the process's lazily selected find zone without a second parser.
+pub fn zone_diagnostic() -> ZoneDiagnostic {
+    ZONE.get_or_init(Zone::load).diagnostic.clone()
+}
 
 #[cfg(test)]
 pub(super) fn loaded() -> bool {
@@ -36,7 +74,7 @@ pub(super) fn loaded() -> bool {
 }
 
 pub(super) fn local() -> &'static Zone {
-    ZONE.get_or_init(Zone::load)
+    &ZONE.get_or_init(Zone::load).zone
 }
 
 /// Discover the system database without embedding a store-specific path.
@@ -67,15 +105,24 @@ impl Zone {
         }
     }
 
-    fn load() -> Self {
+    fn load() -> Loaded {
         let Some(tz) = std::env::var_os("TZ") else {
-            return Self::file(Path::new("/etc/localtime")).unwrap_or(Self::utc(b"UTC".to_vec()));
+            let path = PathBuf::from("/etc/localtime");
+            return match Self::read_file(&path) {
+                Ok((zone, bytes)) => Loaded::new(zone, Some(path), bytes, None),
+                Err(error) => Loaded::new(
+                    Self::utc(b"UTC".to_vec()),
+                    Some(path),
+                    0,
+                    Some(error.to_string()),
+                ),
+            };
         };
         use std::os::unix::ffi::OsStrExt;
         let bytes = tz.as_bytes();
         let bytes = bytes.strip_prefix(b":").unwrap_or(bytes);
         if bytes.is_empty() {
-            return Self::utc(b"UTC".to_vec());
+            return Loaded::new(Self::utc(b"UTC".to_vec()), None, 0, None);
         }
         let path = Path::new(std::ffi::OsStr::from_bytes(bytes));
         let path = if path.is_absolute() {
@@ -83,38 +130,62 @@ impl Zone {
         } else {
             directory().join(path)
         };
-        if let Some(zone) = Self::file(&path) {
-            return zone;
-        }
+        let error = match Self::read_file(&path) {
+            Ok((zone, bytes)) => return Loaded::new(zone, Some(path), bytes, None),
+            Err(error) => error,
+        };
         if let Some(future) = Posix::parse(bytes) {
-            return Self {
-                transitions: Vec::new(),
-                offsets: Vec::new(),
-                future: Some(future),
-                leap_seconds: false,
-            };
+            return Loaded::new(
+                Self {
+                    transitions: Vec::new(),
+                    offsets: Vec::new(),
+                    future: Some(future),
+                    leap_seconds: false,
+                },
+                None,
+                0,
+                None,
+            );
         }
-        // glibc preserves the leading alphabetic name when a named zone cannot
-        // be loaded, even though its fallback offset is zero.
+        // Keep glibc's leading abbreviation on zero-offset fallback.
         let name = bytes
             .iter()
             .copied()
             .take_while(u8::is_ascii_alphabetic)
             .collect();
-        Self::utc(name)
+        Loaded::new(Self::utc(name), Some(path), 0, Some(error.to_string()))
     }
 
-    fn file(path: &Path) -> Option<Self> {
-        let mut bytes = Vec::new();
-        std::fs::File::open(path)
-            .ok()?
-            .take(MAX_FILE + 1)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        if bytes.len() as u64 > MAX_FILE {
-            return None;
+    fn read_file(path: &Path) -> io::Result<(Self, u64)> {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Linux O_NONBLOCK prevents a FIFO open from waiting before fstat.
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(0x800)
+            .open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "zone is not a regular file",
+            ));
         }
-        Self::parse(&bytes)
+        let mut bytes = Vec::new();
+        file.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_FILE {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                "zone exceeds 1 MiB",
+            ));
+        }
+        let zone = Self::parse(&bytes).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "malformed or unsupported TZif")
+        })?;
+        Ok((zone, bytes.len() as u64))
+    }
+
+    #[cfg(test)]
+    fn file(path: &Path) -> Option<Self> {
+        Self::read_file(path).ok().map(|(zone, _)| zone)
     }
 
     fn parse(bytes: &[u8]) -> Option<Self> {

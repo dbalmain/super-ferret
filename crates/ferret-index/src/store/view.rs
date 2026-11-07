@@ -152,7 +152,7 @@ impl View {
         catalog: &CatalogView,
         threads: usize,
     ) -> Result<Option<Self>, Error> {
-        Self::open_matching(dir, Some(catalog), threads)
+        Self::open_matching(dir, Some(catalog), threads, false)
     }
 
     /// Pins immutable index descriptors before the host opens its catalog.
@@ -161,7 +161,14 @@ impl View {
     /// a catalog read after this returns before using coverage or postings.
     /// Missing retired segments retry at most three manifest opens.
     pub fn open_unpaired(dir: &Path, threads: usize) -> Result<Option<Self>, Error> {
-        Self::open_matching(dir, None, threads)
+        Self::open_matching(dir, None, threads, false)
+    }
+
+    /// Pins read-only descriptors for diagnostics, preserving malformed or
+    /// incompatible state and exhausted publication races as errors.
+    /// As with `open_unpaired`, the host must read and fit a later catalog.
+    pub fn inspect_unpaired(dir: &Path, threads: usize) -> Result<Option<Self>, Error> {
+        Self::open_matching(dir, None, threads, true)
     }
 
     /// Whether this index can serve a catalog's incarnation and next DocId.
@@ -175,14 +182,34 @@ impl View {
         dir: &Path,
         catalog: Option<&CatalogView>,
         threads: usize,
+        strict: bool,
     ) -> Result<Option<Self>, Error> {
         for _ in 0..3 {
-            let Some(manifest) = Manifest::read(dir)?.filter(|m| match catalog {
-                Some(catalog) => fits(m, catalog),
-                None => m.tokenizer_version == TERM_VERSION && m.trigram_version == TRIGRAM_VERSION,
-            }) else {
+            let manifest = if strict {
+                Manifest::inspect(dir)?
+            } else {
+                Manifest::read(dir)?
+            };
+            let Some(manifest) = manifest else {
                 return Ok(None);
             };
+            let compatible = match catalog {
+                Some(catalog) => fits(&manifest, catalog),
+                None => {
+                    manifest.tokenizer_version == TERM_VERSION
+                        && manifest.trigram_version == TRIGRAM_VERSION
+                }
+            };
+            if !compatible {
+                if strict {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "incompatible content index versions",
+                    )
+                    .into());
+                }
+                return Ok(None);
+            }
             match open_pairs(dir, &manifest, threads) {
                 Ok((segments, trigrams)) => {
                     return Ok(Some(Self {
@@ -195,6 +222,13 @@ impl View {
                 Err(Error::Io(error)) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error),
             }
+        }
+        if strict {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "content publication changed or a selected segment is missing; retry inspection",
+            )
+            .into());
         }
         Ok(None)
     }

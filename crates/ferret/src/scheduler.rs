@@ -133,6 +133,14 @@ impl Scheduler {
         self.admit_policy(kind, view, false, 0, 0)
     }
 }
+/// Shared admission headroom for the controller and read-only diagnostics.
+pub(crate) fn required_disk(configured: u64, names: u32, dormant: u64, operation: u64) -> u64 {
+    scaled(configured, names)
+        .max(configured.min(16 << 20))
+        .max(operation)
+        .saturating_add(dormant)
+}
+
 fn scaled(bytes: u64, names: u32) -> u64 {
     // Linear at 10M; a floor covers fixed scratch on small catalogs. Ceil so
     // scaling never truncates a positive requirement to zero.
@@ -177,10 +185,12 @@ impl Scheduler {
             .saturating_add(self.config.additional_memory)
             .saturating_add(watch_bytes)
             .saturating_add(dormant_memory);
-        let required_disk = scaled(self.config.disk, view.name_count())
-            .max(self.config.disk.min(16 << 20))
-            .max(disk_bytes)
-            .saturating_add(dormant_disk);
+        let required_disk = required_disk(
+            self.config.disk,
+            view.name_count(),
+            dormant_disk,
+            disk_bytes,
+        );
         let result = if polite && let Some(reason) = m.status.paused {
             Err(reason)
         } else if m.status.sample.memory.is_none_or(|n| n < required_memory) {

@@ -382,6 +382,15 @@ impl<R: ReadAt> Segment<R> {
         })
     }
 
+    /// Bytes validated at open, excluding unread payload chunks.
+    pub fn metadata_bytes(&self) -> u64 {
+        let section_count = sections(self.codec).map_or(0, <[Section]>::len);
+        head_len(section_count) as u64
+            + self.lengths[Section::Index as usize]
+            + self.lengths[Section::Sums as usize]
+            + self.lengths[Section::FingerprintIndex as usize]
+    }
+
     /// Bytes of `section`.
     pub fn section_bytes(&self, section: Section) -> u64 {
         self.lengths[section as usize]
@@ -598,6 +607,52 @@ impl<R: ReadAt> Segment<R> {
                 }))
             }
         }
+    }
+
+    /// Checks every stored byte, for diagnostics (D141 full tier): each chunk
+    /// of the blocks, postings and fingerprint sections against its sum, then
+    /// every term, list and fingerprint record through the query decoders.
+    /// Queries verify only the chunks they touch. Returns the bytes swept.
+    pub fn verify(&self) -> Result<u64, ReadError> {
+        const RUN: usize = 64 * CHUNK;
+        let mut swept = 0;
+        let mut buffer = vec![0; RUN];
+        for section in [Section::Blocks, Section::Postings, Section::Fingerprints] {
+            let ((offset, len), sums) = self.extent(section)?;
+            let mut from = 0;
+            while from < len {
+                let piece = &mut buffer[..(len - from).min(RUN as u64) as usize];
+                self.source.read_exact_at(piece, offset + from)?;
+                let first = (from / CHUNK as u64) as usize;
+                for (i, chunk) in piece.chunks(CHUNK).enumerate() {
+                    let at = (first + i) * 16;
+                    if sums.get(at..at + 16) != Some(&checksum(chunk)[..]) {
+                        return Err(ReadError::Corrupt(section));
+                    }
+                }
+                from += piece.len() as u64;
+            }
+            swept += len;
+        }
+        let mut terms = self.terms();
+        let mut docs = Vec::new();
+        while let Some((_, entry)) = terms.next_term()? {
+            let Hit::Postings(postings) = self.read(&entry)? else {
+                continue;
+            };
+            docs.clear();
+            postings.decode(&mut docs);
+            let ordered = docs.windows(2).all(|pair| pair[0] < pair[1]);
+            if docs.len() != entry.df as usize
+                || !ordered
+                || docs.last().is_some_and(|&doc| doc > self.info.last)
+            {
+                return Err(ReadError::Corrupt(Section::Postings));
+            }
+        }
+        let mut records = self.records();
+        while records.next_record()?.is_some() {}
+        Ok(swept)
     }
 
     /// A block's first term, in the resident index bytes.

@@ -34,7 +34,8 @@ pub use refresh::{
 
 pub use walk::{
     Boundary, Decided, Event, EventVisitor, FaultContext, IoOp, Listed, Stat, WalkOptions,
-    WorkTree, WorkTreeKind, default_workers, load_grep_policy, load_policy, walk, walk_parallel,
+    WorkTree, WorkTreeKind, default_workers, load_grep_policy, load_policy, probe_root, walk,
+    walk_parallel,
 };
 
 /// Locks `mutex`, taking the guard even if a panicking holder poisoned it,

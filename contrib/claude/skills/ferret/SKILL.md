@@ -128,7 +128,6 @@ the command line is still read. `.ignore` and `.rgignore` do not apply to the
 index, so ferret can return files rg would skip; only `grep` outside the
 indexed roots honours them.
 
-
 ## Installation health
 
 Run `ferret healthcheck --json` to diagnose storage, roots, configuration and
@@ -144,4 +143,5 @@ generations, checked bytes and skipped checks. Paths preserve exact bytes via
 `path_base64` when necessary. Query-log text is never printed.
 Exit 0 is healthy, 1 warnings only (including an absent daemon), 2 usage,
 and 3 errors or incomplete required checks. Follow each finding's action;
-indexing is not a universal repair for a corrupt catalog.
+indexing is not a universal repair for a corrupt catalog. Text output lists
+only warnings and errors, then the summary; `--json` lists every check.

@@ -9,6 +9,10 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use crate::cli::{Context, Exit};
 use crate::json::Object;
 
+mod full;
+mod installation;
+mod storage;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Severity {
     Info,
@@ -40,6 +44,8 @@ struct Report {
     findings: Vec<Finding>,
     bytes: u64,
     generation: Option<ferret_catalog::Generation>,
+    content_sequence: Option<u64>,
+    daemon_generation: Option<(String, u64, u64)>,
     started: Instant,
 }
 
@@ -50,6 +56,8 @@ impl Report {
             findings: Vec::new(),
             bytes: 0,
             generation: None,
+            content_sequence: None,
+            daemon_generation: None,
             started: Instant::now(),
         }
     }
@@ -90,6 +98,9 @@ impl Report {
     fn render(&self, json: bool) -> Vec<u8> {
         let mut out = Vec::new();
         for f in &self.findings {
+            if !json && f.severity == Severity::Info {
+                continue;
+            }
             if json {
                 let mut o = Object::new(&mut out);
                 o.int("v", 1)
@@ -148,10 +159,35 @@ impl Report {
                         .map_or(0, |d| d.as_millis() as i128),
                 );
             crate::find_json::generation(&mut o, self.generation);
+            o.opt_int("content_sequence", self.content_sequence);
+            if let Some((incarnation, checkpoint, sequence)) = &self.daemon_generation {
+                o.object("daemon_generation", |o| {
+                    o.str("incarnation", incarnation)
+                        .int("checkpoint", *checkpoint)
+                        .int("sequence", *sequence);
+                });
+            } else {
+                o.null("daemon_generation");
+            }
             o.end();
             out.push(b'\n');
         } else {
-            out.extend_from_slice(format!("healthcheck {}: exit {}, {} checked bytes, {skipped} skipped checks; {scope}\n", if self.full { "full" } else { "fast" }, self.exit() as u8, self.bytes).as_bytes());
+            let passed = self.findings.len()
+                - self
+                    .findings
+                    .iter()
+                    .filter(|f| f.severity != Severity::Info)
+                    .count();
+            out.extend_from_slice(
+                format!(
+                    "healthcheck {}: exit {}, {passed} checks without warnings (--json lists \
+                     them), {} checked bytes, {skipped} skipped checks; {scope}\n",
+                    if self.full { "full" } else { "fast" },
+                    self.exit() as u8,
+                    self.bytes
+                )
+                .as_bytes(),
+            );
         }
         out
     }
@@ -159,30 +195,54 @@ impl Report {
 
 pub(crate) fn run(context: &Context, full: bool, json: bool) -> Exit {
     let mut report = Report::new(full);
+    let pins = storage::check(context, &mut report);
     report.finding(
-        "installation",
-        Severity::Error,
-        "incomplete",
-        Some(&context.index),
-        "installation checks are not available in this command/output slice",
-        "complete D141's check implementation before using this result",
-    );
-    report.finding(
-        "content.payload",
+        "storage.pin",
         Severity::Info,
-        "skipped",
+        "observed",
         None,
-        "stored content payloads have not been checked",
+        format!(
+            "catalog validated = {}; content pinned = {}; inspection holds no writer lock",
+            pins.catalog.is_some(),
+            pins.content.is_some()
+        ),
         "",
     );
+    let globals = installation::check(context, &mut report);
     report.finding(
-        "daemon",
-        Severity::Warning,
-        "unknown",
+        "policy.inputs",
+        Severity::Info,
+        "observed",
         None,
-        "daemon has not been probed",
+        format!(
+            "{} ferret and {} Git global rule bytes selected; ferret input known = {}",
+            globals.ferret.len(),
+            globals.git.len(),
+            globals.known
+        ),
         "",
     );
+    if full {
+        let global = globals.known.then_some(globals.ferret.as_str());
+        full::check(
+            context,
+            pins.catalog.as_ref(),
+            pins.content.as_ref(),
+            global,
+            &mut report,
+        );
+    } else {
+        for check in ["content.payload", "query_log.history", "policy.scoped"] {
+            report.finding(
+                check,
+                Severity::Info,
+                "skipped",
+                None,
+                "fast tier skips stored content payloads, log history and scoped policies",
+                "use --full for stored bytes; neither tier reads source-file content",
+            );
+        }
+    }
     let exit = report.exit();
     match crate::cli::print("healthcheck", &report.render(json)) {
         Exit::Ok => exit,

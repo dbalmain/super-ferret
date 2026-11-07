@@ -424,6 +424,11 @@ fn load_kind(
 /// in that directory applies. A named file that cannot be read means no
 /// global excludes rather than the default, and nothing here is an error.
 fn git_global_excludes() -> Option<Vec<u8>> {
+    inspect_global_excludes(|_, _| {})
+}
+
+/// Same rg-compatible input selection, retaining read faults for diagnostics.
+pub(crate) fn inspect_global_excludes(mut fault: impl FnMut(&Path, &io::Error)) -> Option<Vec<u8>> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|p| !p.is_empty())
@@ -437,7 +442,13 @@ fn git_global_excludes() -> Option<Vec<u8>> {
         config.as_ref().map(|config| config.join("git/config")),
     ];
     let named = sources.into_iter().flatten().find_map(|source| {
-        let text = read_global(&source).ok().flatten()?;
+        let text = match read_global(&source) {
+            Ok(text) => text?,
+            Err(error) => {
+                fault(&source, &error);
+                return None;
+            }
+        };
         let value = text.split(|&b| b == b'\n').find_map(excludes_file)?;
         // A value that is not UTF-8 discards the whole file, as in rg.
         let value = std::str::from_utf8(value).ok()?;
@@ -447,7 +458,13 @@ fn git_global_excludes() -> Option<Vec<u8>> {
         })
     });
     let path = named.or_else(|| config.map(|config| config.join("git/ignore")))?;
-    read_global(&path).ok().flatten()
+    match read_global(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            fault(&path, &error);
+            None
+        }
+    }
 }
 
 /// The value of an `excludesFile = VALUE` line, as rg recognises one: the

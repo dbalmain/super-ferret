@@ -172,6 +172,13 @@ impl Manifest {
         }
     }
 
+    /// Exact encoded bytes, including the manifest's trailing digest.
+    pub fn byte_len(&self) -> u64 {
+        (HEAD + 16) as u64
+            + self.segments.len() as u64 * ENTRY as u64
+            + self.unreadable.len() as u64 * 4
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut out =
             Vec::with_capacity(HEAD + self.segments.len() * ENTRY + self.unreadable.len() * 4 + 16);
@@ -293,17 +300,35 @@ impl Manifest {
     /// decode. Something other than a regular file at the name does not
     /// decode, and is never waited on (`crate::regular`).
     pub fn read(dir: &Path) -> io::Result<Option<Self>> {
+        Self::read_mode(dir, false)
+    }
+
+    /// Read-only diagnostics: unlike `read`, invalid/unsupported manifests
+    /// are errors, distinct from absence. Uses the same bounded decoder.
+    pub fn inspect(dir: &Path) -> io::Result<Option<Self>> {
+        Self::read_mode(dir, true)
+    }
+
+    fn read_mode(dir: &Path, strict: bool) -> io::Result<Option<Self>> {
         let file = match regular::open(&dir.join(FILE)) {
             Ok(file) => file,
             Err(error)
-                if error.kind() == io::ErrorKind::NotFound || regular::is_not_regular(&error) =>
+                if error.kind() == io::ErrorKind::NotFound
+                    || !strict && regular::is_not_regular(&error) =>
             {
                 return Ok(None);
             }
             Err(error) => return Err(error),
         };
         let len = file.metadata()?.len();
-        Self::read_from(&file, len)
+        let manifest = Self::read_from(&file, len)?;
+        if strict && manifest.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid or unsupported content manifest",
+            ));
+        }
+        Ok(manifest)
     }
 
     /// Reads a manifest that was `len` bytes when it was opened: the fixed

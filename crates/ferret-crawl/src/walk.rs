@@ -346,6 +346,17 @@ impl<V: EventVisitor> Walker<'_, V> {
     }
 }
 
+/// Probe a root with crawl's open flags and one directory read, without
+/// walking children or loading policy. Returns the opened directory identity.
+pub fn probe_root(root: &Path) -> io::Result<(u64, u64)> {
+    let fd = open_path(root, root_dir_flags(), Mode::empty())?;
+    let stat = fstat(&fd)?;
+    let mut buffer = [std::mem::MaybeUninit::uninit(); 8192];
+    let mut entries = rustix::fs::RawDir::new(fd.as_fd(), &mut buffer);
+    let _ = entries.next().transpose()?;
+    Ok((stat.st_dev, stat.st_ino))
+}
+
 fn root_dir_flags() -> OFlags {
     OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC
 }

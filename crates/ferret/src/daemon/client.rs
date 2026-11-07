@@ -18,6 +18,7 @@ use crate::protocol::{self, Value};
 
 mod connect;
 use connect::{ConnectError, Connected, connect};
+pub(crate) use connect::{Probe, probe};
 
 pub(crate) fn search(
     context: &Context,

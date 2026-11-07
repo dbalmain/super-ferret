@@ -253,3 +253,78 @@ fn supports_queries(hello: &Value) -> bool {
             .any(|value| value.text() == Some(*required))
     })
 }
+
+/// Passive observations; only a compatible, ready owner receives `status`.
+pub(crate) struct Probe {
+    pub(crate) hello: Value,
+    pub(crate) status: Option<Value>,
+    pub(crate) compatible: bool,
+}
+
+/// Bound the whole probe, including connect and partial protocol messages.
+/// A timed-out worker owns only read-only discovery and a status connection;
+/// it cannot spawn, drain, repair or acquire writer ownership.
+pub(crate) fn probe(index: &Path) -> io::Result<Probe> {
+    let index = index.to_owned();
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("ferret-health-probe".into())
+        .spawn(move || {
+            let _ = send.send(probe_now(&index));
+        })?;
+    receive
+        .recv_timeout(Duration::from_millis(500))
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                "daemon health probe exceeded 500 ms",
+            )
+        })?
+}
+
+fn probe_now(index: &Path) -> io::Result<Probe> {
+    let endpoint = Endpoint::inspect(index)?;
+    let handshake = Handshake {
+        endpoint: &endpoint,
+        context: endpoint::context()?,
+        incarnation: None,
+        until: Instant::now() + Duration::from_millis(500),
+        can_spawn: false,
+        writer: false,
+    };
+    let (stream, _) = open_socket(&endpoint)?;
+    stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+    stream.set_write_timeout(Some(Duration::from_millis(500)))?;
+    let mut reader = BufReader::new(stream);
+    let mut line = Vec::new();
+    let hello = event(&mut reader, &mut line)?;
+    let compatible = handshake.same_context(&hello) && handshake.can_serve(&hello);
+    let mut status = None;
+    if compatible && field_text(&hello, "state") == Some("ready") {
+        reader
+            .get_mut()
+            .write_all(b"{\"id\":\"healthcheck\",\"op\":\"status\",\"args\":[]}\n")?;
+        for _ in 0..8 {
+            let value = event(&mut reader, &mut line)?;
+            match field_text(&value, "event") {
+                Some("status") => {
+                    status = Some(value);
+                    break;
+                }
+                Some("error" | "end") => break,
+                _ => {}
+            }
+        }
+        if status.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "daemon omitted health status",
+            ));
+        }
+    }
+    Ok(Probe {
+        hello,
+        status,
+        compatible,
+    })
+}

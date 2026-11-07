@@ -23,6 +23,7 @@ mod holders;
 mod host;
 mod json;
 mod live;
+pub(crate) use live::inspect_global_excludes;
 mod names;
 mod output;
 mod preflight;

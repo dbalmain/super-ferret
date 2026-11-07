@@ -19,6 +19,8 @@ use std::ffi::OsString;
 use std::io;
 use std::path::Path;
 
+pub use zone::{ZoneDiagnostic, zone_diagnostic};
+
 pub use output::{OutputBuffer, spill_path};
 pub use parse::{ParseError, Plan};
 pub use walk::{

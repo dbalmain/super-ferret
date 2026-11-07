@@ -29,9 +29,8 @@ pub(crate) fn resources(o: &mut Object<'_>) {
         });
 }
 
-pub(crate) fn catalog_fields(o: &mut Object<'_>, session: &QuerySession) {
-    index_fields(o, Some(session));
-    let catalog = session.catalog();
+/// Durable retained/opaque coverage, independent of the last refresh report.
+pub(crate) fn protection(catalog: &ferret_catalog::Catalog) -> (usize, usize) {
     let protected = catalog
         .dir_ids()
         .filter(|&id| catalog.retained_at(id).is_some())
@@ -40,6 +39,31 @@ pub(crate) fn catalog_fields(o: &mut Object<'_>, session: &QuerySession) {
         .dir_ids()
         .filter(|&id| catalog.entry_count(id).is_none() && catalog.retained_at(id).is_none())
         .count();
+    (protected, opaque)
+}
+
+/// Live coverage counts shared with read-only health diagnostics.
+pub(crate) fn coverage(
+    view: Option<&ferret_index::View>,
+    live: &ferret_index::DocSet,
+) -> (u64, u64, u64) {
+    let uncovered = view.map_or(u64::from(live.len()), |v| {
+        u64::from(v.uncovered_set(live).len())
+    });
+    let unreadable = view.map_or(0, |v| {
+        v.manifest()
+            .unreadable
+            .iter()
+            .filter(|&&d| live.contains(d))
+            .count() as u64
+    });
+    (u64::from(live.len()) - uncovered, uncovered, unreadable)
+}
+
+pub(crate) fn catalog_fields(o: &mut Object<'_>, session: &QuerySession) {
+    index_fields(o, Some(session));
+    let catalog = session.catalog();
+    let (protected, opaque) = protection(catalog);
     // Status reads protection from the published catalog, as polling does,
     // never from the last report, which covers only the scopes it observed.
     o.int("protected_scopes", protected as u64)
@@ -135,25 +159,13 @@ pub(crate) fn local(context: &Context, census: bool) -> Exit {
 
 fn index_fields(o: &mut Object<'_>, session: Option<&QuerySession>) {
     let live = session.map(QuerySession::live);
-    let live_count = live.map_or(0, |l| u64::from(l.len()));
     let view = session.and_then(QuerySession::content);
-    let uncovered = match (view, live) {
-        (Some(view), Some(live)) => u64::from(view.uncovered_set(live).len()),
-        _ => live_count,
-    };
+    let empty = ferret_index::DocSet::empty(0);
+    let (covered, uncovered, unreadable) = coverage(view, live.unwrap_or(&empty));
     o.object("index", |o| {
-        o.int("covered", live_count - uncovered)
+        o.int("covered", covered)
             .int("uncovered", uncovered)
-            .int(
-                "unreadable",
-                view.map_or(0, |v| {
-                    v.manifest()
-                        .unreadable
-                        .iter()
-                        .filter(|&&d| live.is_some_and(|l| l.contains(d)))
-                        .count() as u64
-                }),
-            )
+            .int("unreadable", unreadable)
             .int("segments", view.map_or(0, |v| v.segments().len() as u64))
             .int(
                 "bytes",

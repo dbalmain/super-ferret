@@ -346,7 +346,7 @@ impl Effects for Output {
 
 // A single boolean needs no general configuration parser or new dependency.
 // A dangling symlink is no file, as it always was; a FIFO must not block.
-fn read_config(path: &Path) -> io::Result<bool> {
+pub(crate) fn read_config(path: &Path) -> io::Result<bool> {
     match crate::config_file::read(path) {
         Ok(Contents::Bytes(bytes)) => match String::from_utf8(bytes) {
             Ok(text) => parse_config(&text),

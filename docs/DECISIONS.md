@@ -8163,8 +8163,14 @@ anyway, A.
 
 ## D141 — What `ferret healthcheck` checks, and where it runs
 
-**Status: answered, 2026-11-07: every recommendation (scope B, cost B,
-host B, repairs A, output B, periodic A).** Building.
+**Status: built, 2026-11-07, every recommendation (scope B, cost B, host B,
+repairs A, output B, periodic A).** `ferret healthcheck [--full] [--json]`.
+Text output lists warnings and errors only; `--json` lists every check. On a
+release build with a 50k-file, 20 MB fixture index: fast under 10 ms, full
+0.59 s, both under 9 MB RSS. Every one of a segment's 2,379 bytes, flipped
+singly, fails `--full`; the fast tier catches the head, block index and sums
+and leaves the chunked payload to `--full`. `Segment::verify` is the one new
+sweep: every chunk against its sum, then every term, list and record decoded.
 
 > Dave (2026-11-07, in chat): Accept D141 as recommended, go ahead.
 

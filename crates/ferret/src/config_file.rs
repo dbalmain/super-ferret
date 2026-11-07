@@ -31,14 +31,23 @@ pub(crate) enum Contents {
     NotRegular,
 }
 
+/// Opens an existing regular file for read-only metadata/stream inspection.
+/// No creation, no wait on FIFO open; symlinks to regular files are allowed.
+pub(crate) fn open_read(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(not_regular());
+    }
+    Ok(file)
+}
+
 /// The contents of `path`. A dangling symlink is an error (`NotFound`), not
 /// [`Contents::Missing`]: what it pointed at is unknown.
 pub(crate) fn read(path: &Path) -> io::Result<Contents> {
-    let mut file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(NONBLOCK)
-        .open(path)
-    {
+    let mut file = match open_read(path) {
         Ok(file) => file,
         Err(e)
             if e.kind() == io::ErrorKind::NotFound
@@ -49,12 +58,11 @@ pub(crate) fn read(path: &Path) -> io::Result<Contents> {
         }
         // A directory opens; anything else that cannot (a socket is ENXIO)
         // is not a file either. An error that is just about access is kept.
-        Err(e) if e.raw_os_error() == Some(ENXIO) => return Ok(Contents::NotRegular),
+        Err(e) if e.raw_os_error() == Some(ENXIO) || e.kind() == io::ErrorKind::InvalidInput => {
+            return Ok(Contents::NotRegular);
+        }
         Err(e) => return Err(e),
     };
-    if !file.metadata()?.is_file() {
-        return Ok(Contents::NotRegular);
-    }
     let mut bytes = Vec::new();
     let mut chunk = [0; 8192];
     loop {

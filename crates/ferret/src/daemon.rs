@@ -13,8 +13,8 @@ mod permits;
 mod requests;
 mod writer;
 pub(crate) use client::{
-    daemon_stats as stats_json, daemon_stats_text as stats_text, daemon_status as status, find,
-    grep, search, spawn_resident, writer_command as write,
+    Probe, daemon_stats as stats_json, daemon_stats_text as stats_text, daemon_status as status,
+    find, grep, probe, search, spawn_resident, writer_command as write,
 };
 
 use std::ffi::OsString;
@@ -29,6 +29,7 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use endpoint::Endpoint;
+pub(crate) use endpoint::uid as effective_uid;
 use permits::Permits;
 use requests::connection;
 
