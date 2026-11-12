@@ -8181,9 +8181,12 @@ symlinked `.git`), and a catalogued directory that no longer opens is an
 error (the requested check is incomplete) naming how many directories below
 it went uninspected. The log is
 read one line at a time; lines over 1 MiB are counted, not parsed. A missing
-root is an error.
+root is an error. No running daemon is info, not a warning, since the idle
+timeout makes it the usual healthy state; an unreachable one still warns.
 
 > Dave (2026-11-07, in chat): Accept D141 as recommended, go ahead.
+
+> Dave (2026-11-12, in chat): an absent daemon counts as healthy (exit 0).
 
 **Question:** Should one read-only command check the whole installation,
 with every catalog section checked by default and a separate full pass over

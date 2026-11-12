@@ -164,12 +164,12 @@ fn fast_checks_healthy_storage_and_absent_daemon_without_mutating_it() {
     let output = fixture.run(&["healthcheck", "--json"]);
     assert_eq!(
         output.status.code(),
-        Some(1),
+        Some(0),
         "{}",
         String::from_utf8_lossy(&output.stdout)
     );
     let text = json_lines(&output);
-    assert!(text.contains("daemon.reachable"));
+    assert!(text.contains("\"check\":\"daemon.reachable\",\"severity\":\"info\""));
     assert!(text.contains("all 28 sections"));
     assert_eq!(fs::read(&log).unwrap(), before);
     let _daemon = fixture.daemon(None);
@@ -301,7 +301,7 @@ fn full_finds_payload_damage_the_fast_tier_leaves_to_it() {
         let mut bytes = healthy.clone();
         bytes[at] ^= 0xff;
         fs::write(&segment, &bytes).unwrap();
-        fixture.run(&["healthcheck"]).status.code() == Some(1)
+        fixture.run(&["healthcheck"]).status.code() == Some(0)
     });
     assert!(escaped, "no payload byte escaped the fast tier");
     let output = fixture.run(&["healthcheck", "--full", "--json"]);
@@ -310,11 +310,7 @@ fn full_finds_payload_damage_the_fast_tier_leaves_to_it() {
     assert!(text.contains("\"check\":\"content.payload\",\"severity\":\"error\""));
     fs::write(&segment, &healthy).unwrap();
     let output = fixture.run(&["healthcheck", "--full", "--json"]);
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "only the absent daemon warns"
-    );
+    assert_eq!(output.status.code(), Some(0), "an absent daemon is healthy");
     let text = json_lines(&output);
     assert!(text.contains("\"check\":\"query_log.history\""));
     assert!(text.contains("\"check\":\"policy.scoped\""));

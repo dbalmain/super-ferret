@@ -281,7 +281,11 @@ fn daemon(context: &Context, report: &mut Report) {
             );
             report.finding(
                 "daemon.reachable",
-                Severity::Warning,
+                if absent {
+                    Severity::Info
+                } else {
+                    Severity::Warning
+                },
                 if absent { "absent" } else { "unavailable" },
                 Some(&context.index),
                 if absent {
