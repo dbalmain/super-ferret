@@ -2196,6 +2196,10 @@ comparison logs and the query log. Transport and privacy design at that point.
 `ferret healthcheck` (Dave, 2026-11-07): built 2026-11-07 (D141). Later:
 source-byte audit, `--fix`, a daemon timer and stored health history.
 
+D142 built (2026-11-14): full passes retry unreadable content; `ferret index
+--rebuild` rebuilds content locally or through the daemon while preserving
+catalog, roots and settings. Resident queries keep their old postings during it.
+
 Extraction: PDFs, image and video metadata out of the box, then a plugin
 interface for other formats. TUI (ratatui) and GUI (Tauri, or not — undecided on
 purpose). Semantic search as a scoped plugin. Symlinks matched through their

@@ -287,10 +287,10 @@ impl<'h> Background<'h> {
                         w.reconcile(&report.view);
                     }
                 }
-                if reason == RefreshReason::Backstop {
-                    if let Err(error) = self.engine.retry_content(Some(self.scheduler.limiter())) {
-                        lock(&self.host.writer_status).error = Some(error.to_string());
-                    }
+                if reason == RefreshReason::Backstop
+                    && let Err(error) = self.engine.retry_content(Some(self.scheduler.limiter()))
+                {
+                    lock(&self.host.writer_status).error = Some(error.to_string());
                 }
                 self.initial = false;
                 self.retry_due = None;

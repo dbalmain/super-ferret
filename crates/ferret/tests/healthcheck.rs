@@ -12,8 +12,11 @@ struct Fixture(PathBuf);
 
 impl Fixture {
     fn new(name: &str) -> Self {
-        let base =
-            std::env::temp_dir().join(format!("ferret-health-{}-{name}", std::process::id()));
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .canonicalize()
+            .unwrap()
+            .join(format!("ferret-health-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         for dir in [
             "tree", "home", "runtime", "config", "data", "state", "cache",
@@ -63,7 +66,44 @@ impl Fixture {
         );
     }
 
+    fn plant_unreadables(&self) {
+        let _session = ferret_catalog::WriterSession::open(&self.0.join("data/ferret")).unwrap();
+        // Rebuild the content index with a reader that fails every document, as
+        // a read that raced a writer does; the catalog keeps both
+        // documents live.
+        let index = self.0.join("data/ferret");
+        let content = index.join("index");
+        fs::remove_dir_all(&content).unwrap();
+        let catalog = ferret_catalog::Catalog::open(&index).unwrap().unwrap();
+        catalog.load_all().unwrap();
+        let live = ferret::engine::live_documents(&catalog);
+        let view = ferret_index::CatalogView {
+            incarnation: catalog.generation().incarnation,
+            live: &live,
+        };
+        let mut writer = ferret_index::IndexWriter::open(&content, &view).unwrap();
+        let followed = writer
+            .follow(&view, &ferret_index::Budget::unbounded(), &mut |_, _| {
+                Err(ferret_index::Fault::Unreadable)
+            })
+            .unwrap();
+        assert_eq!(followed.unreadable, 2);
+        drop(writer);
+    }
+
+    fn battery(&self) -> PathBuf {
+        let power = self.0.join("power");
+        fs::create_dir_all(power.join("BAT0")).unwrap();
+        fs::write(power.join("BAT0/type"), "Battery\n").unwrap();
+        fs::write(power.join("BAT0/status"), "Discharging\n").unwrap();
+        power
+    }
+
     fn daemon(&self, build: Option<&str>) -> Daemon {
+        self.daemon_with(build, &[])
+    }
+
+    fn daemon_with(&self, build: Option<&str>, env: &[(&str, &str)]) -> Daemon {
         let mut command = self.configured(env!("CARGO_BIN_EXE_ferretd"));
         command
             .args(["--idle-ms", "60000"])
@@ -74,6 +114,7 @@ impl Fixture {
         if let Some(build) = build {
             command.env("FERRET_DAEMON_TEST_BUILD", build);
         }
+        command.envs(env.iter().copied());
         let child = command.spawn().unwrap();
         let mut daemon = Daemon(child);
         let until = Instant::now() + Duration::from_secs(10);
@@ -150,6 +191,17 @@ fn command_reports_incomplete_installation_and_rejects_repairs() {
         Some(2)
     );
     assert_eq!(fixture.run(&["search", "--full"]).status.code(), Some(2));
+    assert_eq!(
+        fixture
+            .run(&["index", "--rebuild", "directory"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        fixture.run(&["index", "--rebuild", "--json"]).status.code(),
+        Some(2)
+    );
     assert!(
         String::from_utf8(fixture.run(&["help"]).stdout)
             .unwrap()
@@ -189,26 +241,7 @@ fn fast_checks_healthy_storage_and_absent_daemon_without_mutating_it() {
 fn fast_names_each_unreadable_document_and_what_opening_it_says_now() {
     let fixture = Fixture::new("unreadable");
     fixture.index();
-    // Rebuild the content index with a reader that fails every document, as a
-    // read that raced a writer does; the catalog keeps both documents live.
-    let index = fixture.0.join("data/ferret");
-    let content = index.join("index");
-    fs::remove_dir_all(&content).unwrap();
-    let catalog = ferret_catalog::Catalog::open(&index).unwrap().unwrap();
-    catalog.load_all().unwrap();
-    let live = ferret::engine::live_documents(&catalog);
-    let view = ferret_index::CatalogView {
-        incarnation: catalog.generation().incarnation,
-        live: &live,
-    };
-    let mut writer = ferret_index::IndexWriter::open(&content, &view).unwrap();
-    let followed = writer
-        .follow(&view, &ferret_index::Budget::unbounded(), &mut |_, _| {
-            Err(ferret_index::Fault::Unreadable)
-        })
-        .unwrap();
-    assert_eq!(followed.unreadable, 2);
-    drop(writer);
+    fixture.plant_unreadables();
     let private = fixture.0.join("tree/two.txt");
     fs::set_permissions(&private, fs::Permissions::from_mode(0o000)).unwrap();
     let output = fixture.run(&["healthcheck", "--json"]);
@@ -229,14 +262,20 @@ fn fast_names_each_unreadable_document_and_what_opening_it_says_now() {
     // D142: carry the same content hashes through a real full pass. Search
     // can verify uncovered documents too, so also require the marker to go.
     let output = fixture.run(&["index"]);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let search = fixture.run(&["search", "text:shared"]);
     assert!(search.status.success());
     let paths = String::from_utf8(search.stdout).unwrap();
-    assert!(paths.contains("one.txt") && paths.contains("two.txt"), "{paths}");
+    assert!(
+        paths.contains("one.txt") && paths.contains("two.txt"),
+        "{paths}"
+    );
     let health = fixture.run(&["healthcheck", "--json"]);
     assert!(!json_lines(&health).contains("coverage.unreadable"));
-
 }
 
 #[test]
@@ -463,4 +502,206 @@ fn full_policy_reads_grep_inputs_behind_a_symlinked_git() {
             .any(|row| row.contains("\"outcome\":\"failed\"") && row.contains("exclude")),
         "{rows:?}"
     );
+}
+
+// D142: rebuilding must use the existing catalog, preserving roots/settings
+// and deriving all postings again, both locally and through its writer owner.
+#[test]
+fn rebuild_preserves_searches_and_covers_unreadables_locally_and_in_the_daemon() {
+    for daemon in [false, true] {
+        let fixture = Fixture::new(if daemon {
+            "rebuild-daemon"
+        } else {
+            "rebuild-local"
+        });
+        fixture.index();
+        let queries = ["text:shared", "text:one", "text:two"];
+        let before: Vec<_> = queries
+            .iter()
+            .map(|query| {
+                let output = fixture.run(&["search", query]);
+                assert!(output.status.success(), "{output:?}");
+                output.stdout
+            })
+            .collect();
+        let roots = fixture.run(&["roots", "list"]).stdout;
+        let index = fixture.0.join("data/ferret");
+        let settings = fs::read(index.join("settings")).unwrap();
+        let catalog = ferret_catalog::Catalog::open(&index).unwrap().unwrap();
+        let incarnation = catalog.generation().incarnation;
+        let next_doc = catalog.next_doc();
+        fixture.plant_unreadables();
+        assert!(
+            json_lines(&fixture.run(&["healthcheck", "--json"])).contains("coverage.unreadable")
+        );
+        // Pause background refresh while keeping the explicit command lane
+        // runnable, so the daemon cannot repair the fault before rebuild.
+        let power = fixture.battery();
+        // Content-only rebuild must not discover a new catalog document.
+        fs::write(fixture.0.join("tree/new.txt"), "uncatalogued").unwrap();
+        let _daemon = daemon.then(|| {
+            fixture.daemon_with(None, &[("FERRET_SIGNAL_POWER", power.to_str().unwrap())])
+        });
+        if daemon {
+            assert!(
+                json_lines(&fixture.run(&["healthcheck", "--json"]))
+                    .contains("coverage.unreadable")
+            );
+        }
+        let mut command = fixture.command();
+        command.args(["index", "--rebuild"]);
+        if daemon {
+            command.env_remove("FERRET_NO_DAEMON");
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"content index rebuilt\n");
+        for (query, expected) in queries.iter().zip(&before) {
+            let mut command = fixture.command();
+            command.args(["search", query]);
+            if daemon {
+                command.env_remove("FERRET_NO_DAEMON");
+            }
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(&output.stdout, expected);
+        }
+        let manifest = ferret_index::Manifest::read(&index.join("index"))
+            .unwrap()
+            .unwrap();
+        assert!(manifest.unreadable.is_empty());
+        assert_eq!(manifest.frontier, next_doc.0);
+        assert!(
+            !json_lines(&fixture.run(&["healthcheck", "--json"])).contains("coverage.unreadable")
+        );
+        assert_eq!(fixture.run(&["roots", "list"]).stdout, roots);
+        assert_eq!(fs::read(index.join("settings")).unwrap(), settings);
+        let after = ferret_catalog::Catalog::open(&index).unwrap().unwrap();
+        assert_eq!(after.generation().incarnation, incarnation);
+        assert_eq!(after.next_doc(), next_doc);
+    }
+}
+
+#[test]
+fn a_daemon_full_index_and_backstop_retry_unchanged_unreadables() {
+    for backstop in [false, true] {
+        let fixture = Fixture::new(if backstop {
+            "retry-backstop"
+        } else {
+            "retry-command"
+        });
+        fixture.index();
+        fixture.plant_unreadables();
+        let power = fixture.battery();
+        let _daemon = if backstop {
+            fixture.daemon(None)
+        } else {
+            fixture.daemon_with(None, &[("FERRET_SIGNAL_POWER", power.to_str().unwrap())])
+        };
+        if !backstop {
+            assert!(
+                json_lines(&fixture.run(&["healthcheck", "--json"]))
+                    .contains("coverage.unreadable")
+            );
+            let output = fixture
+                .command()
+                .arg("index")
+                .env_remove("FERRET_NO_DAEMON")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+        }
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            let manifest = ferret_index::Manifest::read(&fixture.0.join("data/ferret/index"))
+                .unwrap()
+                .unwrap();
+            if manifest.unreadable.is_empty() {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "full pass did not retry: {manifest:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let output = fixture
+            .command()
+            .args(["search", "text:shared"])
+            .env_remove("FERRET_NO_DAEMON")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let paths = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            paths.contains("one.txt") && paths.contains("two.txt"),
+            "{paths}"
+        );
+        assert!(
+            !json_lines(&fixture.run(&["healthcheck", "--json"])).contains("coverage.unreadable")
+        );
+    }
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn daemon_queries_keep_old_postings_while_rebuild_has_empty_disk_coverage() {
+    let fixture = Fixture::new("rebuild-query");
+    for doc in 0..20 {
+        fs::write(
+            fixture.0.join(format!("tree/{doc}.txt")),
+            format!("shared marker{doc}"),
+        )
+        .unwrap();
+    }
+    fixture.index();
+    let before = fixture.run(&["search", "text:shared"]);
+    assert!(before.status.success(), "{before:?}");
+    let expected = before.stdout;
+    let gate = fixture.0.join("gate");
+    fs::create_dir(&gate).unwrap();
+    fs::write(gate.join("explicit"), b"hold").unwrap();
+    let _daemon = fixture.daemon_with(
+        None,
+        &[("FERRET_CONTENT_TEST_GATE", gate.to_str().unwrap())],
+    );
+    let child = fixture
+        .command()
+        .args(["index", "--rebuild"])
+        .env_remove("FERRET_NO_DAEMON")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut rebuild = Daemon(child);
+    let until = Instant::now() + Duration::from_secs(10);
+    while !gate.join("explicit.reached").exists() {
+        assert!(
+            rebuild.0.try_wait().unwrap().is_none(),
+            "rebuild ended before checkpoint"
+        );
+        assert!(Instant::now() < until, "rebuild did not reach checkpoint");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let manifest = ferret_index::Manifest::read(&fixture.0.join("data/ferret/index"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(manifest.frontier, 0);
+    let output = fixture
+        .command()
+        .args(["search", "text:shared"])
+        .env_remove("FERRET_NO_DAEMON")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, expected);
+    fs::remove_file(gate.join("explicit")).unwrap();
+    assert!(rebuild.0.wait().unwrap().success());
+    let output = fixture
+        .command()
+        .args(["search", "text:shared"])
+        .env_remove("FERRET_NO_DAEMON")
+        .output()
+        .unwrap();
+    assert_eq!(output.stdout, expected);
 }

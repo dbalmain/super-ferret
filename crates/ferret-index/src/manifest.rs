@@ -24,10 +24,11 @@
 //!
 //! **Frontier.** Every DocId below `frontier` has been dealt with by some
 //! follow pass: it was dead when the pass reached it, or the pass tokenized
-//! it into the segment whose range holds it, or it is in `unreadable` (and
-//! inside a segment's range too). So the live documents the index has not
-//! covered are exactly the live ones at or above the frontier, plus the
-//! unreadable set. This is S2.md's "outside every segment range" made
+//! it into the segment whose range holds it, or it is in `unreadable`. A merge
+//! may drop a wholly unreadable range; retry then inserts a segment in that
+//! gap, otherwise it replaces the owning segment. So the live documents the
+//! index has not covered are exactly the live ones at or above the frontier,
+//! plus the unreadable set. This is S2.md's "outside every segment range" made
 //! cheap: follow only ever appends above the frontier.
 //!
 //! **High water** is the largest catalog `next_doc` any pass was based on.
@@ -150,7 +151,8 @@ pub struct Manifest {
     /// In DocId order; ranges never overlap.
     pub segments: Vec<SegmentEntry>,
     /// Live documents a follow pass could not read with their catalog key
-    /// intact, ascending. Retried on full passes; pruned when the catalog drops them.
+    /// intact, ascending. Retried on full passes; pruned when the catalog drops
+    /// them.
     pub unreadable: Vec<u32>,
 }
 

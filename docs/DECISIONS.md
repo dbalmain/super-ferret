@@ -8361,6 +8361,15 @@ under the user's home. These limits must appear in full as well as fast output.
 
 > Dave (2026-11-14, in chat): 1A, 2A.
 
+**Status: built, 2026-11-14.** Full passes retry live unreadable ids once;
+recovery rewrites only the owning segment pair, preserving dead postings and
+manifest v3. A merge may have dropped a wholly unreadable range; recovery then
+inserts a pair in its gap. `ferret index --rebuild` resets content under the
+writer owner, preserving catalog, roots and settings. Directory operands are
+rejected. Resident queries retain old postings until the rebuild completes;
+disk readers use partial coverage and existing scan limits. Regression tests
+cover retries, publication crashes, local/daemon rebuild and queries during it.
+
 **Question:** How should a document the content index once failed to read
 get read again, and should one command rebuild an index from scratch?
 

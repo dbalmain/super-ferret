@@ -136,7 +136,10 @@ fn merge_terms<R: ReadAt>(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), Error> {
     let mut cursors: Vec<Terms<'_, R>> = inputs.iter().map(Segment::terms).collect();
-    let whole = live.map_or_else(|| vec![true; inputs.len()], |live| wholly_live(inputs, live));
+    let whole = live.map_or_else(
+        || vec![true; inputs.len()],
+        |live| wholly_live(inputs, live),
+    );
     // Each input's current term and entry, `None` once it is exhausted. The
     // buffers are reused, so stepping a cursor allocates nothing.
     let mut terms: Vec<Vec<u8>> = vec![Vec::new(); inputs.len()];
@@ -171,7 +174,10 @@ fn merge_terms<R: ReadAt>(
             if whole[j] {
                 docs.append(&mut list);
             } else {
-                docs.extend(list.drain(..).filter(|&doc| live.is_none_or(|live| live.contains(doc))));
+                docs.extend(
+                    list.drain(..)
+                        .filter(|&doc| live.is_none_or(|live| live.contains(doc))),
+                );
             }
             entries[j] = next(&mut cursors[j], &mut terms[j])?;
             tournament.replay(j, |a, b| before(&entries, &terms, a, b));

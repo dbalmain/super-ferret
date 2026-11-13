@@ -328,6 +328,27 @@ mod tests {
     }
 
     #[test]
+    fn rebuild_is_an_index_only_flag_without_directory_operands_or_json() {
+        for args in [["index", "--rebuild"], ["--rebuild", "index"]] {
+            assert_eq!(command(&args), Command::IndexRebuild);
+        }
+        for args in [
+            vec!["index", "--rebuild", "directory"],
+            vec!["index", "--rebuild", "--json"],
+            vec!["index", "--rebuild=yes"],
+            vec!["search", "--rebuild"],
+            vec!["--rebuild", "grep"],
+            vec!["--rebuild", "find"],
+        ] {
+            assert!(parse_str(&args).is_err(), "{args:?}");
+        }
+        assert_eq!(
+            command(&["index", "--", "--rebuild"]),
+            Command::Index(vec!["--rebuild".into()])
+        );
+    }
+
+    #[test]
     fn commands_parse() {
         let cases: &[(&[&str], Command)] = &[
             (&["index"], Command::Index(vec![])),

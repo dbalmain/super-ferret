@@ -1107,7 +1107,7 @@ fn idle_exit_waits_for_publication_and_restart_backstops_debounced_hints() {
 
 /// A transient checked-read failure can outlive the burst that caused it.
 /// Convergence must retain the complete query oracle comparison while accepting
-/// the unreadable coverage exception that follow deliberately never retries.
+/// the unreadable coverage exception left for a full-pass retry.
 #[test]
 fn convergence_accepts_verified_unreadable_documents_without_follow_backlog() {
     let mut tree = Tree::new();

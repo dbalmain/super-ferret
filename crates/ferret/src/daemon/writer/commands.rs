@@ -151,8 +151,7 @@ fn run_explicit(
     options: &mut IndexOptions,
 ) -> CommandReply {
     if request.op == Op::IndexRebuild {
-        let content = engine.reset_content().map_err(|error| error.to_string())
-            .and_then(|()| content::follow_explicit(host, engine));
+        let content = content::follow_explicit(host, engine, content::Explicit::Rebuild);
         return CommandReply {
             result: Ok(ferret_crawl::Report::default()),
             content,
@@ -173,7 +172,15 @@ fn run_explicit(
         Err(error) => arm_fallback = explicit_failed(host, watch, error),
     }
     let content = if result.is_ok() {
-        content::follow_explicit(host, engine)
+        content::follow_explicit(
+            host,
+            engine,
+            if request.op == Op::Index {
+                content::Explicit::Full
+            } else {
+                content::Explicit::Follow
+            },
+        )
     } else {
         Ok(())
     };

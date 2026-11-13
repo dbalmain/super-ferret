@@ -453,9 +453,13 @@ pub(super) fn execute(host: &Host, request: &Request, destination: &Destination)
         }
     };
     let mut rendered = crate::index::render(&reply.result);
-    if request.op == Op::IndexRebuild && reply.content.is_ok() {
+    if request.op == Op::IndexRebuild {
         rendered.stdout = crate::index::REBUILT.to_owned();
-        rendered.outcome = "rebuilt";
+        rendered.outcome = if reply.content.is_ok() {
+            "rebuilt"
+        } else {
+            "error"
+        };
     }
     // Daemon stderr frames are written raw, so the prefix matches `cli::error`.
     let content_failed = reply.content.is_err();

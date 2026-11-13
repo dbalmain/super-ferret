@@ -83,10 +83,13 @@ pub fn index(context: &Context, dirs: &[PathBuf]) -> Exit {
 pub(crate) const REBUILT: &str = "content index rebuilt\n";
 
 /// Rebuilds content under the writer lock, or asks its resident owner to do
-/// so. Reset publishes empty coverage first: concurrent queries verify the
-/// catalog's documents until replacement postings are published.
+/// so. Resident queries retain the old postings until the build completes;
+/// disk readers use committed partial coverage and the usual verification.
 pub fn rebuild(context: &Context) -> Exit {
-    let change = RootChange { add: &[], remove: &[] };
+    let change = RootChange {
+        add: &[],
+        remove: &[],
+    };
     if let Some(exit) = crate::daemon::write(context, "index-rebuild", change, "") {
         return exit;
     }
@@ -95,9 +98,22 @@ pub fn rebuild(context: &Context) -> Exit {
         let session = ferret_catalog::WriterSession::open(&context.index)
             .map_err(|error| error.to_string())?;
         let engine = crate::engine::Engine::from_writer(session);
-        engine.attach_content(&context.index).map_err(|error| error.to_string())?;
-        engine.reset_content().map_err(|error| error.to_string())?;
-        complete_content(&engine)
+        engine
+            .attach_content(&context.index)
+            .map_err(|error| error.to_string())?;
+        let budget = ferret_index::Budget {
+            segments: usize::MAX,
+            ..ferret_index::Budget::unbounded()
+        };
+        engine
+            .rebuild_content(&budget)
+            .map_err(|error| error.to_string())?;
+        while engine
+            .merge_closing_content(&budget)
+            .map_err(|error| error.to_string())?
+            > 0
+        {}
+        Ok::<_, String>(())
     })();
     let exit = match &result {
         Ok(()) => print("the report", REBUILT.as_bytes()),
@@ -108,7 +124,8 @@ pub fn rebuild(context: &Context) -> Exit {
     };
     let mut line = Vec::new();
     let mut object = crate::log::line(&mut line, "index-rebuild", SystemTime::now());
-    object.str("outcome", if result.is_ok() { "rebuilt" } else { "error" })
+    object
+        .str("outcome", if result.is_ok() { "rebuilt" } else { "error" })
         .int("exit", exit as u8)
         .int("total_us", started.elapsed().as_micros() as i128);
     object.end();
@@ -331,7 +348,7 @@ fn run(context: &Context, command: &str, change: RootChange<'_>, refresh: Refres
         if creating {
             write_settings(&context.index);
         }
-        follow_committed(session, &context.index)
+        follow_committed(session, &context.index, command == "index")
     });
     // `index_change_then` drops its writer lock before returning, including
     // on the paths that publish nothing. Spawning earlier races ferretd for
@@ -725,17 +742,25 @@ fn write_settings(index: &Path) {
     }
 }
 
-fn follow_committed(session: ferret_catalog::WriterSession, path: &Path) -> Result<(), String> {
+fn follow_committed(
+    session: ferret_catalog::WriterSession,
+    path: &Path,
+    retry: bool,
+) -> Result<(), String> {
     let engine = crate::engine::Engine::from_writer(session);
     engine
         .attach_content(path)
         .map_err(|error| error.to_string())?;
+    if retry {
+        engine
+            .retry_content(None)
+            .map_err(|error| error.to_string())?;
+    }
     complete_content(&engine)
 }
 
 fn complete_content(engine: &crate::engine::Engine) -> Result<(), String> {
     use ferret_index::Budget;
-    engine.retry_content(None).map_err(|error| error.to_string())?;
     // Each full buffer's files are written while the next is read. Engine
     // owns reset clearing and every merge's revoke-before-pin protocol.
     let budget = Budget {

@@ -19,6 +19,9 @@ impl IndexWriter {
         catalog: &CatalogView,
         read: &mut Reader<'_>,
     ) -> Result<u64, Error> {
+        if self.poisoned {
+            return Err(Error::Poisoned);
+        }
         if self.current.manifest.unreadable.is_empty() {
             return Ok(0);
         }
@@ -59,9 +62,21 @@ impl IndexWriter {
         let mut manifest = self.current.manifest.clone();
         let number = manifest.next_number;
         manifest.next_number += 1;
-        let recovered = write_drained(&self.dir, number, 1, (doc, doc), &|_| Ok(()), terms, trigrams)?;
+        let recovered = write_drained(
+            &self.dir,
+            number,
+            1,
+            (doc, doc),
+            &|_| Ok(()),
+            terms,
+            trigrams,
+        )?;
         let at = manifest.segments.partition_point(|entry| entry.last < doc);
-        let owner = manifest.segments.get(at).copied().filter(|s| s.first <= doc);
+        let owner = manifest
+            .segments
+            .get(at)
+            .copied()
+            .filter(|s| s.first <= doc);
         let (range, output) = if let Some(owner) = owner {
             let output = self.restore_pair(owner, at, &recovered, manifest.next_number)?;
             manifest.next_number += 1;
@@ -99,16 +114,33 @@ impl IndexWriter {
             let scratch = self.dir.join(format!("tmp-{number}.retry-{tri}"));
             let postings = regular::replace(&scratch)?;
             let writer = if tri {
-                Writer::keyed_spilling(owner.first, owner.last, TRIGRAM_VERSION, file.try_clone()?, postings)?
+                Writer::keyed_spilling(
+                    owner.first,
+                    owner.last,
+                    TRIGRAM_VERSION,
+                    file.try_clone()?,
+                    postings,
+                )?
             } else {
-                Writer::spilling_with_codec(owner.first, owner.last, self.codec, file.try_clone()?, postings)?
+                Writer::spilling_with_codec(
+                    owner.first,
+                    owner.last,
+                    self.codec,
+                    file.try_clone()?,
+                    postings,
+                )?
             };
             let result = merge::restore(&inputs, writer, &|_| Ok(()));
             let _ = fs::remove_file(scratch);
             result
         };
         Self::write_pair(
-            &self.dir, number, owner.docs + 1, owner.first, owner.last, &|| false,
+            &self.dir,
+            number,
+            owner.docs + 1,
+            owner.first,
+            owner.last,
+            &|| false,
             (|file| fill(file, false), |file| fill(file, true)),
         )
     }

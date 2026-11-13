@@ -237,6 +237,12 @@ fn content_checkpoint(host: &Host, phase: &str, checks: u64, interrupted: &dyn F
     }
 }
 
+pub(super) enum Explicit {
+    Follow,
+    Full,
+    Rebuild,
+}
+
 /// Follows every uncovered document for an explicit command. No byte pacing.
 /// Drain and shutdown stop the pass. If documents remain, that is a content
 /// error: the catalog change is already published, and the reply tells the
@@ -246,8 +252,12 @@ fn content_checkpoint(host: &Host, phase: &str, checks: u64, interrupted: &dyn F
 ///
 /// Debug builds share [`content_checkpoint`] on the `explicit` phase, which
 /// is not the background `follow` gate.
-pub(super) fn follow_explicit(host: &Host, engine: &Engine) -> Result<(), String> {
-    engine.retry_content(None).map_err(|error| error.to_string())?;
+pub(super) fn follow_explicit(host: &Host, engine: &Engine, mode: Explicit) -> Result<(), String> {
+    if matches!(mode, Explicit::Full) {
+        engine
+            .retry_content(None)
+            .map_err(|error| error.to_string())?;
+    }
     loop {
         let stop = || host.stop.load(Ordering::Acquire) || lock(&host.lifecycle).draining;
         // A fresh counter per pass. The background follow's gate is a
@@ -270,6 +280,11 @@ pub(super) fn follow_explicit(host: &Host, engine: &Engine) -> Result<(), String
             pace: &pace,
             cancelled: &cancelled,
         };
+        if matches!(mode, Explicit::Rebuild) {
+            return engine
+                .rebuild_content(&budget)
+                .map_err(|error| error.to_string());
+        }
         let followed = engine
             .follow_content(&budget, None)
             .map_err(|error| error.to_string())?;

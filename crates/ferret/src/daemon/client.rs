@@ -301,7 +301,7 @@ fn query(
     }
     let index = fs::canonicalize(index).ok()?;
     let endpoint = Endpoint::open(&index).ok()?;
-    let writer = matches!(op, "index" | "roots-remove");
+    let writer = matches!(op, "index" | "index-rebuild" | "roots-remove");
     // Build and validate before connecting: a request the protocol rejects
     // (an argv past its line or element limit) answers in-process, and must
     // neither reach a daemon nor start one.
@@ -472,7 +472,7 @@ impl Relay<'_> {
         let op = self.op;
         match field_text(&value, "event") {
             Some("begin") => {}
-            Some("log") if matches!(op, "index" | "roots-remove") => {
+            Some("log") if matches!(op, "index" | "index-rebuild" | "roots-remove") => {
                 if let Some(context) = self.context {
                     context.log(&bytes(&value, "bytes", "bytes_base64")?);
                 }
@@ -490,7 +490,10 @@ impl Relay<'_> {
             }
             Some("row") if op == "search" => self.row(&value)?,
             Some("stdout" | "stderr")
-                if matches!(op, "find" | "grep" | "search" | "index" | "roots-remove") =>
+                if matches!(
+                    op,
+                    "find" | "grep" | "search" | "index" | "index-rebuild" | "roots-remove"
+                ) =>
             {
                 if !self.json {
                     self.part(reader, &value)?;

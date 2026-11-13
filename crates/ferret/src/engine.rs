@@ -445,7 +445,7 @@ impl Engine {
         let view = writer.as_ref().ok_or(Error::ReadOnly)?.view();
         let mut content = self.content.lock().map_err(|_| Error::WriterPanicked)?;
         let index = content.as_mut().ok_or(Error::NoContentIndex)?;
-        self.follow_locked(&view, index, budget, limiter)
+        self.follow_locked(&view, index, budget, limiter, true)
     }
 
     /// Like [`Engine::follow_content`], but skips without waiting while a
@@ -464,7 +464,8 @@ impl Engine {
             Err(std::sync::TryLockError::Poisoned(_)) => return Err(Error::WriterPanicked),
         };
         let index = content.as_mut().ok_or(Error::NoContentIndex)?;
-        self.follow_locked(&view, index, budget, limiter).map(Some)
+        self.follow_locked(&view, index, budget, limiter, true)
+            .map(Some)
     }
 
     fn follow_locked(
@@ -473,6 +474,7 @@ impl Engine {
         index: &mut IndexWriter,
         budget: &Budget,
         limiter: Option<Arc<ferret_catalog::bulk::Limiter>>,
+        publish: bool,
     ) -> Result<Followed, Error> {
         let pin = self.pin();
         let live = pin.live();
@@ -502,8 +504,9 @@ impl Engine {
                 documents.read_name(view, name, bytes)
             },
         );
-        let published = index.view();
-        self.select_content(published);
+        if publish {
+            self.select_content(index.view());
+        }
         followed.map_err(Error::Content)
     }
 
@@ -532,7 +535,9 @@ impl Engine {
             let Some(&name) = names.names(doc).first() else {
                 return Err(Fault::Unreadable);
             };
-            documents.read_name(&view, name, bytes).map_err(|_| Fault::Unreadable)
+            documents
+                .read_name(&view, name, bytes)
+                .map_err(|_| Fault::Unreadable)
         });
         self.select_content(index.view());
         result.map(|_| ()).map_err(Error::Content)
@@ -563,6 +568,42 @@ impl Engine {
         let mut writer = self.writer.lock().map_err(|_| Error::WriterPanicked)?;
         let writer = writer.as_mut().ok_or(Error::ReadOnly)?;
         let mut content = self.content.lock().map_err(|_| Error::WriterPanicked)?;
+        self.reset_locked(writer, &mut content, true).map(|_| ())
+    }
+
+    /// Builds replacement postings while queries retain the old immutable
+    /// descriptors. Holds writer→content throughout, so no merge or revival
+    /// can interleave with the reset. Disk readers may use partial coverage;
+    /// resident queries adopt the replacement only when this call finishes.
+    pub(crate) fn rebuild_content(&self, budget: &Budget) -> Result<(), Error> {
+        let mut writer = self.writer.lock().map_err(|_| Error::WriterPanicked)?;
+        let writer = writer.as_mut().ok_or(Error::ReadOnly)?;
+        let mut content = self.content.lock().map_err(|_| Error::WriterPanicked)?;
+        let view = self.reset_locked(writer, &mut content, false)?;
+        let index = content.as_mut().ok_or(Error::NoContentIndex)?;
+        let result = (|| {
+            loop {
+                let followed = self.follow_locked(&view, index, budget, None, false)?;
+                if followed.remaining == 0 {
+                    return Ok(());
+                }
+                if followed.stopped == ferret_index::Stopped::Asked {
+                    return Err(Error::Content(ferret_index::Error::Cancelled));
+                }
+            }
+        })();
+        // A failed build still selects its last committed coverage, so the
+        // next command can resume safely and old coverage cannot grant revival.
+        self.select_content(index.view());
+        result
+    }
+
+    fn reset_locked(
+        &self,
+        writer: &mut WriterSession,
+        content: &mut Option<IndexWriter>,
+        publish: bool,
+    ) -> Result<Catalog, Error> {
         let index = content.as_mut().ok_or(Error::NoContentIndex)?;
         let view = writer.clear_dormant().map_err(Error::CatalogWrite)?;
         self.select(view.clone());
@@ -570,8 +611,10 @@ impl Engine {
         let live = live_documents(&view);
         match index.reset(&catalog_view(&view, &live)) {
             Ok(()) => {
-                self.select_content(index.view());
-                Ok(())
+                if publish {
+                    self.select_content(index.view());
+                }
+                Ok(view)
             }
             Err(error) => {
                 // The empty manifest may already be visible. Disable the old

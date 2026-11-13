@@ -17,7 +17,7 @@ filters, trigram filters, possibly positions (D6). A **verifier** scans the
 candidates' bytes so every answer is exact. A **planner** composes candidate
 sources without knowing their formats, and results come out per path (D15).
 Renames, moves and duplicates change the catalog only; the index changes only
-when content changes.
+when content changes, a failed read recovers, or content is explicitly rebuilt.
 
 ## Crates
 
@@ -27,6 +27,16 @@ Retained directory handles anchor endpoint operations through /proc/self/fd.
 S1b M5a routes index/root commands to an existing compatible host. An in-process
 index or roots remove spawns ferretd after that call returns the writer lock,
 never before; `FERRET_NO_DAEMON` does not spawn.
+
+`ferret index --rebuild` rebuilds content from the existing catalog, keeping
+roots and settings; it rejects directory operands. The daemon performs it when
+running, retaining the old immutable content descriptors for queries until the
+replacement finishes. Without a daemon, the same catalog writer lock protects
+the reset and build. Full `index` passes and daemon backstops retry live
+unreadable ids once (D142); recovery replaces only the owning segment pair,
+keeping disjoint ranges and manifest v3, or inserts a pair if a merge dropped
+that range. Existing postings survive recovery, including dead ids with dormant
+revival permissions.
 
 One cargo workspace (D1). Each line lists a crate's dependencies; there are no
 cycles. This block is enforced: `crates/ferret/tests/layering.rs` fails when a
