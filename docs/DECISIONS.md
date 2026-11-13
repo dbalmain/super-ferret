@@ -8369,6 +8369,7 @@ writer owner, preserving catalog, roots and settings. Directory operands are
 rejected. Resident queries retain old postings until the rebuild completes;
 disk readers use partial coverage and existing scan limits. Regression tests
 cover retries, publication crashes, local/daemon rebuild and queries during it.
+Standard gates: **2,216 passed / 0 failed / 11 ignored**, zero warnings.
 
 **Question:** How should a document the content index once failed to read
 get read again, and should one command rebuild an index from scratch?
