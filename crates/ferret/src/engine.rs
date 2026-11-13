@@ -510,15 +510,46 @@ impl Engine {
         followed.map_err(Error::Content)
     }
 
-    /// Retries the unreadable set once at a full-pass boundary. Skip reader
-    /// and name-map construction entirely for the usual empty set.
-    pub(crate) fn retry_content(
+    /// Retries unreadables once for an explicit full pass, waiting for any
+    /// merge.
+    pub(crate) fn retry_content(&self) -> Result<(), Error> {
+        self.retry_content_with(&Budget::unbounded(), None, true)
+    }
+
+    /// Background full-pass retry: skips a busy merge until the next full pass.
+    /// An empty selected set takes neither writer nor content ownership.
+    pub(crate) fn try_retry_content(
         &self,
-        limiter: Option<Arc<ferret_catalog::bulk::Limiter>>,
+        budget: &Budget,
+        limiter: Arc<ferret_catalog::bulk::Limiter>,
     ) -> Result<(), Error> {
+        self.retry_content_with(budget, Some(limiter), false)
+    }
+
+    fn retry_content_with(
+        &self,
+        budget: &Budget,
+        limiter: Option<Arc<ferret_catalog::bulk::Limiter>>,
+        wait: bool,
+    ) -> Result<(), Error> {
+        if self
+            .pin()
+            .content()
+            .is_some_and(|view| view.manifest().unreadable.is_empty())
+        {
+            return Ok(());
+        }
         let writer = self.writer.lock().map_err(|_| Error::WriterPanicked)?;
         let view = writer.as_ref().ok_or(Error::ReadOnly)?.view();
-        let mut content = self.content.lock().map_err(|_| Error::WriterPanicked)?;
+        let mut content = if wait {
+            self.content.lock().map_err(|_| Error::WriterPanicked)?
+        } else {
+            match self.content.try_lock() {
+                Ok(content) => content,
+                Err(std::sync::TryLockError::WouldBlock) => return Ok(()),
+                Err(std::sync::TryLockError::Poisoned(_)) => return Err(Error::WriterPanicked),
+            }
+        };
         let index = content.as_mut().ok_or(Error::NoContentIndex)?;
         if index.view().manifest().unreadable.is_empty() {
             return Ok(());
@@ -531,14 +562,18 @@ impl Engine {
         if let Some(limiter) = limiter {
             documents = documents.with_limiter(limiter);
         }
-        let result = index.retry_unreadable(&catalog_view(&view, pin.live()), &mut |doc, bytes| {
-            let Some(&name) = names.names(doc).first() else {
-                return Err(Fault::Unreadable);
-            };
-            documents
-                .read_name(&view, name, bytes)
-                .map_err(|_| Fault::Unreadable)
-        });
+        let result = index.retry_unreadable(
+            &catalog_view(&view, pin.live()),
+            budget,
+            &mut |doc, bytes| {
+                let Some(&name) = names.names(doc).first() else {
+                    return Err(Fault::Unreadable);
+                };
+                documents
+                    .read_name(&view, name, bytes)
+                    .map_err(|_| Fault::Unreadable)
+            },
+        );
         self.select_content(index.view());
         result.map(|_| ()).map_err(Error::Content)
     }

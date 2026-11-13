@@ -755,9 +755,7 @@ fn follow_committed(
         .attach_content(path)
         .map_err(|error| error.to_string())?;
     if retry {
-        engine
-            .retry_content(None)
-            .map_err(|error| error.to_string())?;
+        engine.retry_content().map_err(|error| error.to_string())?;
     }
     complete_content(&engine)
 }

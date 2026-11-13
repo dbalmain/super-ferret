@@ -2332,7 +2332,7 @@ fn a_full_pass_retries_unreadables_and_restores_postings_without_rehashing() {
     let mut asked = Vec::new();
     assert_eq!(
         writer
-            .retry_unreadable(&catalog.view(), &mut |doc, bytes| {
+            .retry_unreadable(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
                 asked.push(doc);
                 bytes.extend_from_slice(b"shared xylophone");
                 Ok(())
@@ -2375,7 +2375,7 @@ fn retry_still_failing_and_empty_sets_leave_the_publication_untouched() {
     let mut attempts = 0;
     assert_eq!(
         writer
-            .retry_unreadable(&catalog.view(), &mut |_, _| {
+            .retry_unreadable(&catalog.view(), &Budget::unbounded(), &mut |_, _| {
                 attempts += 1;
                 Err(Fault::Unreadable)
             })
@@ -2386,12 +2386,12 @@ fn retry_still_failing_and_empty_sets_leave_the_publication_untouched() {
     assert!(Arc::ptr_eq(&old, &writer.view()));
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), files);
     writer
-        .retry_unreadable(&catalog.view(), &mut |_, _| Ok(()))
+        .retry_unreadable(&catalog.view(), &Budget::unbounded(), &mut |_, _| Ok(()))
         .unwrap();
     let covered = writer.view();
     assert_eq!(
         writer
-            .retry_unreadable(&catalog.view(), &mut |_, _| panic!(
+            .retry_unreadable(&catalog.view(), &Budget::unbounded(), &mut |_, _| panic!(
                 "empty set reads nothing"
             ))
             .unwrap(),
@@ -2415,7 +2415,7 @@ fn retry_can_restore_a_range_that_a_merge_dropped_and_preserves_dead_postings() 
         .unwrap();
     assert!(writer.view().manifest().segments.is_empty());
     writer
-        .retry_unreadable(&catalog.view(), &mut |doc, bytes| {
+        .retry_unreadable(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
             if doc == 1 {
                 return Err(Fault::Unreadable);
             }
@@ -2429,7 +2429,7 @@ fn retry_can_restore_a_range_that_a_merge_dropped_and_preserves_dead_postings() 
         .unwrap();
     let dead = Catalog::new(2, &[0]);
     writer
-        .retry_unreadable(&dead.view(), &mut |_, bytes| {
+        .retry_unreadable(&dead.view(), &Budget::unbounded(), &mut |_, bytes| {
             bytes.extend_from_slice(b"recovered");
             Ok(())
         })
@@ -2454,7 +2454,7 @@ fn retry_does_not_purge_dead_postings_with_revocable_revival_permissions() {
         .unwrap();
     let dead = Catalog::new(3, &[0]);
     writer
-        .retry_unreadable(&dead.view(), &mut |_, bytes| {
+        .retry_unreadable(&dead.view(), &Budget::unbounded(), &mut |_, bytes| {
             bytes.extend_from_slice(b"retained recovered");
             Ok(())
         })
@@ -2493,7 +2493,7 @@ fn retry_publication_crashes_keep_either_the_marker_or_all_recovered_postings() 
         stop_at(point);
         assert!(
             writer
-                .retry_unreadable(&catalog.view(), &mut |_, bytes| {
+                .retry_unreadable(&catalog.view(), &Budget::unbounded(), &mut |_, bytes| {
                     bytes.extend_from_slice(b"shared recovered");
                     Ok(())
                 })
@@ -2512,7 +2512,7 @@ fn retry_publication_crashes_keep_either_the_marker_or_all_recovered_postings() 
             assert_eq!(view.lookup(b"shared").unwrap(), [0, 2]);
         }
         writer
-            .retry_unreadable(&catalog.view(), &mut |_, bytes| {
+            .retry_unreadable(&catalog.view(), &Budget::unbounded(), &mut |_, bytes| {
                 bytes.extend_from_slice(b"shared recovered");
                 Ok(())
             })
@@ -2520,4 +2520,164 @@ fn retry_publication_crashes_keep_either_the_marker_or_all_recovered_postings() 
         assert_eq!(writer.view().lookup(b"shared").unwrap(), [0, 1, 2]);
         assert!(dir.files().iter().all(|file| !file.starts_with("tmp-")));
     }
+}
+
+// D142 round 2: k recoveries in one owner must publish exactly one replacement,
+// even when a tiny buffer spills each recovered document separately.
+#[test]
+fn retries_batch_each_owner_into_one_publication_with_bounded_buffers() {
+    for buffer in [BUFFER, 1] {
+        let dir = Dir::new(&format!("retry-batch-{buffer}"));
+        let catalog = Catalog::new(6, &[]);
+        let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+        writer
+            .follow(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
+                if (1..5).contains(&doc) {
+                    return Err(Fault::Unreadable);
+                }
+                bytes.extend_from_slice(b"shared");
+                Ok(())
+            })
+            .unwrap();
+        let before = writer.view();
+        let budget = Budget {
+            buffer,
+            ..Budget::unbounded()
+        };
+        let mut asked = Vec::new();
+        assert_eq!(
+            writer
+                .retry_unreadable(&catalog.view(), &budget, &mut |doc, bytes| {
+                    asked.push(doc);
+                    bytes.extend_from_slice(format!("shared recovered{doc}").as_bytes());
+                    Ok(())
+                })
+                .unwrap(),
+            4
+        );
+        assert_eq!(asked, [1, 2, 3, 4]);
+        let after = writer.view();
+        assert_eq!(after.manifest().sequence, before.manifest().sequence + 1);
+        assert_eq!(after.manifest().segments.len(), 1);
+        let temporary_pairs = if buffer == 1 { 4 } else { 1 };
+        assert_eq!(
+            after.manifest().next_number,
+            before.manifest().next_number + temporary_pairs + 1
+        );
+        assert_eq!(
+            after.manifest().segments[0].number,
+            before.manifest().next_number + temporary_pairs
+        );
+        assert_eq!(after.manifest().segments[0].docs, 6);
+        assert!(after.manifest().unreadable.is_empty());
+        assert_eq!(after.lookup(b"shared").unwrap(), [0, 1, 2, 3, 4, 5]);
+        for doc in 1..5 {
+            assert_eq!(
+                after.lookup(format!("recovered{doc}").as_bytes()).unwrap(),
+                [doc]
+            );
+        }
+        assert_eq!(before.lookup(b"shared").unwrap(), [0, 5]);
+        assert_eq!(
+            dir.files().len(),
+            3,
+            "only the manifest and selected pair survive"
+        );
+        let reopened = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+        assert_eq!(
+            reopened.view().lookup(b"shared").unwrap(),
+            [0, 1, 2, 3, 4, 5]
+        );
+    }
+}
+
+#[test]
+fn recovery_paces_owner_inputs_and_output_and_cleans_an_aborted_batch() {
+    let dir = Dir::new("retry-paced");
+    let catalog = Catalog::new(3, &[]);
+    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    writer
+        .follow(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
+            if doc == 1 {
+                return Err(Fault::Unreadable);
+            }
+            bytes.extend_from_slice(b"shared");
+            Ok(())
+        })
+        .unwrap();
+    let old = writer.view();
+    let input = AtomicU64::new(0);
+    let output = AtomicU64::new(0);
+    let pace = |bytes: usize| {
+        assert!(bytes <= 64 << 10);
+        if input_trace::charging() {
+            input.fetch_add(bytes as u64, Ordering::Relaxed);
+        } else {
+            output.fetch_add(bytes as u64, Ordering::Relaxed);
+        }
+        Ok(())
+    };
+    let (_, reads) = input_trace::during(|| {
+        writer
+            .retry_unreadable(
+                &catalog.view(),
+                &Budget {
+                    pace: &pace,
+                    ..Budget::unbounded()
+                },
+                &mut |_, bytes| {
+                    bytes.extend_from_slice(b"shared recovered");
+                    Ok(())
+                },
+            )
+            .unwrap();
+    });
+    assert!(!reads.is_empty());
+    assert!(
+        reads
+            .iter()
+            .any(|read| read.file == std::ptr::from_ref(old.segments()[0].source()) as usize)
+    );
+    assert!(
+        reads
+            .iter()
+            .any(|read| read.file == std::ptr::from_ref(old.trigrams()[0].source()) as usize)
+    );
+    assert!(input.load(Ordering::Relaxed) > 0);
+    assert!(output.load(Ordering::Relaxed) > 0);
+
+    // A failed pacer must retain markers and old postings, removing only
+    // unpublished scratch. The real input read invokes this refusal.
+    let other = Dir::new("retry-paced-failure");
+    let mut writer = IndexWriter::open(&other.0, &catalog.view()).unwrap();
+    writer
+        .follow(&catalog.view(), &Budget::unbounded(), &mut |_, _| {
+            Err(Fault::Unreadable)
+        })
+        .unwrap();
+    let old = writer.view();
+    let pace = |_| {
+        if input_trace::charging() {
+            Err(io::Error::other("pacer refused"))
+        } else {
+            Ok(())
+        }
+    };
+    assert!(
+        writer
+            .retry_unreadable(
+                &catalog.view(),
+                &Budget {
+                    pace: &pace,
+                    ..Budget::unbounded()
+                },
+                &mut |_, bytes| {
+                    bytes.extend_from_slice(b"recovered");
+                    Ok(())
+                }
+            )
+            .is_err()
+    );
+    assert!(Arc::ptr_eq(&old, &writer.view()));
+    assert_eq!(other.files().len(), 3);
 }

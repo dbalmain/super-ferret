@@ -3,8 +3,6 @@
 use std::collections::BTreeSet;
 use std::os::unix::ffi::OsStrExt;
 
-use ferret_catalog::bulk::Control;
-
 use super::*;
 
 /// The writer loop's background schedule: the backstop, poll, retry and
@@ -288,7 +286,8 @@ impl<'h> Background<'h> {
                     }
                 }
                 if reason == RefreshReason::Backstop
-                    && let Err(error) = self.engine.retry_content(Some(self.scheduler.limiter()))
+                    && let Err(error) =
+                        content::retry_backstop(self.host, self.engine, self.scheduler)
                 {
                     lock(&self.host.writer_status).error = Some(error.to_string());
                 }

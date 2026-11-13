@@ -738,6 +738,15 @@ fn refresh_and_direct_verification_proceed_beside_a_held_merge() {
         held.recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
         let refresh = scope.spawn(|| {
+            // D142 round 2: even an empty backstop retry must not wait
+            // behind this real streaming merge before refreshing the catalog.
+            let limiter = Arc::new(ferret_catalog::bulk::Limiter::new(
+                0,
+                Arc::new(ferret_catalog::bulk::Monotonic::default()),
+            ));
+            engine
+                .try_retry_content(&Budget::unbounded(), limiter)
+                .unwrap();
             tree.refresh(&engine);
             refreshed.send(()).unwrap();
         });
@@ -1024,3 +1033,60 @@ fn grep_candidates_outside_the_probe_decode_every_candidate() {
 }
 
 mod dormant;
+
+// D142 round 2: empty retries take neither mutex; nonempty background retries
+// skip occupied content and release writer for the next refresh/command.
+#[test]
+fn backstop_retry_never_waits_for_content_and_empty_sets_skip_writer() {
+    for unreadable in [false, true] {
+        let tree = Tree::with_files(2);
+        let engine = tree.engine();
+        engine.attach_content(&tree.0.join("index")).unwrap();
+        if unreadable {
+            let pin = engine.pin();
+            let mut content = engine.content.lock().unwrap();
+            let index = content.as_mut().unwrap();
+            index
+                .follow(
+                    &catalog_view(pin.catalog(), pin.live()),
+                    &Budget::unbounded(),
+                    &mut |_, _| Err(Fault::Unreadable),
+                )
+                .unwrap();
+            engine.select_content(index.view());
+            assert!(
+                !engine
+                    .pin()
+                    .content()
+                    .unwrap()
+                    .manifest()
+                    .unreadable
+                    .is_empty()
+            );
+        }
+        let writer = (!unreadable).then(|| engine.writer.lock().unwrap());
+        let content = engine.content.lock().unwrap();
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        std::thread::scope(|scope| {
+            let retry = scope.spawn(|| {
+                let limiter = Arc::new(ferret_catalog::bulk::Limiter::new(
+                    0,
+                    Arc::new(ferret_catalog::bulk::Monotonic::default()),
+                ));
+                engine
+                    .try_retry_content(&Budget::unbounded(), limiter)
+                    .unwrap();
+                send.send(()).unwrap();
+            });
+            let completed = receive.recv_timeout(std::time::Duration::from_secs(5));
+            drop(content);
+            drop(writer);
+            retry.join().unwrap();
+            assert!(
+                completed.is_ok(),
+                "backstop retry waited for a held lock; unreadable={unreadable}"
+            );
+            assert!(engine.writer.try_lock().is_ok());
+        });
+    }
+}

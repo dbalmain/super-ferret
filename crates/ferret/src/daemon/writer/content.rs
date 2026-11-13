@@ -237,6 +237,32 @@ fn content_checkpoint(host: &Host, phase: &str, checks: u64, interrupted: &dyn F
     }
 }
 
+/// A backstop retries once, with the same shared pacer as other background
+/// content work. Busy merges and cooperative pauses leave it for a full pass.
+pub(super) fn retry_backstop(
+    host: &Host,
+    engine: &Engine,
+    scheduler: &crate::scheduler::Scheduler,
+) -> Result<(), crate::engine::Error> {
+    let limiter = scheduler.limiter();
+    let cancelled = || urgent(host, scheduler);
+    let pace = |bytes: usize| {
+        for chunk in (0..bytes).step_by(64 << 10) {
+            limiter.transfer((bytes - chunk).min(64 << 10), || Ok(()))?;
+        }
+        Ok(())
+    };
+    let budget = ferret_index::Budget {
+        pace: &pace,
+        cancelled: &cancelled,
+        ..ferret_index::Budget::unbounded()
+    };
+    match engine.try_retry_content(&budget, limiter.clone()) {
+        Err(crate::engine::Error::Content(ferret_index::Error::Cancelled)) => Ok(()),
+        result => result,
+    }
+}
+
 pub(super) enum Explicit {
     Follow,
     Full,
@@ -254,9 +280,7 @@ pub(super) enum Explicit {
 /// is not the background `follow` gate.
 pub(super) fn follow_explicit(host: &Host, engine: &Engine, mode: Explicit) -> Result<(), String> {
     if matches!(mode, Explicit::Full) {
-        engine
-            .retry_content(None)
-            .map_err(|error| error.to_string())?;
+        engine.retry_content().map_err(|error| error.to_string())?;
     }
     loop {
         let stop = || host.stop.load(Ordering::Acquire) || lock(&host.lifecycle).draining;
