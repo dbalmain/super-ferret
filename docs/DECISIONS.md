@@ -8357,7 +8357,9 @@ under the user's home. These limits must appear in full as well as fast output.
 
 ## D142 — Retrying unreadable documents, and a command to rebuild the index
 
-**Status: open, 2026-11-14.**
+**Status: answered, 2026-11-14: retry A, rebuild A.**
+
+> Dave (2026-11-14, in chat): 1A, 2A.
 
 **Question:** How should a document the content index once failed to read
 get read again, and should one command rebuild an index from scratch?
