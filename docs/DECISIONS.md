@@ -8354,3 +8354,60 @@ catalog, repairs, daemon RPC/timers and persisted health history. V1 reports
 known watch failures, pending age and refresh errors through existing status;
 it does not verify systemd units, every installation on PATH, or every file
 under the user's home. These limits must appear in full as well as fast output.
+
+## D142 — Retrying unreadable documents, and a command to rebuild the index
+
+**Status: open, 2026-11-14.**
+
+**Question:** How should a document the content index once failed to read
+get read again, and should one command rebuild an index from scratch?
+
+A content read that fails (a file that changed during the read, vanished, or
+refused access) puts its document in the manifest's unreadable set, and
+`store.rs` says it is "never retried". A document's id comes from its
+content hash, so an unchanged file keeps the same id, and `ferret index`
+carries its hash over: nothing reads it again until its bytes change. The
+manifest keeps no reason. Seen on geekom 2026-11-14: one 1,117-byte markdown
+file, written by a bulk copy at 13:01 on 2026-11-11, readable since, still
+unindexed. Healthcheck now names such files (b664897).
+
+Today's only remedy is manual. Measured on a scratch index: stopping the
+daemon, deleting `<index>/index` and running `ferret index` rebuilds content
+from the catalog with roots kept, and a search then finds the file. Deleting
+the whole index directory also loses the roots, which live in the catalog.
+
+### Retry
+
+- **A. Retry the unreadable set on each full pass** (`ferret index`, the
+  daemon's backstop). Cost: one open per unreadable document per pass,
+  normally zero to a few. An unreadable id sits inside a segment's range
+  with no postings, so a document that now reads must land in a segment
+  without breaking the "each id is in its range's segment or unreadable"
+  rule: a rewrite of that segment, or a merge rule that admits it. This is
+  index-format work and wants review.
+- **B. Retry only when the catalog sees the inode's stat change.** Cheaper
+  and narrower, but it would not have recovered the geekom file: its stat
+  has not moved since the read that failed.
+- **C. Never retry; rely on a rebuild command.** No format work; a person
+  must notice (healthcheck now shows it) and act.
+
+**Recommendation: A.** A transient fault should not be permanent, and the
+cost is bounded by the set's size. Change to C if a rebuild command lands
+first and unreadable documents stay rare.
+
+### Rebuild command
+
+- **A. `ferret index --rebuild`:** rebuild the content index from scratch,
+  keeping catalog, roots and settings. With a running daemon, ask it to do
+  the rebuild rather than deleting files under it. Small: the rebuild path
+  already exists as "no content index yet".
+- **B. `--rebuild` also re-walks and rehashes the catalog.** Covers a
+  catalog fault too, but healthcheck already says to preserve a corrupt
+  catalog for recovery, and a rehash reads every file.
+- **C. Document the manual steps only.** Nothing to build; each step must
+  be right, including stopping the daemon first.
+
+**Recommendation: A.** One step for agents (no daemon handling), and it is
+the measured remedy above. Change to B if a catalog needs a from-scratch
+rebuild in practice.
+
