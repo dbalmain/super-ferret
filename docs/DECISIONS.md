@@ -8371,9 +8371,10 @@ writer owner, preserving catalog, roots and settings. Directory operands are
 rejected. Resident queries retain old postings until the rebuild completes;
 disk readers use partial coverage and existing scan limits. Regression tests
 cover retries, publication crashes, local/daemon rebuild and queries during it.
-Standard gates: **2,216 passed / 0 failed / 11 ignored**, zero warnings.
-Extended: **10 passed / 0 failed**, 127.001 s test wall, 365.343 s total
-(including the release build).
+Round 2 gates: **2,221 passed / 0 failed / 11 ignored**, zero warnings.
+Round 1 extended: **10 passed / 0 failed**, 127.001 s test wall, 365.343 s total
+(including the release build). Round 2 extended skipped: merge/follow scheduling
+is unchanged beyond the requested retry fixes.
 
 **Question:** How should a document the content index once failed to read
 get read again, and should one command rebuild an index from scratch?
