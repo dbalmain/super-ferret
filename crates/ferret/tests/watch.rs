@@ -309,7 +309,7 @@ impl Tree {
                 && s.contains("\"pending_scopes\":0")
                 && s.contains("\"writer_busy\":false")
                 // S2 Coverage: a checked read racing a burst may leave a
-                // permanently unreadable DocId. Queries still verify it;
+                // still-unreadable DocId. Queries still verify it;
                 // only uncovered ids outside that set are follow backlog.
                 && number(&s, "uncovered") == number(&s, "unreadable")
             {
@@ -1105,11 +1105,10 @@ fn idle_exit_waits_for_publication_and_restart_backstops_debounced_hints() {
     tree.converges();
 }
 
-/// A transient checked-read failure can outlive the burst that caused it.
-/// Convergence must retain the complete query oracle comparison while accepting
-/// the unreadable coverage exception left for a full-pass retry.
+/// D142: the startup full pass must recover a transient checked-read failure.
+/// Convergence still compares the complete query oracle after a later burst.
 #[test]
-fn convergence_accepts_verified_unreadable_documents_without_follow_backlog() {
+fn startup_retry_recovers_unreadables_before_watch_convergence() {
     let mut tree = Tree::new();
     {
         let catalog = ferret_catalog::Catalog::open(&tree.path("index"))
@@ -1142,9 +1141,9 @@ fn convergence_accepts_verified_unreadable_documents_without_follow_backlog() {
     write(tree.path("src/left/new.txt"), "modified");
     tree.converges();
     let status = tree.status();
-    assert_eq!(number(&status, "unreadable"), 1);
-    assert_eq!(number(&status, "uncovered"), 1);
-    assert_eq!(number(&status, "covered"), 1);
+    assert_eq!(number(&status, "unreadable"), 0);
+    assert_eq!(number(&status, "uncovered"), 0);
+    assert_eq!(number(&status, "covered"), 2);
 }
 
 fn generated(rounds: usize) {
