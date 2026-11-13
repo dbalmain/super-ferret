@@ -1,16 +1,17 @@
 //! Fresh disk pins, root probes and durable coverage. Content is pinned before
 //! catalog exactly as in Engine::open_pair; no writer or recovery is opened.
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use ferret_catalog::{Catalog, DecodeError, OpenError};
+use ferret_catalog::{Catalog, DecodeError, NameId, OpenError, Target};
 use ferret_index::{DocSet, View};
 
-use super::{Report, Severity};
+use super::{Report, SHOWN, Severity};
 use crate::cli::Context;
 
 pub(super) struct Pins {
@@ -139,12 +140,17 @@ pub(super) fn check(context: &Context, report: &mut Report) -> Pins {
             format!(
                 "{covered} covered, {uncovered} uncovered, {unreadable} unreadable live documents"
             ),
-            if uncovered > 0 || unreadable > 0 {
-                "inspect ferret status --json and retry indexing after fixing access"
+            if unreadable > 0 {
+                "each unreadable document is named below"
+            } else if uncovered > 0 {
+                "a running daemon follows the backlog; or run ferret index"
             } else {
                 ""
             },
         );
+        if unreadable > 0 {
+            unreadables(catalog, content, &live, report);
+        }
         let (protected, opaque) = crate::status::protection(catalog);
         report.finding("coverage.catalog", if protected > 0 || opaque > 0 { Severity::Warning } else { Severity::Info }, "observed", None,
             format!("{protected} retained scopes, {opaque} opaque directories; original fault history is not retained"), if protected > 0 || opaque > 0 { "fix access then retry ferret index DIR" } else { "" });
@@ -183,6 +189,61 @@ pub(super) fn check(context: &Context, report: &mut Report) -> Pins {
     }
     inventory(&context.index, content.as_ref(), report);
     Pins { catalog, content }
+}
+
+/// Names every path of each live document the content index marked
+/// unreadable, with what opening it reports now. The index keeps no reason,
+/// and never retries a document whose content has not changed, since its
+/// content hash keeps the same id.
+fn unreadables(catalog: &Catalog, content: Option<&View>, live: &DocSet, report: &mut Report) {
+    let Some(view) = content else {
+        return;
+    };
+    let docs: HashSet<u32> = (view.manifest().unreadable.iter().copied())
+        .filter(|&doc| live.contains(doc))
+        .collect();
+    let (mut shown, mut path) = (0, Vec::new());
+    for (id, name) in catalog.name_reader().runs_from(NameId(0)) {
+        let Target::Inode(inode) = name.target() else {
+            continue;
+        };
+        let Some(doc) = catalog.doc(inode).filter(|doc| docs.contains(&doc.0)) else {
+            continue;
+        };
+        shown += 1;
+        if shown > SHOWN {
+            continue;
+        }
+        path.clear();
+        catalog.path(id, &mut path);
+        let path = Path::new(OsStr::from_bytes(&path));
+        let now = match crate::config_file::open_read(path) {
+            Ok(_) => "it opens now, so the read or a change during it failed".to_owned(),
+            Err(error) => format!("opening it now fails: {error}"),
+        };
+        report.finding(
+            "coverage.unreadable",
+            Severity::Warning,
+            "observed",
+            Some(path),
+            format!(
+                "document {}, {} bytes: the last content read failed; {now}",
+                doc.0,
+                catalog.size(inode)
+            ),
+            "not retried until its content changes; fix the cause, then edit the file",
+        );
+    }
+    if shown > SHOWN {
+        report.finding(
+            "coverage.unreadable",
+            Severity::Warning,
+            "observed",
+            None,
+            format!("{} more unreadable paths not shown", shown - SHOWN),
+            "",
+        );
+    }
 }
 
 fn catalog_error(dir: &Path, report: &mut Report, error: OpenError) {

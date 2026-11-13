@@ -84,7 +84,9 @@ impl Fixture {
             );
             let output = self.run(&["healthcheck", "--json"]);
             let text = String::from_utf8_lossy(&output.stdout);
-            if build.is_some() && text.contains("other-health-build") || output.status.success() {
+            // An absent daemon is healthy too, so readiness is the daemon's
+            // own answer, never the exit status alone.
+            if text.contains("state ready") && build.is_none_or(|build| text.contains(build)) {
                 return daemon;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -181,6 +183,49 @@ fn fast_checks_healthy_storage_and_absent_daemon_without_mutating_it() {
         String::from_utf8_lossy(&output.stdout)
     );
     json_lines(&output);
+}
+
+#[test]
+fn fast_names_each_unreadable_document_and_what_opening_it_says_now() {
+    let fixture = Fixture::new("unreadable");
+    fixture.index();
+    // Rebuild the content index with a reader that fails every document, as a
+    // read that raced a writer does; the catalog keeps both documents live.
+    let index = fixture.0.join("data/ferret");
+    let content = index.join("index");
+    fs::remove_dir_all(&content).unwrap();
+    let catalog = ferret_catalog::Catalog::open(&index).unwrap().unwrap();
+    catalog.load_all().unwrap();
+    let live = ferret::engine::live_documents(&catalog);
+    let view = ferret_index::CatalogView {
+        incarnation: catalog.generation().incarnation,
+        live: &live,
+    };
+    let mut writer = ferret_index::IndexWriter::open(&content, &view).unwrap();
+    let followed = writer
+        .follow(&view, &ferret_index::Budget::unbounded(), &mut |_, _| {
+            Err(ferret_index::Fault::Unreadable)
+        })
+        .unwrap();
+    assert_eq!(followed.unreadable, 2);
+    drop(writer);
+    let private = fixture.0.join("tree/two.txt");
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o000)).unwrap();
+    let output = fixture.run(&["healthcheck", "--json"]);
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let text = json_lines(&output);
+    let rows: Vec<_> = text
+        .lines()
+        .filter(|row| row.contains("\"check\":\"coverage.unreadable\""))
+        .collect();
+    assert_eq!(rows.len(), 2, "{text}");
+    let row = |name: &str| *rows.iter().find(|row| row.contains(name)).unwrap();
+    assert!(row("one.txt").contains("it opens now"), "{text}");
+    assert!(
+        row("two.txt").contains("opening it now fails: Permission denied"),
+        "{text}"
+    );
 }
 
 #[test]

@@ -14,12 +14,9 @@ use ferret_crawl::Event;
 use ferret_index::View;
 use ferret_policy::{Config, DirRules};
 
-use super::{Report, Severity};
+use super::{Report, SHOWN, Severity};
 use crate::cli::Context;
 use crate::protocol::{MAX_LINE_BYTES, Value, parse_object};
-
-/// Findings per check before the rest are only counted.
-const SHOWN: usize = 50;
 
 pub(super) fn check(
     context: &Context,

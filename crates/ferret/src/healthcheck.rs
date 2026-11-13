@@ -13,6 +13,9 @@ mod full;
 mod installation;
 mod storage;
 
+/// Findings per check before the rest are only counted.
+const SHOWN: usize = 50;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Severity {
     Info,
