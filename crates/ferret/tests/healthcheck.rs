@@ -622,13 +622,24 @@ fn a_daemon_full_index_and_backstop_retry_unchanged_unreadables() {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
-        let output = fixture
-            .command()
-            .args(["search", "text:shared"])
-            .env_remove("FERRET_NO_DAEMON")
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
+        // The manifest rename precedes resident-view adoption. A startup
+        // backstop has no command reply to establish that adoption boundary.
+        let output = loop {
+            let output = fixture
+                .command()
+                .args(["search", "text:shared"])
+                .env_remove("FERRET_NO_DAEMON")
+                .output()
+                .unwrap();
+            if output.status.success() {
+                break output;
+            }
+            assert!(
+                Instant::now() < until,
+                "resident retry did not finish; backstop={backstop}: {output:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
         let paths = String::from_utf8(output.stdout).unwrap();
         assert!(
             paths.contains("one.txt") && paths.contains("two.txt"),
@@ -723,18 +734,15 @@ fn local_rebuild_starts_the_resident_unless_disabled() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let args = launcher.with_file_name("daemon-launcher.args");
+    let expected = format!("--index\n{}\n", fixture.0.join("data/ferret").display());
     let until = Instant::now() + Duration::from_secs(10);
-    while !args.exists() {
+    while fs::read_to_string(&args).ok().as_deref() != Some(expected.as_str()) {
         assert!(
             Instant::now() < until,
-            "local rebuild did not start the resident"
+            "local rebuild did not start the resident with its index"
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(
-        fs::read_to_string(&args).unwrap(),
-        format!("--index\n{}\n", fixture.0.join("data/ferret").display())
-    );
     fs::remove_file(&args).unwrap();
     let output = fixture
         .command()

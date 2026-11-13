@@ -8362,9 +8362,11 @@ under the user's home. These limits must appear in full as well as fast output.
 > Dave (2026-11-14, in chat): 1A, 2A.
 
 **Status: built, 2026-11-14.** Full passes retry live unreadable ids once;
-recovery rewrites only the owning segment pair, preserving dead postings and
-manifest v3. A merge may have dropped a wholly unreadable range; recovery then
-inserts a pair in its gap. `ferret index --rebuild` resets content under the
+recovery rewrites each owning segment pair at most once, preserving dead postings
+and manifest v3. Round 2 batches recovered ids through bounded temporary pairs
+and paces index I/O; backstops skip occupied content until the next full pass.
+A merge may have dropped a wholly unreadable range; recovery then inserts a
+pair in its gap. `ferret index --rebuild` resets content under the
 writer owner, preserving catalog, roots and settings. Directory operands are
 rejected. Resident queries retain old postings until the rebuild completes;
 disk readers use partial coverage and existing scan limits. Regression tests

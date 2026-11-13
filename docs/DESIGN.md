@@ -33,10 +33,11 @@ roots and settings; it rejects directory operands. The daemon performs it when
 running, retaining the old immutable content descriptors for queries until the
 replacement finishes. Without a daemon, the same catalog writer lock protects
 the reset and build. Full `index` passes and daemon backstops retry live
-unreadable ids once (D142); recovery replaces only the owning segment pair,
-keeping disjoint ranges and manifest v3, or inserts a pair if a merge dropped
-that range. Existing postings survive recovery, including dead ids with dormant
-revival permissions.
+unreadable ids once (D142); recovery batches one paced replacement per owning
+segment, keeping disjoint ranges and manifest v3, or inserts a pair if a merge
+dropped that range. Backstop retries skip busy content until the next full pass.
+Existing postings survive recovery, including dead ids with dormant revival
+permissions.
 
 One cargo workspace (D1). Each line lists a crate's dependencies; there are no
 cycles. This block is enforced: `crates/ferret/tests/layering.rs` fails when a
