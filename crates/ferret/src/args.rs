@@ -28,6 +28,8 @@ pub enum Command {
     /// `index [DIR...]`: add each directory as a root and refresh it; with
     /// none, refresh every root.
     Index(Vec<PathBuf>),
+    /// `index --rebuild`: rebuild content, preserving the catalog and settings.
+    IndexRebuild,
     /// `roots list`.
     RootsList,
     /// `roots remove DIR...`.
@@ -129,6 +131,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, UsageErr
     let mut index = None;
     let mut json = false;
     let mut full = false;
+    let mut rebuild = false;
     let mut limit = None;
     let mut scan_uncovered = false;
     let (mut help, mut version) = (false, false);
@@ -136,6 +139,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, UsageErr
     let mut flags_done = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
+        if operands.is_empty() && matches!(arg.to_str(), Some("grep" | "find")) && rebuild {
+            return Err(UsageError::NotFor("--rebuild", "find/grep"));
+        }
         if operands.is_empty() && matches!(arg.to_str(), Some("grep" | "find")) && full {
             return Err(UsageError::NotFor("--full", "find/grep"));
         }
@@ -197,6 +203,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, UsageErr
             }
             b"--json" if inline.is_none() => json = true,
             b"--full" if inline.is_none() => full = true,
+            b"--rebuild" if inline.is_none() => rebuild = true,
             b"--scan" | b"--scan-uncovered" if inline.is_none() => scan_uncovered = true,
             b"-h" | b"--help" if inline.is_none() => help = true,
             b"--version" if inline.is_none() => version = true,
@@ -224,6 +231,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, UsageErr
         None => Ok(()),
     };
     let paths = |rest: Vec<OsString>| rest.into_iter().map(PathBuf::from).collect();
+    if rebuild && name != "index" {
+        return Err(UsageError::NotFor("--rebuild", "this command"));
+    }
     if full && name != "healthcheck" {
         return Err(UsageError::NotFor("--full", "this command"));
     }
@@ -257,6 +267,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, UsageErr
             match other {
                 b"healthcheck" => {
                     none("healthcheck", rest).map(|()| Command::Healthcheck { full, json })?
+                }
+                b"index" if rebuild => {
+                    none("index --rebuild", rest).map(|()| Command::IndexRebuild)?
                 }
                 b"index" => Command::Index(paths(rest)),
                 b"status" => {

@@ -127,7 +127,7 @@ fn handle(
     protocol_stdin: bool,
 ) -> io::Result<()> {
     match request.op {
-        Op::Index | Op::RootsRemove => request_error(
+        Op::Index | Op::IndexRebuild | Op::RootsRemove => request_error(
             &Destination::Stdout,
             Some(&request.id),
             "writer commands require the daemon socket",

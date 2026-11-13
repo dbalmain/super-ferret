@@ -73,6 +73,7 @@ usage:
                                 with none, re-index every root;
                                 exit 4: some new roots faulted and were not
                                 added, the rest were published
+  ferret index --rebuild        rebuild content, keeping catalog, roots and settings
   ferret roots list             print the roots, one per line
   ferret roots remove DIR...    stop indexing DIR (roots inside it stay)
   ferret find [-I|--no-ignore] [-P] [PATH...] [EXPRESSION]
@@ -266,6 +267,7 @@ fn run(args: impl IntoIterator<Item = OsString>) -> Exit {
         } => crate::search::run(&context, &atoms, json, limit, scan_uncovered),
         Command::Healthcheck { full, json } => crate::healthcheck::run(&context, full, json),
         Command::Index(roots) => crate::index::index(&context, &roots),
+        Command::IndexRebuild => crate::index::rebuild(&context),
         Command::RootsList => crate::index::list(&context),
         Command::RootsRemove(roots) => crate::index::remove(&context, &roots),
         Command::Status => crate::daemon::status(&context),

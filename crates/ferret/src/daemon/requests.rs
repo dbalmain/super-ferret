@@ -267,7 +267,7 @@ fn stats_report(host: &Host, request: &Request, session: &QuerySession) -> Optio
 }
 
 fn execute(host: &Host, request: &Request, destination: &Destination) -> io::Result<()> {
-    if matches!(request.op, Op::Index | Op::RootsRemove) {
+    if matches!(request.op, Op::Index | Op::IndexRebuild | Op::RootsRemove) {
         return writer::execute(host, request, destination);
     }
     #[cfg(debug_assertions)]
@@ -278,7 +278,7 @@ fn execute(host: &Host, request: &Request, destination: &Destination) -> io::Res
         return Ok(());
     };
     match request.op {
-        Op::Index | Op::RootsRemove => {
+        Op::Index | Op::IndexRebuild | Op::RootsRemove => {
             unreachable!("writer requests routed before query selection")
         }
         Op::Search => serve_search(host, request, session, destination),

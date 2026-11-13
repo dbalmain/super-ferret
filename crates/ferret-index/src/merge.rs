@@ -105,25 +105,38 @@ pub fn stream<R: ReadAt>(
     pace: &dyn Fn(usize) -> std::io::Result<()>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Sizes, Error> {
-    merge_terms(inputs, live, &mut writer, pace, cancelled)?;
-    let (carried, removed) = merge_records(inputs, live, &mut writer, pace, cancelled)?;
+    merge_terms(inputs, Some(live), &mut writer, pace, cancelled)?;
+    let (carried, removed) = merge_records(inputs, Some(live), &mut writer, pace, cancelled)?;
     let mut sizes = writer.finish_spilled(pace)?;
     sizes.records_added = sizes.records.saturating_sub(carried);
     sizes.records_removed = removed;
     Ok(sizes)
 }
 
+/// Restores missing postings into an overlapping owning segment. Unlike a
+/// policy merge this preserves dead postings too: it cannot revoke the host's
+/// dormant revival permissions. Sorting is needed only on this recovery path.
+pub(crate) fn restore<R: ReadAt>(
+    inputs: &[Segment<R>],
+    mut writer: Writer,
+    pace: &dyn Fn(usize) -> std::io::Result<()>,
+) -> Result<Sizes, Error> {
+    merge_terms(inputs, None, &mut writer, pace, &|| false)?;
+    merge_records(inputs, None, &mut writer, pace, &|| false)?;
+    Ok(writer.finish_spilled(pace)?)
+}
+
 /// Writes each term of `inputs` once, with its live documents from every
 /// input that holds it, in input order.
 fn merge_terms<R: ReadAt>(
     inputs: &[Segment<R>],
-    live: &DocSet,
+    live: Option<&DocSet>,
     writer: &mut Writer,
     pace: &dyn Fn(usize) -> std::io::Result<()>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), Error> {
     let mut cursors: Vec<Terms<'_, R>> = inputs.iter().map(Segment::terms).collect();
-    let whole = wholly_live(inputs, live);
+    let whole = live.map_or_else(|| vec![true; inputs.len()], |live| wholly_live(inputs, live));
     // Each input's current term and entry, `None` once it is exhausted. The
     // buffers are reused, so stepping a cursor allocates nothing.
     let mut terms: Vec<Vec<u8>> = vec![Vec::new(); inputs.len()];
@@ -158,10 +171,14 @@ fn merge_terms<R: ReadAt>(
             if whole[j] {
                 docs.append(&mut list);
             } else {
-                docs.extend(list.drain(..).filter(|&doc| live.contains(doc)));
+                docs.extend(list.drain(..).filter(|&doc| live.is_none_or(|live| live.contains(doc))));
             }
             entries[j] = next(&mut cursors[j], &mut terms[j])?;
             tournament.replay(j, |a, b| before(&entries, &terms, a, b));
+        }
+        if live.is_none() {
+            docs.sort_unstable();
+            docs.dedup();
         }
         if !docs.is_empty() {
             writer.push(&term, &docs)?;
@@ -193,7 +210,7 @@ fn wholly_live<R: ReadAt>(inputs: &[Segment<R>], live: &DocSet) -> Vec<bool> {
 /// documents. How many it carried, and how many it dropped as dead.
 fn merge_records<R: ReadAt>(
     inputs: &[Segment<R>],
-    live: &DocSet,
+    live: Option<&DocSet>,
     writer: &mut Writer,
     pace: &dyn Fn(usize) -> std::io::Result<()>,
     cancelled: &dyn Fn() -> bool,
@@ -211,13 +228,13 @@ fn merge_records<R: ReadAt>(
         if cancelled() {
             return Err(Error::Cancelled);
         }
-        if live.contains(record.1) && previous != Some(record) {
+        if live.is_none_or(|live| live.contains(record.1)) && previous != Some(record) {
             carried += 1;
             writer.push_record(record.0, record.1)?;
             writer.spill(pace)?;
             previous = Some(record);
         }
-        if !live.contains(record.1) {
+        if live.is_some_and(|live| !live.contains(record.1)) {
             removed += 1;
         }
         if let Some(record) = records[i].next_record()? {

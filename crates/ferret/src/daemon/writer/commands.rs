@@ -71,7 +71,7 @@ pub(super) fn run_command(
     command_options.bulk = Some(scheduler.command_control());
     let _operation = Operation::start(
         host,
-        if command.request.op == Op::Index {
+        if matches!(command.request.op, Op::Index | Op::IndexRebuild) {
             "index"
         } else {
             "roots-remove"
@@ -150,6 +150,15 @@ fn run_explicit(
     request: &Request,
     options: &mut IndexOptions,
 ) -> CommandReply {
+    if request.op == Op::IndexRebuild {
+        let content = engine.reset_content().map_err(|error| error.to_string())
+            .and_then(|()| content::follow_explicit(host, engine));
+        return CommandReply {
+            result: Ok(ferret_crawl::Report::default()),
+            content,
+            arm_fallback: false,
+        };
+    }
     let result = change_roots(engine, scheduler, request, options);
     let mut arm_fallback = false;
     match &result {

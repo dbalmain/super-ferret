@@ -452,7 +452,11 @@ pub(super) fn execute(host: &Host, request: &Request, destination: &Destination)
             );
         }
     };
-    let rendered = crate::index::render(&reply.result);
+    let mut rendered = crate::index::render(&reply.result);
+    if request.op == Op::IndexRebuild && reply.content.is_ok() {
+        rendered.stdout = crate::index::REBUILT.to_owned();
+        rendered.outcome = "rebuilt";
+    }
     // Daemon stderr frames are written raw, so the prefix matches `cli::error`.
     let content_failed = reply.content.is_err();
     let exit = if content_failed {
@@ -514,7 +518,9 @@ fn log_line(
     let mut log = Vec::new();
     let mut object = crate::log::line(
         &mut log,
-        if request.op == Op::Index {
+        if request.op == Op::IndexRebuild {
+            "index-rebuild"
+        } else if request.op == Op::Index {
             "index"
         } else {
             "roots-remove"

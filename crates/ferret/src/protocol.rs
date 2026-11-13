@@ -126,6 +126,7 @@ pub(crate) enum Op {
     Status,
     Reload,
     Index,
+    IndexRebuild,
     RootsRemove,
 }
 
@@ -138,6 +139,7 @@ impl Op {
             "status" => Some(Op::Status),
             "reload" => Some(Op::Reload),
             "index" => Some(Op::Index),
+            "index-rebuild" => Some(Op::IndexRebuild),
             "roots-remove" => Some(Op::RootsRemove),
             _ => None,
         }

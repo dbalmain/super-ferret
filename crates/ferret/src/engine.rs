@@ -507,6 +507,37 @@ impl Engine {
         followed.map_err(Error::Content)
     }
 
+    /// Retries the unreadable set once at a full-pass boundary. Skip reader
+    /// and name-map construction entirely for the usual empty set.
+    pub(crate) fn retry_content(
+        &self,
+        limiter: Option<Arc<ferret_catalog::bulk::Limiter>>,
+    ) -> Result<(), Error> {
+        let writer = self.writer.lock().map_err(|_| Error::WriterPanicked)?;
+        let view = writer.as_ref().ok_or(Error::ReadOnly)?.view();
+        let mut content = self.content.lock().map_err(|_| Error::WriterPanicked)?;
+        let index = content.as_mut().ok_or(Error::NoContentIndex)?;
+        if index.view().manifest().unreadable.is_empty() {
+            return Ok(());
+        }
+        let pin = self.pin();
+        let names = pin.doc_names().map_err(Error::Catalog)?;
+        let mut documents = ferret_crawl::Documents::by_name(&view)
+            .map_err(Error::Catalog)?
+            .holding_directories();
+        if let Some(limiter) = limiter {
+            documents = documents.with_limiter(limiter);
+        }
+        let result = index.retry_unreadable(&catalog_view(&view, pin.live()), &mut |doc, bytes| {
+            let Some(&name) = names.names(doc).first() else {
+                return Err(Fault::Unreadable);
+            };
+            documents.read_name(&view, name, bytes).map_err(|_| Fault::Unreadable)
+        });
+        self.select_content(index.view());
+        result.map(|_| ()).map_err(Error::Content)
+    }
+
     /// Grants coverage only from the selected committed view under writer.
     /// Reading it needs no content mutex, so refresh can progress beside merge.
     fn authorize_content(&self, writer: &mut WriterSession) {

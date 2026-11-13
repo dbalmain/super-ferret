@@ -325,7 +325,7 @@ impl IndexWriter {
     /// Publishes `manifest` with the segments at `run` replaced by `merged`,
     /// or dropped when there is none, then retires the replaced files.
     /// Returns their entries.
-    fn replace_run(
+    pub(super) fn replace_run(
         &mut self,
         mut manifest: Manifest,
         run: std::ops::Range<usize>,

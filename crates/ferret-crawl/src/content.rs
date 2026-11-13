@@ -7,7 +7,7 @@
 //! have the catalogued `(dev, ino)`, the file is opened `O_NOFOLLOW` beneath
 //! its parent's descriptor and must match the catalog's stat, and a second
 //! `fstat` after the read must still match. Anything else is a
-//! [`ContentFault`], which the index records as unreadable and never retries.
+//! [`ContentFault`], which the index records as unreadable and retries on full passes.
 //!
 //! Query verification uses [`Documents::read_current_name`] instead: the same
 //! checked directory walk, with the file bracketed against its current stat.

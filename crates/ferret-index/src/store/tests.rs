@@ -565,7 +565,7 @@ fn ten_small_segments_merge_into_one() {
 }
 
 #[test]
-fn an_unreadable_document_is_never_retried_and_leaves_when_the_catalog_drops_it() {
+fn budgeted_follow_leaves_unreadables_for_full_pass_retry_and_prunes_dead_ones() {
     let dir = Dir::new("unreadable");
     let corpus = Corpus::new(9, 30);
     let mut first = Catalog::new(20, &[]);
@@ -578,7 +578,7 @@ fn an_unreadable_document_is_never_retried_and_leaves_when_the_catalog_drops_it(
     assert_eq!(view.uncovered(&first.live), [3, 12]);
     assert_eq!(answers(&view, &first), first.truth(&corpus));
 
-    // The reader would now succeed; the index must not ask again.
+    // A budgeted follow chunk must not spend the full-pass retry again.
     let second = Catalog::new(30, &[]);
     let asked = follow_all(&mut writer, &second, &corpus, &Budget::unbounded()).unwrap();
     assert_eq!(asked, (20..30).collect::<Vec<_>>());
@@ -2308,4 +2308,87 @@ fn closing_wave_cleans_a_failed_worker_and_preserves_a_published_prefix() {
         assert_eq!(raw(&writer.view()), catalog.truth(&corpus));
         assert_trigrams(&writer.view(), &catalog, &corpus);
     }
+}
+
+// D142: unchanged content must recover from a transient read failure. The
+// marker alone cannot prove recovery: assert real term and trigram postings,
+// including a term shared with documents on either side of the hole.
+#[test]
+fn a_full_pass_retries_unreadables_and_restores_postings_without_rehashing() {
+    let dir = Dir::new("retry-recovery");
+    let catalog = Catalog::new(3, &[]);
+    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    writer.follow(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
+        if doc == 1 { return Err(Fault::Unreadable); }
+        bytes.extend_from_slice(b"shared");
+        Ok(())
+    }).unwrap();
+    let old = writer.view();
+    assert_eq!(old.manifest().unreadable, [1]);
+    let mut asked = Vec::new();
+    assert_eq!(writer.retry_unreadable(&catalog.view(), &mut |doc, bytes| {
+        asked.push(doc);
+        bytes.extend_from_slice(b"shared xylophone");
+        Ok(())
+    }).unwrap(), 1);
+    writer.follow(&catalog.view(), &Budget::unbounded(), &mut |_, _| panic!("no new ids")).unwrap();
+    assert_eq!(asked, [1]);
+    let view = writer.view();
+    assert!(view.manifest().unreadable.is_empty());
+    assert!(view.uncovered(&catalog.live).is_empty());
+    assert_eq!(view.lookup(b"xylophone").unwrap(), [1]);
+    assert_eq!(view.lookup(b"shared").unwrap(), [0, 1, 2]);
+    assert_eq!(old.lookup(b"shared").unwrap(), [0, 2]);
+    assert!(old.lookup(b"xylophone").unwrap().is_empty());
+    assert!(view.trigrams()[0].lookup(b"xyl").unwrap().is_some());
+    assert_eq!(Manifest::read(&dir.0).unwrap().unwrap(), *view.manifest());
+    drop(writer);
+    let reopened = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    assert_eq!(reopened.view().lookup(b"xylophone").unwrap(), [1]);
+}
+
+#[test]
+fn retry_still_failing_and_empty_sets_leave_the_publication_untouched() {
+    let dir = Dir::new("retry-noop");
+    let catalog = Catalog::new(1, &[]);
+    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    writer.follow(&catalog.view(), &Budget::unbounded(), &mut |_, _| Err(Fault::Unreadable)).unwrap();
+    let old = writer.view();
+    let files = fs::read_dir(&dir.0).unwrap().count();
+    let mut attempts = 0;
+    assert_eq!(writer.retry_unreadable(&catalog.view(), &mut |_, _| {
+        attempts += 1;
+        Err(Fault::Unreadable)
+    }).unwrap(), 0);
+    assert_eq!(attempts, 1);
+    assert!(Arc::ptr_eq(&old, &writer.view()));
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), files);
+    writer.retry_unreadable(&catalog.view(), &mut |_, _| Ok(())).unwrap();
+    let covered = writer.view();
+    assert_eq!(writer.retry_unreadable(&catalog.view(), &mut |_, _| panic!("empty set reads nothing")).unwrap(), 0);
+    assert!(Arc::ptr_eq(&covered, &writer.view()));
+}
+
+#[test]
+fn retry_can_restore_a_range_that_a_merge_dropped_and_preserves_dead_postings() {
+    let dir = Dir::new("retry-merged");
+    let catalog = Catalog::new(2, &[]);
+    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    writer.follow(&catalog.view(), &Budget::unbounded(), &mut |_, _| Err(Fault::Unreadable)).unwrap();
+    writer.merge_all(&catalog.view(), &Budget::unbounded()).unwrap();
+    assert!(writer.view().manifest().segments.is_empty());
+    writer.retry_unreadable(&catalog.view(), &mut |doc, bytes| {
+        if doc == 1 { return Err(Fault::Unreadable); }
+        bytes.extend_from_slice(b"retained");
+        Ok(())
+    }).unwrap();
+    // Put the second unreadable inside the first segment's range again.
+    writer.merge_all(&catalog.view(), &Budget::unbounded()).unwrap();
+    let dead = Catalog::new(2, &[0]);
+    writer.retry_unreadable(&dead.view(), &mut |_, bytes| {
+        bytes.extend_from_slice(b"recovered");
+        Ok(())
+    }).unwrap();
+    assert_eq!(writer.view().lookup(b"retained").unwrap(), [0]);
+    assert_eq!(writer.view().lookup(b"recovered").unwrap(), [1]);
 }

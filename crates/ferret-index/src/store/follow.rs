@@ -332,7 +332,7 @@ impl Drained {
 
 /// Drains a follow's buffers into a segment pair's writers, leaving
 /// `trigrams` empty with its capacity.
-fn drain_buffers(
+pub(super) fn drain_buffers(
     (first, last): (u32, u32),
     codec: u32,
     mut inverter: Inverter,
@@ -358,7 +358,7 @@ fn drain_buffers(
 }
 
 /// Writes drained buffers as segment pair `number`.
-fn write_drained(
+pub(super) fn write_drained(
     dir: &Path,
     number: u64,
     docs: u32,

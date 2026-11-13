@@ -226,6 +226,17 @@ fn fast_names_each_unreadable_document_and_what_opening_it_says_now() {
         row("two.txt").contains("opening it now fails: Permission denied"),
         "{text}"
     );
+    // D142: carry the same content hashes through a real full pass. Search
+    // can verify uncovered documents too, so also require the marker to go.
+    let output = fixture.run(&["index"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let search = fixture.run(&["search", "text:shared"]);
+    assert!(search.status.success());
+    let paths = String::from_utf8(search.stdout).unwrap();
+    assert!(paths.contains("one.txt") && paths.contains("two.txt"), "{paths}");
+    let health = fixture.run(&["healthcheck", "--json"]);
+    assert!(!json_lines(&health).contains("coverage.unreadable"));
+
 }
 
 #[test]

@@ -48,6 +48,7 @@ mod files;
 mod follow;
 mod merging;
 mod paced;
+mod retry;
 mod view;
 use files::{available_threads, open_pairs, remove_unnamed, write_output};
 #[cfg(test)]
@@ -147,8 +148,8 @@ impl std::fmt::Debug for Budget<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
     /// The document could not be read with its catalog key intact: the file
-    /// changed, vanished or failed. It joins the unreadable set and is never
-    /// retried.
+    /// changed, vanished or failed. Full passes retry it through
+    /// [`IndexWriter::retry_unreadable`].
     Unreadable,
     /// Stop the pass here, before this document: a pause request. The pass
     /// still publishes what it covered.

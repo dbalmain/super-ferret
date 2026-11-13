@@ -192,9 +192,8 @@ pub(super) fn check(context: &Context, report: &mut Report) -> Pins {
 }
 
 /// Names every path of each live document the content index marked
-/// unreadable, with what opening it reports now. The index keeps no reason,
-/// and never retries a document whose content has not changed, since its
-/// content hash keeps the same id.
+/// unreadable, with what opening it reports now. The index keeps no reason;
+/// full index passes and the daemon backstop retry the read.
 fn unreadables(catalog: &Catalog, content: Option<&View>, live: &DocSet, report: &mut Report) {
     let Some(view) = content else {
         return;
@@ -231,7 +230,7 @@ fn unreadables(catalog: &Catalog, content: Option<&View>, live: &DocSet, report:
                 doc.0,
                 catalog.size(inode)
             ),
-            "not retried until its content changes; fix the cause, then edit the file",
+            "retried on each full pass; fix the cause, then run `ferret index`",
         );
     }
     if shown > SHOWN {

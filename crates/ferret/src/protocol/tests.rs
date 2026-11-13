@@ -371,6 +371,7 @@ fn encode(req: &Request) -> Vec<u8> {
             Op::Status => "status",
             Op::Reload => "reload",
             Op::Index => "index",
+            Op::IndexRebuild => "index-rebuild",
             Op::RootsRemove => "roots-remove",
         },
     );

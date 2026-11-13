@@ -150,7 +150,7 @@ pub struct Manifest {
     /// In DocId order; ranges never overlap.
     pub segments: Vec<SegmentEntry>,
     /// Live documents a follow pass could not read with their catalog key
-    /// intact, ascending. Never retried; pruned when the catalog drops them.
+    /// intact, ascending. Retried on full passes; pruned when the catalog drops them.
     pub unreadable: Vec<u32>,
 }
 

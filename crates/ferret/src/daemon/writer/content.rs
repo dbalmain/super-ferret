@@ -247,6 +247,7 @@ fn content_checkpoint(host: &Host, phase: &str, checks: u64, interrupted: &dyn F
 /// Debug builds share [`content_checkpoint`] on the `explicit` phase, which
 /// is not the background `follow` gate.
 pub(super) fn follow_explicit(host: &Host, engine: &Engine) -> Result<(), String> {
+    engine.retry_content(None).map_err(|error| error.to_string())?;
     loop {
         let stop = || host.stop.load(Ordering::Acquire) || lock(&host.lifecycle).draining;
         // A fresh counter per pass. The background follow's gate is a
