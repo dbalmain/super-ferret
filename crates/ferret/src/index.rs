@@ -115,6 +115,9 @@ pub fn rebuild(context: &Context) -> Exit {
         {}
         Ok::<_, String>(())
     })();
+    if result.is_ok() {
+        crate::daemon::spawn_resident(&context.index);
+    }
     let exit = match &result {
         Ok(()) => print("the report", REBUILT.as_bytes()),
         Err(message) => {

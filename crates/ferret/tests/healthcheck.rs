@@ -12,10 +12,7 @@ struct Fixture(PathBuf);
 
 impl Fixture {
     fn new(name: &str) -> Self {
-        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .canonicalize()
-            .unwrap()
+        let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("ferret-health-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         for dir in [
@@ -704,4 +701,122 @@ fn daemon_queries_keep_old_postings_while_rebuild_has_empty_disk_coverage() {
         .output()
         .unwrap();
     assert_eq!(output.stdout, expected);
+}
+
+#[test]
+fn local_rebuild_starts_the_resident_unless_disabled() {
+    let fixture = Fixture::new("rebuild-spawn");
+    fixture.index();
+    let launcher = fixture.0.join("daemon-launcher");
+    fs::write(
+        &launcher,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+    let output = fixture
+        .command()
+        .args(["index", "--rebuild"])
+        .env_remove("FERRET_NO_DAEMON")
+        .env("FERRET_DAEMON_BIN", &launcher)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let args = launcher.with_file_name("daemon-launcher.args");
+    let until = Instant::now() + Duration::from_secs(10);
+    while !args.exists() {
+        assert!(
+            Instant::now() < until,
+            "local rebuild did not start the resident"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        fs::read_to_string(&args).unwrap(),
+        format!("--index\n{}\n", fixture.0.join("data/ferret").display())
+    );
+    fs::remove_file(&args).unwrap();
+    let output = fixture
+        .command()
+        .args(["index", "--rebuild"])
+        .env("FERRET_DAEMON_BIN", &launcher)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(!args.exists(), "FERRET_NO_DAEMON must suppress startup");
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn interrupted_daemon_rebuild_names_the_resuming_command() {
+    use std::io::{BufRead, Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+
+    let fixture = Fixture::new("rebuild-interrupted");
+    for doc in 0..20 {
+        fs::write(
+            fixture.0.join(format!("tree/{doc}.txt")),
+            format!("shared marker{doc}"),
+        )
+        .unwrap();
+    }
+    fixture.index();
+    let gate = fixture.0.join("gate");
+    fs::create_dir(&gate).unwrap();
+    fs::write(gate.join("explicit"), b"hold").unwrap();
+    let mut daemon = fixture.daemon_with(
+        None,
+        &[("FERRET_CONTENT_TEST_GATE", gate.to_str().unwrap())],
+    );
+    let child = fixture
+        .command()
+        .args(["index", "--rebuild"])
+        .env_remove("FERRET_NO_DAEMON")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut rebuild = Daemon(child);
+    let until = Instant::now() + Duration::from_secs(10);
+    while !gate.join("explicit.reached").exists() {
+        assert!(rebuild.0.try_wait().unwrap().is_none());
+        assert!(Instant::now() < until, "rebuild did not reach checkpoint");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let socket = fs::read_dir(fixture.0.join("runtime/ferret"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "sock"))
+        .unwrap();
+    let directory = fs::File::open(socket.parent().unwrap()).unwrap();
+    let address = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()))
+        .join(socket.file_name().unwrap());
+    let mut socket = std::io::BufReader::new(UnixStream::connect(address).unwrap());
+    socket
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    socket.read_line(&mut String::new()).unwrap();
+    socket.get_mut().write_all(b"{\"op\":\"drain\"}\n").unwrap();
+    assert_eq!(rebuild.0.wait().unwrap().code(), Some(3));
+    let mut stderr = String::new();
+    rebuild
+        .0
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert!(
+        stderr.contains("interrupted (daemon stopping); run ferret index again"),
+        "{stderr}"
+    );
+    while daemon.0.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < until, "daemon did not drain");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // The suggested plain full pass resumes the partial frontier successfully.
+    assert!(fixture.run(&["index"]).status.success());
+    assert!(fixture.run(&["search", "text:shared"]).status.success());
 }

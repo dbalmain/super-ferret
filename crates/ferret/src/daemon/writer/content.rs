@@ -283,7 +283,12 @@ pub(super) fn follow_explicit(host: &Host, engine: &Engine, mode: Explicit) -> R
         if matches!(mode, Explicit::Rebuild) {
             return engine
                 .rebuild_content(&budget)
-                .map_err(|error| error.to_string());
+                .map_err(|error| match error {
+                    crate::engine::Error::Content(ferret_index::Error::Cancelled) => {
+                        "interrupted (daemon stopping); run ferret index again".to_owned()
+                    }
+                    other => other.to_string(),
+                });
         }
         let followed = engine
             .follow_content(&budget, None)
