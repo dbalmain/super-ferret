@@ -333,11 +333,13 @@ These override the item text above where they differ.
 
 - **Item 5 is deferred** (D143). The index stays in this repository. Do
   items 2 and 3 anyway. Revisit when the log service has a design.
-- **Item 6 changes direction** (D143). `packed` stays in the catalog and
-  its bytes do not change. The work is in the intpack repository: read
-  `packed.rs` and `packed/blocked.rs`, and port what intpack lacks (random
-  access by row into a fixed-width column with a padded unaligned load; a
-  frame of reference per block). Nothing here depends on that port.
+- **Item 6 stands, with a rule** (D143, Dave): general integer packing
+  lives in intpack and is used from here; only what is specific to ferret
+  stays in the catalog. So split `packed`: the fixed-width column with
+  random access and the per-block frame of reference move to intpack and
+  the catalog calls them; anything that knows catalog sections or the none
+  sentinel stays. The same rule applies to any other hand-rolled packing
+  found here: use intpack's, or move it there.
 - **Item 9 is answered A** (D144): delete `batch.rs`, `tests/batch.rs`,
   the `batch` arm in `cli.rs`, and every `examples/` directory. `find_json`
   and `protocol` stay: the daemon uses them. Remove batch from DESIGN.md,

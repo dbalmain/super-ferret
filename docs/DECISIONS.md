@@ -8438,6 +8438,15 @@ with "extract when the log service starts" replacing "when churn falls".
 > intpack at all? If that's correct, let's keep pack, but import improvements to
 > intpack. So keep everything self contained here to keep momentum.
 
+> Dave (2026-11-14, in chat): if we depend on intpack, let's use it
+> properly. We should build our own thing where the use case is specific to
+> ferret search. General stuff should be in intpack and we should use
+> intpack where we can, or not at all.
+
+So the rule is: general integer packing lives in intpack and is called from
+here; only what is specific to ferret stays. IMPROVEMENTS item 6 is the
+first application.
+
 Answer to Dave's question (checked 2026-11-14): correct. `packed.rs` and
 `packed/blocked.rs` use nothing from intpack. The catalog's only intpack
 use is `resident_names.rs` (`intpack::bits` and `pfor128`).
@@ -8487,8 +8496,9 @@ gain. Change to A if repository size or grep noise bothers you in practice.
 
 ## D146 — Whether to replace or bypass the `regex` crate
 
-**Status: open.** Raised 2026-11-14 with [IMPROVEMENTS.md](IMPROVEMENTS.md)
-item 12.
+**Status: answered, 2026-11-14 (Dave, in chat): A after one measurement,**
+with B if the measurement passes the thresholds below. Raised with
+[IMPROVEMENTS.md](IMPROVEMENTS.md) item 12.
 
 **Question:** At the scale ferret runs regexes (one pattern, many small
 documents already narrowed by the index, on several threads), is there
