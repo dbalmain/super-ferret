@@ -384,12 +384,14 @@ fn search_session(
             .iter()
             .any(|c| c == "scan" || c == "scan-uncovered"))
         .then_some(ferret_query::UNCOVERED_BOUND);
-        let threads = workers.unwrap_or_else(|| session.search_threads());
-        session.search_content_threads(
+        session.search(
             query,
-            bound,
-            threads,
-            destination.cancellation(),
+            &crate::engine::SearchOptions {
+                uncovered_limit: bound,
+                threads: workers,
+                cancelled: destination.cancellation(),
+                ..Default::default()
+            },
             |row: &Row<'_>| {
                 if destination.cancelled() {
                     return ControlFlow::Break(());

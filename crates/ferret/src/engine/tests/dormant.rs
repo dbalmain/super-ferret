@@ -123,9 +123,16 @@ fn query_only_open_cannot_lose_a_document_purged_after_its_catalog_read() {
         let pin = reader.pin();
         let query = Query::from_args([b"text:alpha".as_slice()], SystemTime::now()).unwrap();
         assert_eq!(
-            pin.search_until(&query, None, |_| ControlFlow::Continue(()))
-                .unwrap()
-                .rows,
+            pin.search(
+                &query,
+                &crate::engine::SearchOptions {
+                    cancelled: None,
+                    ..Default::default()
+                },
+                |_| ControlFlow::Continue(())
+            )
+            .unwrap()
+            .rows,
             u64::from(pin.catalog().doc_count()),
             "every document live in the selected catalog must remain a candidate"
         );
@@ -221,9 +228,17 @@ fn revocation_wins_and_a_return_during_streaming_allocates_above_the_frontier() 
             );
             let query = Query::from_args([b"text:alpha".as_slice()], SystemTime::now()).unwrap();
             assert_eq!(
-                pin.search_content(&query, None, None, |_| ControlFlow::Continue(()))
-                    .unwrap()
-                    .rows,
+                pin.search(
+                    &query,
+                    &crate::engine::SearchOptions {
+                        uncovered_limit: None,
+                        cancelled: None,
+                        ..Default::default()
+                    },
+                    |_| ControlFlow::Continue(())
+                )
+                .unwrap()
+                .rows,
                 7
             );
         })
@@ -752,7 +767,14 @@ fn benign_writes_during_query_open_preserve_default_bound_execution() {
         assert_eq!(
             reader
                 .pin()
-                .search_until(&query, None, |_| ControlFlow::Continue(()))
+                .search(
+                    &query,
+                    &crate::engine::SearchOptions {
+                        cancelled: None,
+                        ..Default::default()
+                    },
+                    |_| ControlFlow::Continue(())
+                )
                 .unwrap()
                 .rows,
             10_001
@@ -800,9 +822,17 @@ fn batch_replacement_during_a_benign_write_reacquires_safe_coverage() {
     );
     let query = Query::from_args([b"text:alpha".as_slice()], SystemTime::now()).unwrap();
     assert_eq!(
-        pin.search_content(&query, Some(0), None, |_| ControlFlow::Continue(()))
-            .unwrap()
-            .rows,
+        pin.search(
+            &query,
+            &crate::engine::SearchOptions {
+                uncovered_limit: Some(0),
+                cancelled: None,
+                ..Default::default()
+            },
+            |_| ControlFlow::Continue(())
+        )
+        .unwrap()
+        .rows,
         10
     );
 }
@@ -830,9 +860,17 @@ fn index_first_open_rejects_a_replaced_catalog_incarnation() {
         assert!(pin.content().is_none());
         let query = Query::from_args([b"text:alpha".as_slice()], SystemTime::now()).unwrap();
         assert_eq!(
-            pin.search_content(&query, None, None, |_| ControlFlow::Continue(()))
-                .unwrap()
-                .rows,
+            pin.search(
+                &query,
+                &crate::engine::SearchOptions {
+                    uncovered_limit: None,
+                    cancelled: None,
+                    ..Default::default()
+                },
+                |_| ControlFlow::Continue(())
+            )
+            .unwrap()
+            .rows,
             10
         );
     }

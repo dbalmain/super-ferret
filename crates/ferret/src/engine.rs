@@ -24,6 +24,7 @@ pub(crate) mod reader;
 mod session;
 use prepared::PreparedMerge;
 pub(crate) use session::GrepCandidates;
+pub use session::SearchOptions;
 
 static OPEN_COUNT: AtomicU64 = AtomicU64::new(0);
 

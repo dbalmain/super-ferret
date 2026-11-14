@@ -673,7 +673,15 @@ fn indexed_grep_keeps_each_selected_name_without_building_doc_names() {
                 .unwrap();
             resident
                 .pin()
-                .search_content(&query, None, None, |_| std::ops::ControlFlow::Continue(()))
+                .search(
+                    &query,
+                    &crate::engine::SearchOptions {
+                        uncovered_limit: None,
+                        cancelled: None,
+                        ..Default::default()
+                    },
+                    |_| std::ops::ControlFlow::Continue(()),
+                )
                 .unwrap();
             let previous = resident.pin().generation();
             resident.compact().unwrap();

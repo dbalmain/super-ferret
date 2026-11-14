@@ -100,10 +100,18 @@ fn search(
     bound: Option<u32>,
 ) -> Result<(BTreeSet<Vec<u8>>, Option<ContentReport>), RunError> {
     let mut rows = BTreeSet::new();
-    let stats = pin.search_content(query, bound, None, |row| {
-        assert!(rows.insert(row.path.to_vec()), "one row per path (D15)");
-        ControlFlow::Continue(())
-    })?;
+    let stats = pin.search(
+        query,
+        &ferret::engine::SearchOptions {
+            uncovered_limit: bound,
+            cancelled: None,
+            ..Default::default()
+        },
+        |row| {
+            assert!(rows.insert(row.path.to_vec()), "one row per path (D15)");
+            ControlFlow::Continue(())
+        },
+    )?;
     Ok((rows, stats.content))
 }
 
@@ -458,7 +466,7 @@ impl Q {
 /// from disk now.
 fn expected(pin: &QuerySession, q: &Q) -> BTreeSet<Vec<u8>> {
     let mut all = Vec::new();
-    pin.search(&query(&[]), |row| {
+    pin.search(&query(&[]), &Default::default(), |row| {
         all.push(row.path.to_vec());
         ControlFlow::Continue(())
     })
@@ -796,9 +804,15 @@ fn an_already_cancelled_content_query_reads_no_postings() {
     }
     let cancelled = std::sync::atomic::AtomicBool::new(true);
     let stats = pin
-        .search_content(&query(&["text:alpha"]), None, Some(&cancelled), |_| {
-            panic!("cancelled query emitted a row")
-        })
+        .search(
+            &query(&["text:alpha"]),
+            &ferret::engine::SearchOptions {
+                uncovered_limit: None,
+                cancelled: Some(&cancelled),
+                ..Default::default()
+            },
+            |_| panic!("cancelled query emitted a row"),
+        )
         .unwrap();
     assert_eq!(stats.rows, 0);
     assert!(
@@ -829,14 +843,23 @@ fn a_result_callback_cannot_redirect_later_directory_reads() {
     let mut rows = Vec::new();
     engine
         .pin()
-        .search_content_threads(&query(&["text:alpha beta"]), None, 1, None, |row| {
-            rows.push(row.path.to_vec());
-            if rows.len() == 1 {
-                fs::rename(tree.root().join("d"), tree.0.join("moved")).unwrap();
-                std::os::unix::fs::symlink(&replacement, tree.root().join("d")).unwrap();
-            }
-            ControlFlow::Continue(())
-        })
+        .search(
+            &query(&["text:alpha beta"]),
+            &ferret::engine::SearchOptions {
+                uncovered_limit: None,
+                threads: Some(1),
+                cancelled: None,
+                ..Default::default()
+            },
+            |row| {
+                rows.push(row.path.to_vec());
+                if rows.len() == 1 {
+                    fs::rename(tree.root().join("d"), tree.0.join("moved")).unwrap();
+                    std::os::unix::fs::symlink(&replacement, tree.root().join("d")).unwrap();
+                }
+                ControlFlow::Continue(())
+            },
+        )
         .unwrap();
     assert_eq!(
         rows,
@@ -964,9 +987,17 @@ fn an_already_cancelled_query_performs_no_index_io() {
     let cancelled = std::sync::atomic::AtomicBool::new(true);
     let (before, counter_bytes) = rchar();
     assert_eq!(
-        pin.search_content(&terms, None, Some(&cancelled), |_| panic!("cancelled row"))
-            .unwrap()
-            .rows,
+        pin.search(
+            &terms,
+            &ferret::engine::SearchOptions {
+                uncovered_limit: None,
+                cancelled: Some(&cancelled),
+                ..Default::default()
+            },
+            |_| panic!("cancelled row")
+        )
+        .unwrap()
+        .rows,
         0
     );
     let (after, _) = rchar();
@@ -1501,13 +1532,22 @@ fn output(
 ) -> Result<Output, String> {
     let mut rows = Vec::new();
     let stats = pin
-        .search_content_threads(query, bound, threads, None, |row| {
-            rows.push((row.path.to_vec(), row.offset, format!("{:?}", row.kind)));
-            match limit {
-                Some(limit) if rows.len() >= limit => ControlFlow::Break(()),
-                _ => ControlFlow::Continue(()),
-            }
-        })
+        .search(
+            query,
+            &ferret::engine::SearchOptions {
+                uncovered_limit: bound,
+                threads: Some(threads),
+                cancelled: None,
+                ..Default::default()
+            },
+            |row| {
+                rows.push((row.path.to_vec(), row.offset, format!("{:?}", row.kind)));
+                match limit {
+                    Some(limit) if rows.len() >= limit => ControlFlow::Break(()),
+                    _ => ControlFlow::Continue(()),
+                }
+            },
+        )
         .map_err(|e| e.to_string())?;
     let mut stats = stats;
     if let Some(report) = &mut stats.content {

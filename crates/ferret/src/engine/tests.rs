@@ -147,8 +147,16 @@ fn cancelled_cold_query_after_publication_does_not_publish_derived_caches() {
     assert!(cold.derived.docs.get().is_none());
     assert!(cold.derived.live.get().is_none());
     let cancelled = AtomicBool::new(true);
-    cold.search_content(&query, None, Some(&cancelled), |_| panic!("cancelled row"))
-        .unwrap();
+    cold.search(
+        &query,
+        &crate::engine::SearchOptions {
+            uncovered_limit: None,
+            cancelled: Some(&cancelled),
+            ..Default::default()
+        },
+        |_| panic!("cancelled row"),
+    )
+    .unwrap();
     assert!(
         cold.derived.docs.get().is_none(),
         "cancelled cold DocNames build was published"
@@ -158,9 +166,17 @@ fn cancelled_cold_query_after_publication_does_not_publish_derived_caches() {
         "cancelled cold live build was published"
     );
     assert!(
-        cold.search_content(&query, None, None, |_| ControlFlow::Continue(()))
-            .unwrap()
-            .rows
+        cold.search(
+            &query,
+            &crate::engine::SearchOptions {
+                uncovered_limit: None,
+                cancelled: None,
+                ..Default::default()
+            },
+            |_| ControlFlow::Continue(())
+        )
+        .unwrap()
+        .rows
             > 0
     );
 }
@@ -390,7 +406,15 @@ fn a_new_checkpoint_epoch_leaves_derived_sets_unbuilt() {
 fn warm(session: &QuerySession) {
     let query = Query::from_args([b"text:alpha".as_slice()], SystemTime::now()).unwrap();
     session
-        .search_content(&query, None, None, |_| ControlFlow::Continue(()))
+        .search(
+            &query,
+            &crate::engine::SearchOptions {
+                uncovered_limit: None,
+                cancelled: None,
+                ..Default::default()
+            },
+            |_| ControlFlow::Continue(()),
+        )
         .unwrap();
     assert!(session.derived.live.get().is_some());
     assert!(session.derived.docs.get().is_some());
@@ -467,7 +491,15 @@ fn cancelling_partway_through_a_derived_build_leaves_the_cache_empty() {
     // The next, uncancelled query builds and publishes both in full.
     let query = Query::from_args([b"text:alpha".as_slice()], SystemTime::now()).unwrap();
     let stats = cold
-        .search_content(&query, None, None, |_| ControlFlow::Continue(()))
+        .search(
+            &query,
+            &crate::engine::SearchOptions {
+                uncovered_limit: None,
+                cancelled: None,
+                ..Default::default()
+            },
+            |_| ControlFlow::Continue(()),
+        )
         .unwrap();
     assert_eq!(stats.rows, FILES as u64);
     assert_eq!(cold.derived.live.get().unwrap().len() as usize, FILES);
@@ -647,10 +679,18 @@ fn a_corrupt_settings_file_falls_back_without_failing_the_search() {
     let pin = engine.pin();
     let query = Query::from_args([b"text:alpha".as_slice()], SystemTime::now()).unwrap();
     let mut rows = 0;
-    pin.search_content(&query, None, None, |_| {
-        rows += 1;
-        ControlFlow::Continue(())
-    })
+    pin.search(
+        &query,
+        &crate::engine::SearchOptions {
+            uncovered_limit: None,
+            cancelled: None,
+            ..Default::default()
+        },
+        |_| {
+            rows += 1;
+            ControlFlow::Continue(())
+        },
+    )
     .unwrap();
     assert_eq!(rows, 4);
     assert_eq!(pin.search_threads(), expected_threads(None));
@@ -773,7 +813,15 @@ fn refresh_and_direct_verification_proceed_beside_a_held_merge() {
                 Query::from_args([b"text:uncoveredneedle".as_slice()], SystemTime::now()).unwrap();
             engine
                 .pin()
-                .search_content(&query, None, None, |_| ControlFlow::Continue(()))
+                .search(
+                    &query,
+                    &crate::engine::SearchOptions {
+                        uncovered_limit: None,
+                        cancelled: None,
+                        ..Default::default()
+                    },
+                    |_| ControlFlow::Continue(()),
+                )
                 .unwrap()
                 .rows
         });
@@ -956,7 +1004,7 @@ fn text_files(session: &QuerySession) -> usize {
     let query = Query::from_args([b".txt".as_slice()], SystemTime::now()).unwrap();
     let mut rows = 0;
     session
-        .search(&query, |_| {
+        .search(&query, &Default::default(), |_| {
             rows += 1;
             ControlFlow::Continue(())
         })
@@ -995,7 +1043,7 @@ fn a_one_shot_engine_answers_name_queries_as_the_resident_one_does() {
         let query = Query::from_args(words.iter().copied(), SystemTime::now()).unwrap();
         let mut rows = Vec::new();
         let stats = session
-            .search(&query, |row| {
+            .search(&query, &Default::default(), |row| {
                 rows.push(String::from_utf8_lossy(row.path).into_owned());
                 ControlFlow::Continue(())
             })

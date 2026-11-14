@@ -183,7 +183,7 @@ fn deferred_writer(reason: Blocked) {
     let mut rows = 0;
     engine
         .pin()
-        .search(&query, |_| {
+        .search(&query, &crate::engine::SearchOptions::default(), |_| {
             rows += 1;
             std::ops::ControlFlow::Continue(())
         })

@@ -10,6 +10,29 @@ use ferret_query::{Content, Query, Row, RunError, Stats, UNCOVERED_BOUND};
 
 use super::*;
 
+/// Search policy for a pinned catalog and content view.
+pub struct SearchOptions<'a> {
+    /// Restrict names to this checked directory (name queries only).
+    pub scope: Option<ferret_catalog::Handle<ferret_catalog::InoId>>,
+    /// Most uncovered documents to verify; `None` permits any number.
+    pub uncovered_limit: Option<u32>,
+    /// Verifying threads; `None` uses the engine's configured count.
+    pub threads: Option<usize>,
+    /// Host cancellation, checked at entry and candidate boundaries.
+    pub cancelled: Option<&'a AtomicBool>,
+}
+
+impl Default for SearchOptions<'_> {
+    fn default() -> Self {
+        Self {
+            scope: None,
+            uncovered_limit: Some(UNCOVERED_BOUND),
+            threads: None,
+            cancelled: None,
+        }
+    }
+}
+
 impl QuerySession {
     /// Bytes retained by the fully resident catalog and its name planner.
     pub fn resident_bytes(&self) -> u64 {
@@ -26,16 +49,6 @@ impl QuerySession {
         self.content.as_deref()
     }
 
-    /// A checked directory scope for hosts that already resolved a start.
-    pub fn search_in(
-        &self,
-        scope: ferret_catalog::Handle<ferret_catalog::InoId>,
-        query: &Query,
-        emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
-    ) -> Result<Stats, RunError> {
-        query.run_indexed(&self.catalog, self.name_index(), Some(scope), emit)
-    }
-
     /// Identifies the epoch and sequence in which this pin's ids are valid.
     pub fn generation(&self) -> Generation {
         self.catalog.generation()
@@ -46,34 +59,6 @@ impl QuerySession {
         &self.catalog
     }
 
-    /// Streams search rows against this pin, stopping when the callback breaks.
-    pub fn search(
-        &self,
-        query: &Query,
-        emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
-    ) -> Result<Stats, RunError> {
-        self.search_until(query, None, emit)
-    }
-
-    /// Streams rows, checking host cancellation at entry and at every
-    /// candidate boundary.
-    /// A content query refuses an index with more than
-    /// [`UNCOVERED_BOUND`] uncovered documents.
-    pub fn search_until(
-        &self,
-        query: &Query,
-        cancelled: Option<&AtomicBool>,
-        emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
-    ) -> Result<Stats, RunError> {
-        if is_cancelled(cancelled) {
-            return Ok(Stats::default());
-        }
-        if query.has_content() {
-            return self.search_content(query, Some(UNCOVERED_BOUND), cancelled, emit);
-        }
-        query.run_indexed_until(&self.catalog, self.name_index(), None, cancelled, emit)
-    }
-
     /// Dictionary-only plan for a content query, including one refused by
     /// search. This borrows the same catalog/content pin as execution.
     pub fn explain_content(&self, query: &Query) -> Result<ferret_query::ContentPlan, RunError> {
@@ -81,15 +66,7 @@ impl QuerySession {
         query.explain_content(&self.catalog, self.name_index(), &pinned)
     }
 
-    /// Streams a content query's rows over this pin's content view, or
-    /// over none, verifying Maybe documents through the crawl's checked
-    /// reader. More than `bound` uncovered documents is
-    /// [`RunError::IndexIncomplete`]; `None` (`--scan-uncovered`) reads
-    /// however many there are.
-    ///
-    /// A cancelled query returns no rows and default stats, as the checked
-    /// runner does, including while the catalog view's derived state is
-    /// first built: a cancelled build leaves nothing cached.
+    /// Compatibility wrapper for the CLI host in `search.rs`.
     pub fn search_content(
         &self,
         query: &Query,
@@ -97,10 +74,15 @@ impl QuerySession {
         cancelled: Option<&AtomicBool>,
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<Stats, RunError> {
-        if is_cancelled(cancelled) {
-            return Ok(Stats::default());
-        }
-        self.search_content_threads(query, bound, self.search_threads(), cancelled, emit)
+        self.search(
+            query,
+            &SearchOptions {
+                uncovered_limit: bound,
+                cancelled,
+                ..Default::default()
+            },
+            emit,
+        )
     }
 
     /// Threads [`QuerySession::search_content`] verifies on, from
@@ -111,21 +93,17 @@ impl QuerySession {
         self.threads.get()
     }
 
-    /// [`QuerySession::search_content`] verifying Maybe documents on
-    /// `threads` workers; one verifies on the calling thread. For files
-    /// that do not change during the query, and without cancellation,
-    /// output is the same for any count; a document may be read before
-    /// earlier rows' callbacks run
-    /// (`ferret_query::Query::run_content_parallel`).
-    pub fn search_content_threads(
+    /// Streams rows against this pin, stopping at cancellation or a callback
+    /// break. Content queries verify at most `uncovered_limit` uncovered
+    /// documents; `None` permits a scan. Multiple threads may read ahead of
+    /// callbacks. A cancelled derived-state build leaves nothing cached.
+    pub fn search(
         &self,
         query: &Query,
-        bound: Option<u32>,
-        threads: usize,
-        cancelled: Option<&AtomicBool>,
+        options: &SearchOptions<'_>,
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<Stats, RunError> {
-        let stopped = || is_cancelled(cancelled);
+        let stopped = || is_cancelled(options.cancelled);
         if stopped() {
             return Ok(Stats::default());
         }
@@ -133,8 +111,8 @@ impl QuerySession {
             return query.run_indexed_until(
                 &self.catalog,
                 self.name_index(),
-                None,
-                cancelled,
+                options.scope,
+                options.cancelled,
                 emit,
             );
         }
@@ -151,7 +129,7 @@ impl QuerySession {
         let content = Content {
             pinned: &pinned,
             docs,
-            bound,
+            bound: options.uncovered_limit,
         };
         let documents = ferret_crawl::Documents::by_name(catalog)?;
         let fork = || -> Box<ferret_query::Reader<'_>> {
@@ -167,9 +145,12 @@ impl QuerySession {
             &content,
             ferret_query::Workers {
                 fork: &fork,
-                threads,
+                threads: match options.threads {
+                    Some(n) => n,
+                    None => self.search_threads(),
+                },
             },
-            cancelled,
+            options.cancelled,
             emit,
         )
     }

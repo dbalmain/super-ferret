@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (resident, peak) = memory()?;
     let mut first = None;
     let query_started = Instant::now();
-    let stats = pin.search(&query, |row| {
+    let stats = pin.search(&query, &Default::default(), |row| {
         first.get_or_insert_with(|| query_started.elapsed());
         black_box(row.path);
         ControlFlow::Continue(())

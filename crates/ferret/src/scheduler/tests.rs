@@ -222,7 +222,7 @@ fn query(engine: &Engine) -> usize {
     let mut rows = 0;
     engine
         .pin()
-        .search(&query, |_| {
+        .search(&query, &crate::engine::SearchOptions::default(), |_| {
             rows += 1;
             ControlFlow::Continue(())
         })

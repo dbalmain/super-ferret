@@ -77,7 +77,7 @@ fn query() -> Query {
 }
 fn search(pin: &QuerySession) -> Vec<Vec<u8>> {
     let mut rows = Vec::new();
-    pin.search(&query(), |row| {
+    pin.search(&query(), &Default::default(), |row| {
         rows.push(row.path.to_vec());
         ControlFlow::Continue(())
     })
@@ -246,7 +246,7 @@ fn a_query_paused_on_its_first_row_survives_append_and_dense_checkpoint_remappin
             let mut first = true;
             let mut rows = Vec::new();
             running
-                .search(&self::query(), |row| {
+                .search(&self::query(), &Default::default(), |row| {
                     if first {
                         first = false;
                         started_tx.send(()).unwrap();
@@ -745,7 +745,7 @@ fn assert_projection(pin: &QuerySession, tree: &Tree) {
         let query = Query::parse(text, SystemTime::now()).unwrap();
         let mut actual = Vec::new();
         let mut expected = Vec::new();
-        pin.search(&query, |row| {
+        pin.search(&query, &Default::default(), |row| {
             actual.push(row.path.to_vec());
             ControlFlow::Continue(())
         })
@@ -841,12 +841,15 @@ fn generated_create_move_hardlink_ignore_retention_and_epoch_name_sequences_matc
                 assert_eq!(sequence, current.generation().sequence);
                 assert_ne!(old.generation().checkpoint, current.generation().checkpoint);
                 assert!(matches!(
-                    current.search_in(
-                        ferret_catalog::Handle {
-                            generation: old.generation(),
-                            id: ferret_catalog::InoId(u32::MAX)
-                        },
+                    current.search(
                         &query(),
+                        &ferret::engine::SearchOptions {
+                            scope: Some(ferret_catalog::Handle {
+                                generation: old.generation(),
+                                id: ferret_catalog::InoId(u32::MAX)
+                            }),
+                            ..Default::default()
+                        },
                         |_| ControlFlow::Continue(())
                     ),
                     Err(ferret_query::RunError::Stale(_))
@@ -875,7 +878,7 @@ fn generated_create_move_hardlink_ignore_retention_and_epoch_name_sequences_matc
                     ControlFlow::Continue(())
                 })
                 .unwrap();
-            pin.search(&query, |row| {
+            pin.search(&query, &Default::default(), |row| {
                 actual.push(row.path.to_vec());
                 ControlFlow::Continue(())
             })
@@ -902,10 +905,14 @@ fn explicit_name_token_is_distinct_from_substring_and_gnu_glob() {
     let pin = Engine::open(&tree.index()).unwrap().unwrap().pin();
     let run = |text| {
         let mut rows = Vec::new();
-        pin.search(&Query::parse(text, SystemTime::now()).unwrap(), |row| {
-            rows.push(row.path.to_vec());
-            ControlFlow::Continue(())
-        })
+        pin.search(
+            &Query::parse(text, SystemTime::now()).unwrap(),
+            &Default::default(),
+            |row| {
+                rows.push(row.path.to_vec());
+                ControlFlow::Continue(())
+            },
+        )
         .unwrap();
         rows.sort();
         rows
@@ -1089,7 +1096,7 @@ fn host_cancellation_stops_search_before_the_next_candidate_is_evaluated() {
         let query = Query::from_args([atom], SystemTime::now()).unwrap();
         let mut full_rows = 0;
         let full = pin
-            .search(&query, |_| {
+            .search(&query, &Default::default(), |_| {
                 full_rows += 1;
                 ControlFlow::Continue(())
             })
@@ -1100,11 +1107,18 @@ fn host_cancellation_stops_search_before_the_next_candidate_is_evaluated() {
         // Returning Continue is essential: the cancellation flag, rather than
         // the output callback's ordinary limit break, must stop the evaluator.
         let result = pin
-            .search_until(&query, Some(&cancelled), |_| {
-                rows += 1;
-                cancelled.store(true, Ordering::Release);
-                ControlFlow::Continue(())
-            })
+            .search(
+                &query,
+                &ferret::engine::SearchOptions {
+                    cancelled: Some(&cancelled),
+                    ..Default::default()
+                },
+                |_| {
+                    rows += 1;
+                    cancelled.store(true, Ordering::Release);
+                    ControlFlow::Continue(())
+                },
+            )
             .unwrap();
         assert_eq!(rows, 1);
         assert!(result.candidates <= full.candidates);
@@ -1168,7 +1182,7 @@ fn a_pin_pairs_its_catalog_view_with_the_content_view_published_beside_it() {
     let query = Query::from_args([b"text:alpha".as_slice()], SystemTime::now()).unwrap();
     let answer = |pin: &QuerySession| {
         let mut rows = Vec::new();
-        pin.search(&query, |row| {
+        pin.search(&query, &Default::default(), |row| {
             rows.push(row.path.to_vec());
             ControlFlow::Continue(())
         })
@@ -1408,7 +1422,15 @@ fn standalone_dormancy_handoff(reset: bool) {
     let query = Query::from_args([b"text:alpha".as_slice()], SystemTime::now()).unwrap();
     let rows = engine
         .pin()
-        .search_content(&query, None, None, |_| ControlFlow::Continue(()))
+        .search(
+            &query,
+            &ferret::engine::SearchOptions {
+                uncovered_limit: None,
+                cancelled: None,
+                ..Default::default()
+            },
+            |_| ControlFlow::Continue(()),
+        )
         .unwrap()
         .rows;
     assert_eq!(
