@@ -125,7 +125,7 @@ mod check;
 mod encode;
 mod layout;
 use check::CHECK_ORDER;
-pub(crate) use check::{Facts, check, document_references};
+pub(crate) use check::{Facts, check};
 pub(crate) use encode::{At, Bits, ColumnWriter, Head, Output, put_pair, put_u32, put_work_tree};
 use layout::count_nuls;
 pub(crate) use layout::{Layout, Placed, View, decode_table, u32_at, u64_at};

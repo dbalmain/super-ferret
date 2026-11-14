@@ -28,7 +28,6 @@ mod generation;
 mod input;
 mod lock;
 pub mod log;
-mod migrate;
 mod overlay;
 mod packed;
 mod publication;

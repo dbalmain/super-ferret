@@ -388,41 +388,6 @@ impl Transaction {
         Ok(())
     }
 
-    /// Imports the legacy `catalog` file in `dir` explicitly, preserving roots,
-    /// all base row ids and DocIds. Refuses an already published v4 index.
-    /// Holds the writer lock and retains v3 until `current` is durable.
-    pub fn import_v3(dir: &Path, policy: Hash) -> Result<Catalog, CommitError> {
-        let txn = Self::begin(dir, 0).map_err(|e| CommitError::Write(io::Error::other(e)))?;
-        if txn.previous.is_some() {
-            return Err(CommitError::Encode(DecodeError::Corrupt(
-                "import requires v3",
-            )));
-        }
-        let bytes = regular::read(&dir.join(read::FILE)).map_err(CommitError::Write)?;
-        let mut generation = Generation::fresh().map_err(CommitError::Write)?;
-        while ["snapshot", "changes"].iter().any(|prefix| {
-            dir.join(format!("{prefix}.{}", generation.checkpoint))
-                .exists()
-        }) {
-            generation.checkpoint = generation
-                .checkpoint
-                .checked_add(1)
-                .filter(|&n| n != u64::MAX)
-                .ok_or(CommitError::Encode(DecodeError::Corrupt(
-                    "checkpoint exhausted",
-                )))?;
-        }
-        let temp = dir.join(TEMP);
-        let out = regular::replace(&temp).map_err(CommitError::Write)?;
-        crate::migrate::write(&bytes, &out, generation, policy)?;
-        publication::sync(&out, Point::SnapshotSync).map_err(CommitError::Write)?;
-        let catalog = Catalog::from_bytes(regular::read(&temp).map_err(CommitError::Write)?)
-            .map_err(CommitError::Encode)?;
-        publish(dir, &temp, &catalog)?;
-        let _ = fs::remove_file(dir.join(read::FILE));
-        Ok(catalog)
-    }
-
     /// Sets the fingerprint of global rule bytes and eligibility configuration.
     /// M1 callers without a policy producer use the zero (unknown) fingerprint.
     pub fn set_policy(&mut self, fingerprint: Hash) {

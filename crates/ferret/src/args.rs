@@ -71,7 +71,6 @@ pub enum Command {
     StatsJson,
     Status,
     /// Explicit migration of the index directory's v3 snapshot.
-    ImportV3,
     /// `help`, `-h` or `--help`.
     Help,
     /// `--version`.
@@ -251,7 +250,6 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, UsageErr
                 b"roots" => "roots",
                 b"status" => "status",
                 b"stats" => "stats",
-                b"import-v3" => "import-v3",
                 b"help" => "help",
                 _ => return Err(UsageError::UnknownCommand(name)),
             };
@@ -286,7 +284,6 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, UsageErr
                         none("stats", rest).map(|()| Command::Stats)?
                     }
                 }
-                b"import-v3" => none("import-v3", rest).map(|()| Command::ImportV3)?,
                 b"help" => none("help", rest).map(|()| Command::Help)?,
                 _ => roots(rest)?,
             }

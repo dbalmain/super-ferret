@@ -91,7 +91,6 @@ usage:
   ferret search [--json] [--limit N] [--scan] [--] ATOM...
                                 print each path that matches the query
   ferret batch [--input FILE]   process sequential JSON-lines requests
-  ferret import-v3              import the legacy snapshot, preserving roots and DocIds
   ferret healthcheck [--full] [--json]
                                 read-only installation checks; --full checks stored
                                 index bytes, log history and known scoped policies,
@@ -273,15 +272,6 @@ fn run(args: impl IntoIterator<Item = OsString>) -> Exit {
         Command::Status => crate::daemon::status(&context),
         Command::Stats => crate::daemon::stats_text(&context),
         Command::StatsJson => crate::daemon::stats_json(&context),
-        Command::ImportV3 => {
-            match ferret_catalog::Transaction::import_v3(&context.index, [0; 16]) {
-                Ok(_) => Exit::Ok,
-                Err(e) => {
-                    error(&e.to_string());
-                    Exit::Error
-                }
-            }
-        }
         Command::Help | Command::Version | Command::Find { .. } | Command::Grep { .. } => Exit::Ok,
     }
 }

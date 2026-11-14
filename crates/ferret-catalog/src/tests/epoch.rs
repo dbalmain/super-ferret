@@ -1,6 +1,6 @@
 //! Checks identity before id interpretation and exercises published wire bytes.
 
-use super::{Scratch, at, commit, dir_stat, file_stat, hash, paths, reopen, snapshot};
+use super::{Scratch, at, commit, dir_stat, file_stat, hash, reopen, snapshot};
 use crate::generation::{MANIFEST_LEN, Manifest, checksum};
 use crate::{
     Catalog, Content, DecodeError, Generation, Handle, InoId, NameId, OpenError, Section,
@@ -182,48 +182,6 @@ fn signed_reserved_values_and_exhausted_counters_are_refused() {
 }
 
 #[test]
-fn v3_import_preserves_roots_sparse_doc_ids_and_dense_base_rows() {
-    let scratch = Scratch::new("epoch-import");
-    std::fs::create_dir_all(&scratch.path).unwrap();
-    let legacy = include_bytes!("v3.catalog");
-    assert_eq!(&legacy[8..12], &3u32.to_le_bytes());
-    std::fs::write(scratch.path.join("catalog"), legacy).unwrap();
-    assert!(matches!(
-        Catalog::open(&scratch.path),
-        Err(OpenError::Decode(DecodeError::Version(3)))
-    ));
-    let imported = Transaction::import_v3(&scratch.path, hash(9)).unwrap();
-    assert_eq!(
-        imported
-            .roots()
-            .map(|(_, path)| path.to_vec())
-            .collect::<Vec<_>>(),
-        [b"/alpha".to_vec(), b"/beta".to_vec()]
-    );
-    assert_eq!(
-        imported
-            .docs()
-            .map(|(id, hash)| (id.0, hash))
-            .collect::<Vec<_>>(),
-        [(1, hash(3)), (2, hash(2))]
-    );
-    assert_eq!(imported.next_doc().0, 3);
-    assert_eq!(imported.policy(), hash(9));
-    assert_eq!(imported.doc_references(crate::DocId(1)), Some(1));
-    assert_eq!(imported.doc_references(crate::DocId(2)), Some(2));
-    assert_eq!(imported.next_inode().0, imported.inode_count());
-    assert_eq!(imported.next_name().0, imported.name_count());
-    let rows = paths(&imported);
-    assert_eq!(rows["/alpha/sub/hard"], rows["/alpha/sub/keep"]);
-    for dir in 0..imported.dir_count() {
-        assert_eq!(imported.retained_at(InoId(dir)), None);
-    }
-    assert!(!scratch.path.join("catalog").exists());
-    assert_eq!(paths(&reopen(&scratch.path)), rows);
-    assert!(Transaction::import_v3(&scratch.path, hash(0)).is_err());
-}
-
-#[test]
 fn coverage_policy_and_inode_reference_counts_survive_checkpoint_and_keep() {
     let scratch = Scratch::new("epoch-writer-fields");
     commit(&scratch.path, |txn| {
@@ -269,11 +227,31 @@ fn reserved_and_future_retention_sequences_fail_before_publication() {
 #[test]
 fn allocation_boundaries_and_exhausted_documents_drive_the_real_codec_and_writer() {
     let scratch = Scratch::new("epoch-allocation-boundaries");
-    std::fs::create_dir_all(&scratch.path).unwrap();
-    let mut legacy = include_bytes!("v3.catalog").to_vec();
-    legacy[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
-    std::fs::write(scratch.path.join("catalog"), legacy).unwrap();
-    let catalog = Transaction::import_v3(&scratch.path, hash(0)).unwrap();
+    commit(&scratch.path, |txn| {
+        let mut batch = txn.batch();
+        for (name, ino) in [(b"/alpha".as_slice(), 1), (b"/beta".as_slice(), 2)] {
+            let root = batch.root(name, dir_stat(ino));
+            batch.file(
+                root,
+                b"file",
+                file_stat(ino + 10),
+                Content::Hashed(hash(ino as u8)),
+            );
+        }
+        txn.add(batch);
+    });
+    let path = snapshot(&scratch.path);
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+    let end = crate::format::TABLE_END;
+    let digest = checksum(&bytes[..end - 16]);
+    bytes[end - 16..end].copy_from_slice(&digest);
+    std::fs::write(path, bytes).unwrap();
+    let path = scratch.path.join("current");
+    let mut manifest = Manifest::decode(&std::fs::read(&path).unwrap()).unwrap();
+    manifest.counters[2] = u32::MAX;
+    std::fs::write(path, manifest.encode()).unwrap();
+    let catalog = reopen(&scratch.path);
     let original = catalog.manifest();
     for (counter, value, accepted) in [
         (0, u32::MAX - 16, true),

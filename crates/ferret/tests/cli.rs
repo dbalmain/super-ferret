@@ -461,10 +461,20 @@ fn stats_counts_documents_sparsely_and_survives_a_corrupt_reference() {
         .unwrap();
     fs::remove_file(snapshot).unwrap();
     fs::remove_file(env.index().join("current")).unwrap();
-    let mut legacy = include_bytes!("../../ferret-catalog/src/tests/v3.catalog").to_vec();
-    legacy[16..20].copy_from_slice(&(1u32 << 31).to_le_bytes());
-    fs::write(env.index().join("catalog"), legacy).unwrap();
-    assert_eq!(code(&env.run(&[os("import-v3")])), 0);
+    // A v6 checkpoint with a sparse two-billion-document high water.
+    for (name, bytes) in [
+        ("current", &include_bytes!("fixtures/sparse-v6/current")[..]),
+        (
+            "snapshot.0",
+            &include_bytes!("fixtures/sparse-v6/snapshot.0")[..],
+        ),
+        (
+            "changes.0",
+            &include_bytes!("fixtures/sparse-v6/changes.0")[..],
+        ),
+    ] {
+        fs::write(env.index().join(name), bytes).unwrap();
+    }
     let limited = |env: &Env| {
         let mut command = Command::new("sh");
         command
