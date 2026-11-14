@@ -488,8 +488,9 @@ between sections and the trait must let it.
 both plans, with bounded buffers and releases as sections finish. The byte
 contract exposed a different DirName frame; build's existing layout is
 canonical, with no format change. Batches carry both bit planes, so retained
-independent suppression survives full rewalks and kept roots. Tests cover
-byte equality and the real crawl replay path.
+independent suppression survives full rewalks and kept roots. Tests pin the
+format and cover both sources, checkpoint retention, observation replay,
+marker clearing and suppression-only reconciliation.
 
 ### 15. Catalog packing under the D143 rule
 

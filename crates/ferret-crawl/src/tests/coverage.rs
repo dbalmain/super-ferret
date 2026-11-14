@@ -1059,3 +1059,95 @@ fn checkpoint_replay_retains_independently_suppressed_old_directories() {
         assert_ne!(after.doc(outside), before.doc(before_outside));
     }
 }
+
+/// Initial fault replay must copy search visibility separately from traversal,
+/// even when its source is a retained directory with independent suppression.
+#[test]
+fn observation_replay_keeps_independent_suppression() {
+    use ferret_catalog::log::{ChangeSet, Record};
+    let tmp = Tmp::new("observation-suppression");
+    tmp.write("dir/old", b"retained child");
+    tmp.write("denied/old", b"opaque child");
+    let opts = options();
+    index(&tmp.cat(), &[tmp.tree()], Refresh::All, &opts).unwrap();
+    let mut session = super::log_session(&tmp.cat()).unwrap();
+    let view = session.view();
+    let dir = directory(&view, &tmp.tree(), b"dir");
+    session
+        .commit(
+            &ChangeSet {
+                counters: [view.next_inode().0, view.next_name().0, view.next_doc().0],
+                counts: [
+                    view.inode_count(),
+                    view.name_count(),
+                    view.dir_count(),
+                    view.doc_count(),
+                ],
+                records: vec![Record::DirPut {
+                    id: dir.0,
+                    name: view.dir_name(dir).map(|id| id.0),
+                    entries: None,
+                    flags: 2 | 8,
+                    retained_at: Some(view.generation().sequence),
+                }],
+            },
+            opts.sniffer,
+        )
+        .unwrap();
+    let before = session.view();
+    drop(session);
+    let mut txn = ferret_catalog::Transaction::begin(&tmp.cat(), opts.sniffer).unwrap();
+    let mut batch = txn.batch();
+    let root = batch.root(
+        tmp.tree().as_os_str().as_bytes(),
+        before.inode(directory(&before, &tmp.tree(), b"")).stat,
+    );
+    let token = batch.dir(root, b"dir", before.inode(dir).stat);
+    batch.search_suppressed(token, before.is_search_suppressed(dir));
+    batch.retained_at(token, before.retained_at(dir));
+    assert!(batch.directories().any(|d| d.token == token
+        && !d.traversed
+        && d.search_suppressed
+        && d.retained_at.is_some()));
+    let child = before.name(before.lookup(dir, b"old").unwrap()).child;
+    batch.file(
+        token,
+        b"old",
+        before.inode(child).stat,
+        ferret_catalog::Content::Hashed(before.doc_hash(before.doc(child).unwrap()).unwrap()),
+    );
+    let denied = batch.dir(
+        root,
+        b"denied",
+        before
+            .inode(directory(&before, &tmp.tree(), b"denied"))
+            .stat,
+    );
+    batch.entry_count(root, 2);
+    let fault = crate::CoverageFault {
+        root: tmp.tree(),
+        path: PathBuf::from("denied"),
+        op: IoOp::List,
+        on_root: false,
+        context: crate::CoverageContext::Directory(denied),
+        error: std::io::Error::from_raw_os_error(13),
+    };
+    let batches = crate::coverage::opaque_checkpoint(&txn, &[batch], &[fault]).unwrap();
+    for batch in batches {
+        txn.add(batch);
+    }
+    let after = txn.commit().unwrap();
+    after.load_all().unwrap();
+    for catalog in [&after, &open(&tmp.cat())] {
+        let dir = directory(catalog, &tmp.tree(), b"dir");
+        assert!(!catalog.is_traversed(dir));
+        assert!(catalog.is_search_suppressed(dir));
+        assert_eq!(catalog.children(dir).count(), 1);
+        assert_eq!(
+            catalog
+                .children(directory(catalog, &tmp.tree(), b"denied"))
+                .count(),
+            0
+        );
+    }
+}

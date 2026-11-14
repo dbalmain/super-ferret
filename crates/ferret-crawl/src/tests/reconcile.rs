@@ -763,3 +763,119 @@ fn reused_residue_alias_expansion_exhausts_the_input_guard() {
     assert!(result.input_usage.owned_bytes <= 8192);
     oracle(&tmp, &roots, &opts, &session.view());
 }
+
+/// A retained directory without a new observation takes cleared_marker,
+/// whose former 3/0 flags erased independent search suppression.
+#[test]
+fn cleared_marker_keeps_independent_suppression() {
+    use super::coverage::Hook;
+    use crate::walk::IoPoint;
+    use ferret_catalog::log::{ChangeSet, Record};
+    let tmp = Tmp::new("marker-suppression");
+    tmp.write("dir/old", b"retained child");
+    let opts = options();
+    let roots = [tmp.tree()];
+    index(&tmp.cat(), &roots, Refresh::All, &opts).unwrap();
+    let mut session = super::log_session(&tmp.cat()).unwrap();
+    let before = session.view();
+    let dir = file(&before, &tmp.tree(), b"dir");
+    // Known coverage makes cleared_marker write a stale row. With flags 2|8
+    // already set it would be idempotent and emit no row.
+    session
+        .commit(
+            &ChangeSet {
+                counters: [
+                    before.next_inode().0,
+                    before.next_name().0,
+                    before.next_doc().0,
+                ],
+                counts: [
+                    before.inode_count(),
+                    before.name_count(),
+                    before.dir_count(),
+                    before.doc_count(),
+                ],
+                records: vec![Record::DirPut {
+                    id: dir.0,
+                    name: before.dir_name(dir).map(|id| id.0),
+                    entries: Some(1),
+                    flags: 2 | 4,
+                    retained_at: None,
+                }],
+            },
+            opts.sniffer,
+        )
+        .unwrap();
+    let covered = session.view();
+    assert!(covered.is_search_suppressed(dir));
+    assert!(!covered.is_traversed(dir));
+    assert_eq!(covered.entry_count(dir), Some(1));
+    let hook = Hook::set(&tmp.tree(), |point, path| {
+        (point == IoPoint::Child && path == Path::new("dir"))
+            .then(|| (crate::IoOp::Lstat, std::io::Error::from_raw_os_error(5)))
+    });
+    let report = recrawl(&mut session, &roots, Refresh::All, &opts).unwrap();
+    assert_eq!(report.coverage_faults.len(), 1);
+    for catalog in [&session.view(), &open(&tmp.cat())] {
+        assert!(!catalog.is_traversed(dir));
+        assert!(catalog.is_search_suppressed(dir));
+        assert_eq!(catalog.entry_count(dir), None);
+        assert_eq!(
+            catalog.retained_at(dir),
+            Some(covered.generation().sequence)
+        );
+        assert_eq!(catalog.children(dir).count(), 1);
+    }
+    let generation = session.view().generation();
+    recrawl(&mut session, &roots, Refresh::All, &opts).unwrap();
+    assert_eq!(session.view().generation(), generation);
+    assert!(session.view().is_search_suppressed(dir));
+    drop(hook);
+}
+
+/// Suppression alone must cause a DirPut, and that row must use the
+/// independent bit rather than derive both bits from traversal.
+#[test]
+fn reconcile_changes_only_independent_suppression() {
+    use ferret_catalog::Content;
+    let tmp = Tmp::new("placed-suppression");
+    tmp.write("dir/old", b"same child");
+    let opts = options();
+    let roots = [tmp.tree()];
+    index(&tmp.cat(), &roots, Refresh::All, &opts).unwrap();
+    let mut session = super::log_session(&tmp.cat()).unwrap();
+    for suppressed in [true, false, true] {
+        let old = session.view();
+        let root_id = old.roots().next().unwrap().0;
+        let dir_id = file(&old, &tmp.tree(), b"dir");
+        let child = old.name(old.lookup(dir_id, b"old").unwrap()).child;
+        let mut batch = session.batch();
+        let root = batch.root(tmp.tree().as_os_str().as_bytes(), old.inode(root_id).stat);
+        let dir = batch.dir(root, b"dir", old.inode(dir_id).stat);
+        batch.search_suppressed(dir, suppressed);
+        batch.entry_count(root, 1);
+        batch.entry_count(dir, 1);
+        batch.file(
+            dir,
+            b"old",
+            old.inode(child).stat,
+            Content::Hashed(old.doc_hash(old.doc(child).unwrap()).unwrap()),
+        );
+        batch.finish_observations();
+        let changes =
+            crate::reconcile::changes(&session, &[batch], &roots, &[], old.policy(), opts.sniffer)
+                .unwrap()
+                .unwrap();
+        assert!(changes.records.iter().any(
+            |r| matches!(r, ferret_catalog::log::Record::DirPut { id, .. } if *id == dir_id.0)
+        ));
+        session.commit(&changes, opts.sniffer).unwrap();
+        for catalog in [&session.view(), &open(&tmp.cat())] {
+            assert!(!catalog.is_traversed(dir_id));
+            assert_eq!(catalog.is_search_suppressed(dir_id), suppressed);
+            assert_eq!(catalog.entry_count(dir_id), old.entry_count(dir_id));
+            assert_eq!(catalog.retained_at(dir_id), old.retained_at(dir_id));
+            assert_eq!(catalog.inode(child), old.inode(child));
+        }
+    }
+}
