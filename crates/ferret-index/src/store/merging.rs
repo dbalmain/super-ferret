@@ -141,7 +141,7 @@ impl IndexWriter {
             .collect::<Result<Vec<_>, _>>()?;
         let count = outputs.len();
         for (plan, run, output) in outputs {
-            if (budget.cancelled)() {
+            if (budget.stopped)() {
                 return Err(Error::Cancelled);
             }
             let first = plan.entries()[0].number;
@@ -161,7 +161,7 @@ impl IndexWriter {
                 manifest.next_number = manifest.next_number.max(pair.0.number + 1);
             }
             let installed = output
-                .map(|pair| Self::install_pair(&self.dir, pair, budget.cancelled))
+                .map(|pair| Self::install_pair(&self.dir, pair, budget.stopped))
                 .transpose()?;
             self.replace_run(manifest, start..start + plan.run.len(), installed)?;
         }
@@ -183,7 +183,7 @@ impl IndexWriter {
                 .map(|s| s.number)
                 .collect()
         });
-        if (budget.cancelled)() {
+        if (budget.stopped)() {
             return Err(Error::Cancelled);
         }
         let Some(mut plan) = self.plan_run(catalog, budget, run.clone()) else {
@@ -202,9 +202,9 @@ impl IndexWriter {
             }));
         }
         let written = self.write_run(&mut plan, catalog, budget, run.clone())?;
-        let written = Self::install_pair(&self.dir, written, budget.cancelled)?;
+        let written = Self::install_pair(&self.dir, written, budget.stopped)?;
         let entry = written.0;
-        if (budget.cancelled)() {
+        if (budget.stopped)() {
             return Err(Error::Cancelled);
         }
         let retired = self.replace_run(plan.manifest, run, Some(written))?;
@@ -261,7 +261,7 @@ impl IndexWriter {
         run: std::ops::Range<usize>,
     ) -> Result<WrittenPair, Error> {
         let merge_pace = |bytes| {
-            if (budget.cancelled)() {
+            if (budget.stopped)() {
                 return Err(io::Error::new(io::ErrorKind::Interrupted, Error::Cancelled));
             }
             (budget.pace)(bytes)
@@ -288,7 +288,7 @@ impl IndexWriter {
             } else {
                 Writer::spilling(first, last, file.try_clone()?, postings)?
             };
-            let result = merge::stream(inputs, catalog.live, writer, &merge_pace, budget.cancelled);
+            let result = merge::stream(inputs, catalog.live, writer, &merge_pace, budget.stopped);
             let _ = fs::remove_file(&scratch);
             result
         };
@@ -298,7 +298,7 @@ impl IndexWriter {
             plan.docs,
             first,
             last,
-            budget.cancelled,
+            budget.stopped,
             (
                 |file| fill(&inputs, file, false),
                 move |file| fill(&trigram_inputs, file, true),

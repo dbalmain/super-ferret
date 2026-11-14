@@ -56,7 +56,7 @@ fn candidates(
         .into_iter()
         .map(|key| {
             let estimate = Source::Trigrams(view)
-                .estimate(&Atom::Trigram(key))?
+                .estimate(&Atom::Trigram(key), &|| false)?
                 .ok_or("missing trigram source")?;
             Ok((key, estimate.docs))
         })

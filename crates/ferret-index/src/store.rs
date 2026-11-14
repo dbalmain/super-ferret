@@ -113,7 +113,7 @@ pub struct Budget<'a> {
     /// thread and reads on, publishing each segment as it completes.
     pub segments: usize,
     /// Cooperative pause checked between documents and merge terms.
-    pub cancelled: &'a (dyn Fn() -> bool + Sync),
+    pub stopped: &'a (dyn Fn() -> bool + Sync),
     /// Called before each bounded index-file transfer: the shared background
     /// pacer, or a no-op for explicit commands. An error aborts the transfer.
     /// A merge charges an input page once per run of nearby reads of it.
@@ -129,7 +129,7 @@ impl Budget<'static> {
             buffer: BUFFER,
             segments: 1,
             pace: &|_| Ok(()),
-            cancelled: &|| false,
+            stopped: &|| false,
         }
     }
 }
@@ -436,7 +436,7 @@ impl IndexWriter {
         if !self.compatible(catalog) {
             return Err(Error::StaleMerge);
         }
-        if (budget.cancelled)() {
+        if (budget.stopped)() {
             return Err(Error::Cancelled);
         }
         let run = if all {
@@ -569,15 +569,14 @@ impl IndexWriter {
         docs: u32,
         first: u32,
         last: u32,
-        cancelled: &(dyn Fn() -> bool + Sync),
+        stopped: &(dyn Fn() -> bool + Sync),
         (terms, trigrams): (
             impl FnOnce(&File) -> Result<Sizes, Error>,
             impl FnOnce(&File) -> Result<Sizes, Error> + Send,
         ),
     ) -> Result<WrittenPair, Error> {
-        let pair =
-            Self::prepare_pair(dir, number, docs, first, last, cancelled, (terms, trigrams))?;
-        Self::install_pair(dir, pair, cancelled)
+        let pair = Self::prepare_pair(dir, number, docs, first, last, stopped, (terms, trigrams))?;
+        Self::install_pair(dir, pair, stopped)
     }
 
     /// Streams and validates a pair without installing either final name.
@@ -587,7 +586,7 @@ impl IndexWriter {
         docs: u32,
         first: u32,
         last: u32,
-        cancelled: &(dyn Fn() -> bool + Sync),
+        stopped: &(dyn Fn() -> bool + Sync),
         (terms, trigrams): (
             impl FnOnce(&File) -> Result<Sizes, Error>,
             impl FnOnce(&File) -> Result<Sizes, Error> + Send,
@@ -618,9 +617,9 @@ impl IndexWriter {
                 {
                     inherit();
                 }
-                write_output(dir, number, true, cancelled, trigrams)
+                write_output(dir, number, true, stopped, trigrams)
             });
-            let term = write_output(dir, number, false, cancelled, terms);
+            let term = write_output(dir, number, false, stopped, terms);
             let trigram = match trigram.join() {
                 Ok(result) => result,
                 Err(panic) => std::panic::resume_unwind(panic),
@@ -646,7 +645,7 @@ impl IndexWriter {
             trigram_pairs: trigram_sizes.pairs,
             trigram_digest: trigram.digest(),
         };
-        if cancelled() {
+        if stopped() {
             return Err(Error::Cancelled);
         }
         Ok((entry, segment, trigram))
@@ -656,12 +655,12 @@ impl IndexWriter {
     fn install_pair(
         dir: &Path,
         pair: WrittenPair,
-        cancelled: &(dyn Fn() -> bool + Sync),
+        stopped: &(dyn Fn() -> bool + Sync),
     ) -> Result<WrittenPair, Error> {
         let (entry, segment, trigram) = pair;
         let temp = dir.join(format!("tmp-{}.seg", entry.number));
         let trigram_temp = dir.join(format!("tmp-{}.tri", entry.number));
-        if cancelled() {
+        if stopped() {
             return Err(Error::Cancelled);
         }
         fs::rename(temp, dir.join(entry.file_name()))?;
@@ -670,7 +669,7 @@ impl IndexWriter {
         hit(Point::PairRenamed)?;
         File::open(dir)?.sync_all()?;
         hit(Point::SegmentWritten)?;
-        if cancelled() {
+        if stopped() {
             return Err(Error::Cancelled);
         }
         Ok((entry, segment, trigram))

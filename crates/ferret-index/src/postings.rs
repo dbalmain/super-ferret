@@ -34,18 +34,11 @@ impl Term {
     /// with disjoint ranges, as a view's are. Segments out of order are a
     /// bug in the caller, reported as [`ReadError::Layout`] rather than
     /// answered wrongly.
+    /// Checks cancellation before each dictionary and list.
     pub fn read<'s, R: ReadAt + 's>(
         segments: impl IntoIterator<Item = &'s Segment<R>>,
         term: &[u8],
-    ) -> Result<Self, ReadError> {
-        Self::read_until(segments, term, &|| false)
-    }
-
-    /// Like `read`, checking cancellation before each dictionary and list.
-    pub fn read_until<'s, R: ReadAt + 's>(
-        segments: impl IntoIterator<Item = &'s Segment<R>>,
-        term: &[u8],
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Self, ReadError> {
         let mut found = Self {
             parts: Vec::new(),
@@ -54,7 +47,7 @@ impl Term {
         };
         let mut floor = 0u64;
         for segment in segments {
-            if cancelled() {
+            if stopped() {
                 return Err(ReadError::Cancelled);
             }
             let info = segment.info();
@@ -63,7 +56,7 @@ impl Term {
             }
             floor = u64::from(info.last) + 1;
             let entry = segment.entry(term)?;
-            if cancelled() {
+            if stopped() {
                 return Err(ReadError::Cancelled);
             }
             let hit = entry.map(|entry| segment.read(&entry)).transpose()?;
@@ -213,21 +206,21 @@ mod tests {
     #[test]
     fn a_term_concatenates_its_segments_and_skips_the_one_without_it() {
         let segments = segments();
-        let t = Term::read(&segments, b"t").unwrap();
+        let t = Term::read(&segments, b"t", &|| false).unwrap();
         let mut expected: Vec<u32> = (10..=400).step_by(3).collect();
         expected.push(1000);
         assert_eq!(all(&t), expected);
         assert_eq!(t.docs(), expected.len() as u64);
         assert_eq!(t.parts.len(), 2, "the middle segment holds no `t`");
-        let u = Term::read(&segments, b"u").unwrap();
+        let u = Term::read(&segments, b"u", &|| false).unwrap();
         assert_eq!(all(&u), [10, 400, 500, 509, 600, 601]);
-        assert_eq!(Term::read(&segments, b"v").unwrap().docs(), 0);
+        assert_eq!(Term::read(&segments, b"v", &|| false).unwrap().docs(), 0);
     }
 
     #[test]
     fn next_geq_lands_in_gaps_and_on_range_edges() {
         let segments = segments();
-        let u = Term::read(&segments, b"u").unwrap();
+        let u = Term::read(&segments, b"u", &|| false).unwrap();
         // (target, expected): before everything, a segment's first and last
         // DocId, the gaps between ranges, and past the end.
         let cases = [
@@ -257,7 +250,7 @@ mod tests {
             }
         }
 
-        let t = Term::read(&segments, b"t").unwrap();
+        let t = Term::read(&segments, b"t", &|| false).unwrap();
         let mut cursor = t.cursor();
         assert_eq!(cursor.next_geq(399), Some(400));
         assert_eq!(cursor.next_geq(401), Some(1000), "skips the middle segment");
@@ -270,7 +263,7 @@ mod tests {
         let mut segments = segments();
         segments.swap(0, 2);
         assert!(matches!(
-            Term::read(&segments, b"u"),
+            Term::read(&segments, b"u", &|| false),
             Err(ReadError::Layout)
         ));
     }

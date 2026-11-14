@@ -44,7 +44,7 @@ pub(crate) fn read_terms(
 ) -> crate::Result<HashMap<Vec<u8>, postings::Term>> {
     keys.into_iter()
         .map(|key| {
-            let term = postings::Term::read(segments, &key)?;
+            let term = postings::Term::read(segments, &key, &|| false)?;
             Ok((key, term))
         })
         .collect()

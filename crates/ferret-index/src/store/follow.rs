@@ -204,7 +204,7 @@ impl Pass {
         // that keeps outlasting its time still makes progress. The pause comes
         // before a full buffer's stop: a caller that goes straight on after a
         // full buffer must still see it.
-        if self.followed.docs + self.followed.unreadable != 0 && (budget.cancelled)() {
+        if self.followed.docs + self.followed.unreadable != 0 && (budget.stopped)() {
             return Next::Stop(Stopped::Asked);
         }
         // A document whose trigrams the buffer has no room left for fills it

@@ -16,7 +16,7 @@ pub struct GrepAtom {
 
 fn df(key: [u8; 3], pinned: &Pinned<'_>, cancelled: &dyn Fn() -> bool) -> Result<u64, ReadError> {
     for source in pinned.sources() {
-        if let Some(found) = source.estimate_until(&Atom::Trigram(key), cancelled)? {
+        if let Some(found) = source.estimate(&Atom::Trigram(key), cancelled)? {
             return Ok(found.docs);
         }
     }
@@ -140,7 +140,7 @@ impl GrepAtom {
         for key in tree.keys() {
             let mut found = None;
             for source in pinned.sources() {
-                if let Some(answer) = source.read_until(&Atom::Trigram(key), cancelled)? {
+                if let Some(answer) = source.read(&Atom::Trigram(key), cancelled)? {
                     found = Some(answer);
                     break;
                 }

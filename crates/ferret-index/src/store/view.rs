@@ -45,7 +45,7 @@ impl View {
     }
 
     /// Immutable input identities for the next policy-selected merge. The
-    /// host can retain these across cancelled attempts even as unrelated
+    /// host can retain these across stopped attempts even as unrelated
     /// follow publications append segments to the manifest.
     pub fn merge_selection(&self, live: &DocSet) -> Option<&[SegmentEntry]> {
         Some(&self.manifest.segments[self.merge_run(live)?])
@@ -234,23 +234,19 @@ impl View {
     /// [`View::uncovered`] as a set, built without an intermediate list:
     /// during a first build it holds every live document.
     pub fn uncovered_set(&self, live: &DocSet) -> DocSet {
-        match self.uncovered_set_until(live, || false) {
+        match self.uncovered_set_until(live, &|| false) {
             Some(set) => set,
             None => unreachable!("a build that is never cancelled completes"),
         }
     }
 
-    /// As [`View::uncovered_set`], `None` once `cancelled` answers true
+    /// As [`View::uncovered_set`], `None` once `stopped` answers true
     /// (asked as [`DocSet::tail_until`] asks it).
-    pub fn uncovered_set_until(
-        &self,
-        live: &DocSet,
-        cancelled: impl Fn() -> bool,
-    ) -> Option<DocSet> {
+    pub fn uncovered_set_until(&self, live: &DocSet, stopped: &dyn Fn() -> bool) -> Option<DocSet> {
         live.tail_until(
             self.manifest.frontier,
             self.manifest.unreadable.iter().copied(),
-            cancelled,
+            stopped,
         )
     }
 

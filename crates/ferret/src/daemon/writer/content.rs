@@ -99,7 +99,7 @@ fn follow(
         buffer: 1 << 20,
         segments: 1,
         pace: &pace,
-        cancelled: &cancelled,
+        stopped: &cancelled,
     };
     let operation = Operation::start(host, "follow");
     let followed = engine
@@ -198,7 +198,7 @@ fn merge(
         buffer: 1 << 20,
         segments: 1,
         pace: &pace,
-        cancelled: &interrupted,
+        stopped: &interrupted,
     };
     match engine.merge_content(Some(pin), &budget) {
         Ok(_) | Err(crate::engine::Error::Content(ferret_index::Error::Cancelled)) => Ok(()),
@@ -254,7 +254,7 @@ pub(super) fn retry_backstop(
     };
     let budget = ferret_index::Budget {
         pace: &pace,
-        cancelled: &cancelled,
+        stopped: &cancelled,
         ..ferret_index::Budget::unbounded()
     };
     match engine.try_retry_content(&budget, limiter.clone()) {
@@ -290,7 +290,7 @@ pub(super) fn follow_explicit(host: &Host, engine: &Engine, pass: Pass) -> Resul
         buffer: ferret_index::BUFFER,
         segments: 1,
         pace: &pace,
-        cancelled: &cancelled,
+        stopped: &cancelled,
     };
     engine
         .complete_content(pass, &budget)

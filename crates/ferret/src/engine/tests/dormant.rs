@@ -53,7 +53,7 @@ fn while_merging(
             let stopped = || cancelled.load(Ordering::Acquire);
             let budget = Budget {
                 pace: &pace,
-                cancelled: &stopped,
+                stopped: &stopped,
                 ..Budget::unbounded()
             };
             if all {
@@ -76,7 +76,7 @@ fn indexed(engine: &Engine, doc: u32) {
     let term = view.lookup(b"0").unwrap();
     assert!(term.contains(&doc), "rare term lost returning doc");
     let tri = Source::Trigrams(view)
-        .read(&Atom::Trigram(*b"alp"))
+        .read(&Atom::Trigram(*b"alp"), &|| false)
         .unwrap()
         .unwrap();
     assert!(tri.probe().test(doc).is_some());

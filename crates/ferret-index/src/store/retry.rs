@@ -30,7 +30,7 @@ impl IndexWriter {
             return Ok(0);
         }
         let pace = |bytes| {
-            if (budget.cancelled)() {
+            if (budget.stopped)() {
                 return Err(io::Error::new(io::ErrorKind::Interrupted, Error::Cancelled));
             }
             (budget.pace)(bytes)
@@ -69,7 +69,7 @@ impl IndexWriter {
                 if !catalog.live.contains(doc) {
                     continue;
                 }
-                if (budget.cancelled)() {
+                if (budget.stopped)() {
                     return Err(Error::Cancelled);
                 }
                 bytes.clear();
@@ -170,7 +170,7 @@ impl IndexWriter {
             owner.map_or(0, |s| s.docs) + recovery.docs.len() as u32,
             first,
             last,
-            budget.cancelled,
+            budget.stopped,
             (|file| fill(file, false), |file| fill(file, true)),
         )
     }

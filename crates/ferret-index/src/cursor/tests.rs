@@ -181,7 +181,7 @@ impl World {
 
     fn terms(&self) -> Vec<Term> {
         (0..self.leaves.len())
-            .map(|i| Term::read(&self.segments, format!("t{i}").as_bytes()).unwrap())
+            .map(|i| Term::read(&self.segments, format!("t{i}").as_bytes(), &|| false).unwrap())
             .collect()
     }
 
@@ -401,7 +401,7 @@ fn a_wide_or_materialises_and_keeps_certainties() {
 fn materialisation_checks_cancellation_between_documents() {
     let set = DocSet::new(100_000, 0..100_000);
     let checks = std::cell::Cell::new(0);
-    let cancelled = || {
+    let stopped = || {
         checks.set(checks.get() + 1);
         checks.get() == 10
     };
@@ -412,7 +412,7 @@ fn materialisation_checks_cancellation_between_documents() {
                 Cursor::bits(&set, Certainty::Maybe)
             ],
             set.bound(),
-            &cancelled
+            &stopped
         ),
         Err(crate::ReadError::Cancelled)
     ));
@@ -437,11 +437,11 @@ fn cancellation_interrupts_zero_result_subtraction_leapfrog_and_filter() {
     ];
     for mut cursor in cursors {
         let calls = Cell::new(0);
-        let cancelled = || {
+        let stopped = || {
             calls.set(calls.get() + 1);
             calls.get() >= 2
         };
-        let mut advance = Advance::new(&cancelled);
+        let mut advance = Advance::new(&stopped);
         assert!(
             matches!(
                 cursor.next_geq_until(0, &mut advance),

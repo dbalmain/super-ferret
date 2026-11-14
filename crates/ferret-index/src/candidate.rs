@@ -54,24 +54,20 @@ impl Source<'_> {
     /// block per segment, and never a postings list, so a planner can
     /// order atoms and choose its driver before it reads any list. `None`
     /// when this source does not answer atoms of that kind.
-    pub fn estimate(&self, atom: &Atom) -> Result<Option<Estimate>, ReadError> {
-        self.estimate_until(atom, &|| false)
-    }
-
-    /// Like `estimate`, checking cancellation between dictionary reads.
-    pub fn estimate_until(
+    /// Checks cancellation between dictionary reads.
+    pub fn estimate(
         &self,
         atom: &Atom,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Option<Estimate>, ReadError> {
-        if cancelled() {
+        if stopped() {
             return Err(ReadError::Cancelled);
         }
         match (self, atom) {
             (Self::Postings(view), Atom::Term(term)) => {
                 let mut docs = 0;
                 for segment in view.segments() {
-                    if cancelled() {
+                    if stopped() {
                         return Err(ReadError::Cancelled);
                     }
                     if let Some(entry) = segment.entry(term)? {
@@ -87,7 +83,7 @@ impl Source<'_> {
             (Self::Trigrams(view), Atom::Trigram(key)) => {
                 let mut docs = 0;
                 for segment in view.trigrams() {
-                    if cancelled() {
+                    if stopped() {
                         return Err(ReadError::Cancelled);
                     }
                     if let Some(entry) = segment.entry(key)? {
@@ -106,28 +102,24 @@ impl Source<'_> {
 
     /// The source's answer for `atom`, read now; `None` when this source
     /// does not answer atoms of that kind.
-    pub fn read(&self, atom: &Atom) -> Result<Option<Candidates>, ReadError> {
-        self.read_until(atom, &|| false)
-    }
-
-    /// Like `read`, checking cancellation between segment reads.
-    pub fn read_until(
+    /// Checks cancellation between segment reads.
+    pub fn read(
         &self,
         atom: &Atom,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Option<Candidates>, ReadError> {
-        if cancelled() {
+        if stopped() {
             return Err(ReadError::Cancelled);
         }
         match (self, atom) {
             (Self::Postings(view), Atom::Term(term)) => {
                 let segments = view.segments().iter().map(|s| &**s);
-                Ok(Some(Candidates::Postings(postings::Term::read_until(
-                    segments, term, cancelled,
+                Ok(Some(Candidates::Postings(postings::Term::read(
+                    segments, term, stopped,
                 )?)))
             }
             (Self::Trigrams(view), Atom::Trigram(key)) => Ok(Some(Candidates::Postings(
-                postings::Term::read_until(view.trigrams().iter().map(|s| &**s), key, cancelled)?,
+                postings::Term::read(view.trigrams().iter().map(|s| &**s), key, stopped)?,
             ))),
             (Self::Postings(_), Atom::Trigram(_)) | (Self::Trigrams(_), Atom::Term(_)) => Ok(None),
         }
@@ -181,21 +173,21 @@ impl<'a> Pinned<'a> {
     /// `live` is the catalog view's live documents; its bound is the view's
     /// `next_doc`.
     pub fn new(view: Option<&'a View>, live: &'a DocSet) -> Self {
-        match Self::new_until(view, live, || false) {
+        match Self::new_until(view, live, &|| false) {
             Some(pinned) => pinned,
             None => unreachable!("a build that is never cancelled completes"),
         }
     }
 
-    /// As [`Pinned::new`], `None` once `cancelled` answers true while the
+    /// As [`Pinned::new`], `None` once `stopped` answers true while the
     /// uncovered set is built (asked as [`DocSet::tail_until`] asks it).
     pub fn new_until(
         view: Option<&'a View>,
         live: &'a DocSet,
-        cancelled: impl Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Option<Self> {
         let uncovered = match view {
-            Some(view) => view.uncovered_set_until(live, cancelled)?,
+            Some(view) => view.uncovered_set_until(live, stopped)?,
             None => live.clone(),
         };
         Some(Self {

@@ -747,10 +747,10 @@ fn a_cooperatively_cancelled_merge_can_retry_without_reopening() {
         paused.store(true, Ordering::Relaxed);
         Ok(())
     };
-    let cancelled = || paused.load(Ordering::Relaxed);
+    let stopped = || paused.load(Ordering::Relaxed);
     let budget = Budget {
         pace: &pace,
-        cancelled: &cancelled,
+        stopped: &stopped,
         ..Budget::unbounded()
     };
     assert!(matches!(
@@ -798,7 +798,7 @@ fn an_interrupted_io_error_is_not_a_cooperative_pause() {
 }
 
 /// A follow can make a tiny newly appended segment 100% dead. That new policy
-/// preference must not displace the inputs of a cancelled large merge.
+/// preference must not displace the inputs of a stopped large merge.
 #[test]
 fn cancelled_merge_selection_survives_unrelated_follow() {
     let dir = Dir::new("retry-selection");
@@ -808,12 +808,12 @@ fn cancelled_merge_selection_survives_unrelated_follow() {
     follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
     catalog.live = DocSet::new(1000, 0..500);
     let resources = writer.view().merge_resources(&catalog.live).unwrap();
-    let cancelled = Budget {
-        cancelled: &|| true,
+    let stopped = Budget {
+        stopped: &|| true,
         ..Budget::unbounded()
     };
     assert!(matches!(
-        writer.merge_if_needed(&catalog.view(), &cancelled),
+        writer.merge_if_needed(&catalog.view(), &stopped),
         Err(Error::Cancelled)
     ));
     catalog.live = DocSet::new(1001, (0..500).chain([1000]));
@@ -848,7 +848,7 @@ fn cancellation_after_the_first_output_removes_outputs_and_can_retry() {
     CANCELLED.set(false);
     CANCEL_AT.set(Some(Point::TermSynced));
     let budget = Budget {
-        cancelled: &|| CANCELLED.get(),
+        stopped: &|| CANCELLED.get(),
         ..Budget::unbounded()
     };
     assert!(matches!(
@@ -1175,7 +1175,7 @@ fn a_pass_of_many_segments_hands_off_a_trigram_overflow() {
     let dir = Dir::new("one-segment-overflow-asked");
     let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
     let budget = Budget {
-        cancelled: &|| true,
+        stopped: &|| true,
         ..Budget::unbounded()
     };
     let followed = writer
@@ -1203,16 +1203,26 @@ fn trigram_sources_estimate_read_and_share_coverage() {
     );
     assert_eq!(Pinned::new(None, &live).sources().count(), 0);
     let source = Source::Trigrams(&view);
-    assert!(source.read(&Atom::Term(b"amber")).unwrap().is_none());
-    assert!(source.estimate(&Atom::Term(b"amber")).unwrap().is_none());
+    assert!(
+        source
+            .read(&Atom::Term(b"amber"), &|| false)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        source
+            .estimate(&Atom::Term(b"amber"), &|| false)
+            .unwrap()
+            .is_none()
+    );
     for key in [*b"amb", *b"ber", [0xff; 3]] {
         let atom = Atom::Trigram(key);
         let expected: Vec<_> = (0..40)
             .filter(|&doc| corpus.text(doc).windows(3).any(|w| w == key))
             .collect();
-        let estimate = source.estimate(&atom).unwrap().unwrap();
+        let estimate = source.estimate(&atom, &|| false).unwrap().unwrap();
         assert_eq!(estimate.docs, expected.len() as u64);
-        let candidates = source.read(&atom).unwrap().unwrap();
+        let candidates = source.read(&atom, &|| false).unwrap().unwrap();
         assert_eq!(candidates.estimate().docs, estimate.docs);
         let mut cursor = candidates.cursor();
         let mut actual = Vec::new();
@@ -1223,11 +1233,11 @@ fn trigram_sources_estimate_read_and_share_coverage() {
         }
         assert_eq!(actual, expected);
         assert!(matches!(
-            source.estimate_until(&atom, &|| true),
+            source.estimate(&atom, &|| true),
             Err(ReadError::Cancelled)
         ));
         assert!(matches!(
-            source.read_until(&atom, &|| true),
+            source.read(&atom, &|| true),
             Err(ReadError::Cancelled)
         ));
     }
@@ -1266,7 +1276,7 @@ fn follow_pause_commits_the_completed_pair() {
     let mut writer = IndexWriter::open(&dir.0, &catalog).unwrap();
     let paused = std::sync::atomic::AtomicBool::new(false);
     let budget = Budget {
-        cancelled: &|| paused.load(std::sync::atomic::Ordering::Relaxed),
+        stopped: &|| paused.load(std::sync::atomic::Ordering::Relaxed),
         ..Budget::unbounded()
     };
     let followed = writer
@@ -1818,7 +1828,7 @@ fn several_readers_follow_exactly_as_one_does() {
         (
             "paused",
             Budget {
-                cancelled: &pause,
+                stopped: &pause,
                 ..Budget::unbounded()
             },
         ),
@@ -1933,7 +1943,7 @@ fn a_pass_of_many_segments_still_stops_when_asked() {
     let budget = Budget {
         buffer: 0,
         segments: usize::MAX,
-        cancelled: &|| true,
+        stopped: &|| true,
         ..Budget::unbounded()
     };
     let followed = writer
@@ -1993,7 +2003,7 @@ fn a_pass_that_is_always_out_of_time_still_advances() {
     let corpus = Corpus::new(5, 6);
     let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
     let budget = Budget {
-        cancelled: &|| true,
+        stopped: &|| true,
         ..Budget::unbounded()
     };
     for remaining in (0..6).rev() {
@@ -2139,10 +2149,10 @@ fn closing_wave_cancellation_joins_and_cleans_every_worker() {
         }
         Ok(())
     };
-    let cancelled = || paused.load(Ordering::Acquire);
+    let stopped = || paused.load(Ordering::Acquire);
     let budget = Budget {
         pace: &pace,
-        cancelled: &cancelled,
+        stopped: &stopped,
         ..Budget::unbounded()
     };
     let plans = writer.prepare_merges(&catalog.view(), &budget).unwrap();
@@ -2278,7 +2288,7 @@ fn closing_wave_cleans_a_failed_worker_and_preserves_a_published_prefix() {
         }
         let budget = Budget {
             pace: &pace,
-            cancelled: &|| CANCELLED.get(),
+            stopped: &|| CANCELLED.get(),
             ..Budget::unbounded()
         };
         let plans = writer.prepare_merges(&catalog.view(), &budget).unwrap();

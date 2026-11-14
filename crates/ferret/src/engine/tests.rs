@@ -586,7 +586,7 @@ fn the_uncovered_build_stops_in_an_empty_bitmap() {
     assert!(view.uncovered_set(cold.live()).is_empty());
     assert!(cold.catalog().next_doc().0 as usize > 4 * DocSet::CHECK_EVERY);
     let asks = Cell::new(0);
-    assert!(Pinned::new_until(Some(view), cold.live(), from_ask(&asks, 2)).is_none());
+    assert!(Pinned::new_until(Some(view), cold.live(), &from_ask(&asks, 2)).is_none());
     assert_eq!(
         asks.get(),
         2,

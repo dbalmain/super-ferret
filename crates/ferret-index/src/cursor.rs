@@ -44,30 +44,30 @@ pub const OR_DENSITY: u32 = 32;
 
 /// Cancellation shared by every internal step of a cursor tree.
 pub struct Advance<'a> {
-    cancelled: &'a dyn Fn() -> bool,
+    stopped: &'a dyn Fn() -> bool,
     remaining: u32,
-    stopped: bool,
+    halted: bool,
 }
 
 impl<'a> Advance<'a> {
-    pub fn new(cancelled: &'a dyn Fn() -> bool) -> Self {
+    pub fn new(stopped: &'a dyn Fn() -> bool) -> Self {
         Self {
-            cancelled,
+            stopped,
             remaining: 0,
-            stopped: false,
+            halted: false,
         }
     }
 
     fn step(&mut self) -> bool {
-        if self.stopped {
+        if self.halted {
             return true;
         }
         if self.remaining == 0 {
-            self.stopped = (self.cancelled)();
+            self.halted = (self.stopped)();
             self.remaining = 1024;
         }
         self.remaining -= 1;
-        self.stopped
+        self.halted
     }
 }
 
@@ -125,9 +125,9 @@ impl<'a> Cursor<'a> {
     pub fn or_until(
         children: Vec<Cursor<'a>>,
         bound: u32,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Self, ReadError> {
-        if cancelled() {
+        if stopped() {
             return Err(ReadError::Cancelled);
         }
         let mut children: Vec<_> = children
@@ -144,7 +144,7 @@ impl<'a> Cursor<'a> {
             .map(Cursor::cost)
             .fold(0u64, u64::saturating_add);
         if children.len() > OR_WIDTH || cost > u64::from(bound / OR_DENSITY) {
-            return materialise(children, bound, cancelled);
+            return materialise(children, bound, stopped);
         }
         Ok(Self::Or(Or::new(children)))
     }
@@ -189,7 +189,7 @@ impl<'a> Cursor<'a> {
         advance: &mut Advance<'_>,
     ) -> Result<Option<(u32, Certainty)>, ReadError> {
         let found = self.advance(target, &mut || advance.step());
-        if advance.stopped {
+        if advance.halted {
             Err(ReadError::Cancelled)
         } else {
             Ok(found)
@@ -296,14 +296,14 @@ fn leapfrog(
 fn materialise<'a>(
     children: Vec<Cursor<'a>>,
     bound: u32,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<Cursor<'a>, ReadError> {
     let (mut yes, mut maybe) = (Vec::new(), Vec::new());
-    let mut advance = Advance::new(cancelled);
+    let mut advance = Advance::new(stopped);
     for mut child in children {
         let mut target = 0;
         loop {
-            if cancelled() {
+            if stopped() {
                 return Err(ReadError::Cancelled);
             }
             let Some((doc, certainty)) = child.next_geq_until(target, &mut advance)? else {
@@ -320,11 +320,11 @@ fn materialise<'a>(
         }
     }
     let owned = |docs: Vec<u32>, certainty| {
-        if cancelled() {
+        if stopped() {
             return Err(ReadError::Cancelled);
         }
-        let docs = DocSet::new(bound, docs.into_iter().take_while(|_| !cancelled()));
-        if cancelled() {
+        let docs = DocSet::new(bound, docs.into_iter().take_while(|_| !stopped()));
+        if stopped() {
             return Err(ReadError::Cancelled);
         }
         Ok(Cursor::Bits(Bits {

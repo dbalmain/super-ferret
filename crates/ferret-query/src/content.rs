@@ -81,7 +81,7 @@ impl TextAtom {
         }
         let lookup = |term: &[u8]| -> Result<Option<Candidates>, ReadError> {
             for source in pinned.sources() {
-                if let Some(found) = source.read_until(&Atom::Term(cap(term)), cancelled)? {
+                if let Some(found) = source.read(&Atom::Term(cap(term)), cancelled)? {
                     return Ok(Some(found));
                 }
             }
@@ -144,7 +144,7 @@ impl TextAtom {
                 return Err(ReadError::Cancelled);
             }
             for source in pinned.sources() {
-                if let Some(found) = source.estimate_until(&Atom::Term(cap(term)), cancelled)? {
+                if let Some(found) = source.estimate(&Atom::Term(cap(term)), cancelled)? {
                     return Ok(found.docs);
                 }
             }

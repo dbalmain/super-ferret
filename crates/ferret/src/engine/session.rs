@@ -130,7 +130,7 @@ impl QuerySession {
         };
         let Some(pinned) = self
             .live_until(stopped)
-            .and_then(|live| Pinned::new_until(self.content.as_deref(), live, stopped))
+            .and_then(|live| Pinned::new_until(self.content.as_deref(), live, &stopped))
         else {
             return Ok(Stats::default());
         };
@@ -177,7 +177,7 @@ impl QuerySession {
         let live = self
             .live_until(stopped)
             .ok_or(ferret_index::ReadError::Cancelled)?;
-        let pinned = Pinned::new_until(self.content.as_deref(), live, stopped)
+        let pinned = Pinned::new_until(self.content.as_deref(), live, &stopped)
             .ok_or(ferret_index::ReadError::Cancelled)?;
         let atom = ferret_query::GrepAtom::read_until(grep.clone(), &pinned, stopped)?;
         Ok(GrepCandidates {

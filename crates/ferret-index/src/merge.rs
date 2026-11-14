@@ -101,9 +101,9 @@ pub fn stream<R: ReadAt>(
     live: &DocSet,
     mut writer: Writer,
     pace: &dyn Fn(usize) -> std::io::Result<()>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<Sizes, Error> {
-    merge_terms(inputs, Some(live), &mut writer, pace, cancelled)?;
+    merge_terms(inputs, Some(live), &mut writer, pace, stopped)?;
     Ok(writer.finish_spilled(pace)?)
 }
 
@@ -126,7 +126,7 @@ fn merge_terms<R: ReadAt>(
     live: Option<&DocSet>,
     writer: &mut Writer,
     pace: &dyn Fn(usize) -> std::io::Result<()>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<(), Error> {
     let mut cursors: Vec<Terms<'_, R>> = inputs.iter().map(Segment::terms).collect();
     let whole = live.map_or_else(
@@ -149,7 +149,7 @@ fn merge_terms<R: ReadAt>(
     let (mut term, mut docs, mut list) = (Vec::new(), Vec::new(), Vec::new());
     let mut midway = false;
     while let Some(Some(_)) = entries.get(tournament.winner) {
-        if cancelled() {
+        if stopped() {
             return Err(Error::Cancelled);
         }
         term.clear();

@@ -10,10 +10,10 @@ pub(super) fn write_output(
     dir: &Path,
     number: u64,
     tri: bool,
-    cancelled: &(dyn Fn() -> bool + Sync),
+    stopped: &(dyn Fn() -> bool + Sync),
     fill: impl FnOnce(&File) -> Result<Sizes, Error>,
 ) -> Result<(PathBuf, File, Sizes), Error> {
-    if cancelled() {
+    if stopped() {
         return Err(Error::Cancelled);
     }
     let extension = if tri { "tri" } else { "seg" };

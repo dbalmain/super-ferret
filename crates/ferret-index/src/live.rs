@@ -68,7 +68,7 @@ impl DocSet {
 
     /// This set's members at or above `from`, and those of `extra` that
     /// are members: a view's uncovered set, with the same bound. Asks
-    /// `cancelled` before allocating, after every [`DocSet::CHECK_EVERY`]
+    /// `stopped` before allocating, after every [`DocSet::CHECK_EVERY`]
     /// ids of bitmap copied, empty words included, and after every
     /// [`DocSet::CHECK_EVERY`] ids of `extra` read, members or not: `None`
     /// once it answers true.
@@ -76,17 +76,17 @@ impl DocSet {
         &self,
         from: u32,
         extra: impl IntoIterator<Item = u32>,
-        cancelled: impl Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Option<Self> {
         const WORDS: usize = DocSet::CHECK_EVERY / 64;
-        if cancelled() {
+        if stopped() {
             return None;
         }
         let mut set = Self::empty(self.bound);
         let from = from.min(self.bound);
         let first = from as usize / 64;
         for (i, &word) in self.words.iter().enumerate().skip(first) {
-            if (i - first + 1).is_multiple_of(WORDS) && cancelled() {
+            if (i - first + 1).is_multiple_of(WORDS) && stopped() {
                 return None;
             }
             let word = if i == first {
@@ -98,7 +98,7 @@ impl DocSet {
             set.len += word.count_ones();
         }
         for (seen, doc) in extra.into_iter().enumerate() {
-            if (seen + 1).is_multiple_of(Self::CHECK_EVERY) && cancelled() {
+            if (seen + 1).is_multiple_of(Self::CHECK_EVERY) && stopped() {
                 return None;
             }
             if self.contains(doc) {
@@ -233,11 +233,11 @@ mod tests {
                     .chain(extra.iter().copied().filter(|&d| set.contains(d))),
             );
             assert_eq!(
-                set.tail_until(from, extra, || false),
+                set.tail_until(from, extra, &|| false),
                 Some(expected),
                 "{from}"
             );
         }
-        assert_eq!(set.tail_until(0, extra, || true), None);
+        assert_eq!(set.tail_until(0, extra, &|| true), None);
     }
 }
