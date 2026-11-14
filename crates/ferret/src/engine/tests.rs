@@ -1034,7 +1034,10 @@ fn a_one_shot_engine_answers_name_queries_as_the_resident_one_does() {
     drop(writer);
     let index = tree.0.join("index");
     let resident = Engine::open(&index).unwrap().unwrap().pin();
-    let one_shot = Engine::open_one_shot(&index).unwrap().unwrap().pin();
+    let one_shot = Engine::open_query(&index, true, Threads::new(&index))
+        .unwrap()
+        .unwrap()
+        .pin();
     assert!(resident.catalog().resident_names().is_some());
     assert!(one_shot.catalog().resident_names().is_none());
     assert!(one_shot.names.get().is_none(), "built before a name query");

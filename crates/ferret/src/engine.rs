@@ -62,7 +62,7 @@ pub struct QuerySession {
     catalog: Catalog,
     /// The name planner, shared by every pin of the view. Built at open and
     /// publication, except on a one-shot engine, which builds it when a
-    /// query first needs it ([`Engine::open_one_shot`]).
+    /// query first needs it (`one_shot` in [`Engine::open_with_content`]).
     names: Arc<OnceLock<NameIndex>>,
     /// The content index view published with or before this catalog view,
     /// when the engine has one. Every DocId it holds is below the catalog
@@ -146,23 +146,16 @@ impl Engine {
         Self::open_query(index, false, Threads::new(index))
     }
 
-    /// As [`Engine::open`], for a process that runs one query and exits:
-    /// every section is loaded and checked as before, but the catalog keeps
-    /// its raw name heap instead of interning it, and the name planner is
-    /// built only if a query needs it. A content-only query such as grep
-    /// never does, so it skips both builds.
-    pub fn open_one_shot(index: &Path) -> Result<Option<Self>, OpenError> {
-        Self::open_query(index, true, Threads::new(index))
-    }
-
     /// Opens content descriptors before the catalog, then checks their
     /// compatibility with that later catalog. Under D60 A′ an id purged
     /// before this pin cannot revive; new ids are uncovered. Benign catalog
     /// publications therefore do not discard coverage. No writer lock,
     /// generation retry or second catalog load is needed.
     ///
-    /// `one_shot` keeps raw names and defers the name planner as in
-    /// [`Self::open_one_shot`]. An absent or incompatible index leaves all
+    /// `one_shot` keeps the raw name heap instead of interning it and builds
+    /// the name planner only when a query needs it. Grep never does, so a
+    /// process that runs one grep and exits skips both builds.
+    /// An absent or incompatible index leaves all
     /// documents uncovered; no catalog returns `None`.
     pub fn open_with_content(index: &Path, one_shot: bool) -> Result<Option<Self>, Error> {
         Self::open_pair(index, one_shot, None)

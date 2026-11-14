@@ -7307,8 +7307,8 @@ replaces the term half.
 `text:` searches, which need both halves. Then B buys nothing and C goes first.
 
 Built (2026-10-27). The two no-tradeoff items are on main: no Sums re-hash, and
-`Engine::open_one_shot`, which grep uses so that it skips the `ResidentNames`
-build and the name planner. On the corpus at one thread `grep -q` went from 605M
+`Engine::open_with_content(index, true)`, which grep uses to skip
+`ResidentNames` and the name planner. On the corpus at one thread `grep -q` went from 605M
 to 394M instructions, and from about 68 to 65 ms. B is built on branch
 `perf-d129-open` (9c38677) and waits on this decision: 65 → 42 ms at one thread,
 34 → 28 ms at 16, heap 61.5 → 37.2 MiB, output identical. The behaviour B
