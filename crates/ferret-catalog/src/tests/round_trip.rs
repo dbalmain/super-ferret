@@ -43,6 +43,45 @@ fn commit_tree(dir: &std::path::Path, order: [usize; 3]) -> Catalog {
     })
 }
 
+/// Document scanning must batch host polls rather than expose a per-row tick.
+#[test]
+fn document_scans_poll_stop_at_row_checkpoints() {
+    let scratch = Scratch::new("document-checkpoints");
+    let catalog = commit(&scratch.path, |txn| {
+        let mut batch = txn.batch();
+        let root = batch.root(b"/r", dir_stat(1));
+        for id in 0..Catalog::CHECK_EVERY + 7 {
+            let mut hash = [0; 16];
+            hash[..8].copy_from_slice(&(id as u64).to_le_bytes());
+            batch.file(
+                root,
+                format!("f{id}").as_bytes(),
+                file_stat(id as u64 + 2),
+                Content::Hashed(hash),
+            );
+        }
+        txn.add(batch);
+    });
+    catalog.load(&[crate::Section::Docs]).unwrap();
+    let asks = std::cell::Cell::new(0);
+    let mut found = Vec::new();
+    assert!(catalog.for_each_doc(
+        &|| {
+            asks.set(asks.get() + 1);
+            false
+        },
+        |doc| found.push(doc)
+    ));
+    assert_eq!(
+        found,
+        catalog.docs().map(|(doc, _)| doc).collect::<Vec<_>>()
+    );
+    assert_eq!(asks.get(), 1);
+    let mut seen = 0;
+    assert!(!catalog.for_each_doc(&|| true, |_| seen += 1));
+    assert_eq!(seen, Catalog::CHECK_EVERY - 1);
+}
+
 #[test]
 fn batches_commit_and_reopen() {
     let scratch = Scratch::new("round-trip");

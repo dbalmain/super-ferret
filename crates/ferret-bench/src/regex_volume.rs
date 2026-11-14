@@ -48,8 +48,8 @@ fn candidates(
     view: &View,
     trigrams: &[ferret_index::segment::Segment<File>],
 ) -> crate::Result<(Vec<u32>, Vec<u32>)> {
-    let atom = GrepAtom::read_until(grep.clone(), pinned, &|| false)?;
-    let shipped = drain(pinned.top(atom.cursor_until(pinned, &|| false)?));
+    let atom = GrepAtom::read(grep.clone(), pinned, &|| false)?;
+    let shipped = drain(pinned.top(atom.cursor(pinned, &|| false)?));
     let frequencies = grep
         .planning_trigrams()
         .keys()
@@ -63,7 +63,7 @@ fn candidates(
         .collect::<crate::Result<BTreeMap<_, _>>>()?;
     let tree = grep.trigrams_by_frequency(&frequencies);
     let lists = read_terms(trigrams, tree.keys().into_iter().map(|key| key.to_vec()))?;
-    let all = drain(pinned.top(pinned.atom(trigram_cursor(&tree, &lists, pinned.live()))));
+    let all = drain(pinned.top(pinned.atom(trigram_cursor(&tree, &lists, pinned.live())?)));
     if !all.iter().all(|doc| shipped.binary_search(doc).is_ok()) {
         return Err("all-constraint candidates exceed shipped candidates".into());
     }

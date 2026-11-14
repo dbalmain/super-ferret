@@ -241,9 +241,9 @@ impl View {
     }
 
     /// As [`View::uncovered_set`], `None` once `stopped` answers true
-    /// (asked as [`DocSet::tail_until`] asks it).
+    /// (asked as [`DocSet::tail`] asks it).
     pub fn uncovered_set_until(&self, live: &DocSet, stopped: &dyn Fn() -> bool) -> Option<DocSet> {
-        live.tail_until(
+        live.tail(
             self.manifest.frontier,
             self.manifest.unreadable.iter().copied(),
             stopped,

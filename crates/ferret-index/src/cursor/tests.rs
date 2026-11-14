@@ -193,7 +193,9 @@ impl World {
                 Cursor::bits(&self.maybes[i], Certainty::Maybe),
             ],
             self.bound,
+            &|| false,
         )
+        .unwrap()
     }
 
     /// The planner's shapes: a NOT beside positive conjuncts becomes
@@ -221,7 +223,9 @@ impl World {
             Expr::Or(children) => Cursor::or(
                 children.iter().map(|c| self.compile(terms, c)).collect(),
                 self.bound,
-            ),
+                &|| false,
+            )
+            .unwrap(),
             Expr::Not(inner) => Cursor::and_not(
                 Cursor::bits(&self.all, Certainty::Yes),
                 self.compile(terms, inner),
@@ -339,7 +343,9 @@ fn not_of_an_uncovered_only_document_is_maybe() {
     let x = Cursor::or(
         vec![Cursor::Empty, Cursor::bits(&uncovered, Certainty::Maybe)],
         4,
-    );
+        &|| false,
+    )
+    .unwrap();
     let not_x = Cursor::and_not(Cursor::bits(&live, Certainty::Yes), x);
     use Certainty::{Maybe, Yes};
     assert_eq!(walk(not_x), [(0, Yes), (1, Yes), (2, Maybe), (3, Yes)]);
@@ -380,7 +386,7 @@ fn a_wide_or_materialises_and_keeps_certainties() {
         })
         .collect();
     // 65 children of two documents each: wide, though not dense.
-    let cursor = Cursor::or(children, 1000);
+    let cursor = Cursor::or(children, 1000, &|| false).unwrap();
     let Cursor::Or(or) = &cursor else {
         panic!("expected the materialised pair")
     };
@@ -406,7 +412,7 @@ fn materialisation_checks_cancellation_between_documents() {
         checks.get() == 10
     };
     assert!(matches!(
-        Cursor::or_until(
+        Cursor::or(
             vec![
                 Cursor::bits(&set, Certainty::Yes),
                 Cursor::bits(&set, Certainty::Maybe)

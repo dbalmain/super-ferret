@@ -1103,7 +1103,7 @@ pass selection to query. No new edge/format: query cannot depend on policy.
 **M1 internal prerequisite:** factor find source constructors, then supply a
 typed grep reader adapter. `engine.rs`'s current `.ok()?` and query's
 `Option<ReadVersion>` erase faults and cannot meet grep's exits. The host calls
-crawl `Documents::stat_name` / `read_current_name_until`; never copy its bracket.
+crawl `Documents::stat_name` / `read_current_name`; never copy its bracket.
 Query's neutral read outcome retains Stable(Catalogued/Current), Vanished,
 RetryChanged, Failed(operation/error, size/cap, allocation or instability),
 and Cancelled. Map crawl's typed `ContentFault` at the host, without a

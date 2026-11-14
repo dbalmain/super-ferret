@@ -110,7 +110,7 @@ impl Fixture {
         let pinned = self.pinned();
         let atom =
             TextAtom::read(Text::new(arg.as_bytes(), case).unwrap(), &pinned, &|| false).unwrap();
-        walk(pinned.top(atom.cursor(&pinned)))
+        walk(pinned.top(atom.cursor(&pinned, &|| false).unwrap()))
     }
 
     /// Live documents the verifier says hold the atom.
@@ -248,7 +248,7 @@ fn not_of_a_term_only_an_uncovered_document_holds_is_maybe() {
             false
         })
         .unwrap();
-        let found = walk(pinned.top(pinned.not(atom.cursor(&pinned))));
+        let found = walk(pinned.top(pinned.not(atom.cursor(&pinned, &|| false).unwrap())));
         for d in 0..39 {
             let expected = if no.contains(&d) {
                 None
@@ -329,7 +329,7 @@ fn a_blob_argument_without_an_index_is_maybe_everywhere() {
         false
     })
     .unwrap();
-    let found = walk(pinned.top(atom.cursor(&pinned)));
+    let found = walk(pinned.top(atom.cursor(&pinned, &|| false).unwrap()));
     assert_eq!(found, [(0, Certainty::Maybe), (1, Certainty::Maybe)]);
 }
 
@@ -368,9 +368,9 @@ fn grep_reads_four_rarest_children_and_bounds_the_selected_cursor() {
     assert_eq!(plan.read_keys.len(), 4);
     assert!(plan.read_keys.contains(b"efg"));
     assert!(plan.read_keys.contains(b"fgh"));
-    let bound = crate::GrepAtom::estimate_until(&grep, &pinned, &|| false).unwrap();
-    let atom = crate::GrepAtom::read_until(grep, &pinned, &|| false).unwrap();
-    let found = walk(pinned.top(atom.cursor_until(&pinned, &|| false).unwrap()));
+    let bound = crate::GrepAtom::estimate(&grep, &pinned, &|| false).unwrap();
+    let atom = crate::GrepAtom::read(grep, &pinned, &|| false).unwrap();
+    let found = walk(pinned.top(atom.cursor(&pinned, &|| false).unwrap()));
     assert_eq!(bound, found.len() as u64);
     assert_eq!(found, vec![(0, Certainty::Maybe)]);
 }
@@ -407,11 +407,11 @@ fn grep_key_cap_retains_a_rare_key_the_default_order_discards() {
     let plan = crate::grep::explain(&grep, &pinned, &|| false).unwrap();
     assert!(plan.read_keys.contains(b"000"));
     assert_eq!(
-        crate::GrepAtom::estimate_until(&grep, &pinned, &|| false).unwrap(),
+        crate::GrepAtom::estimate(&grep, &pinned, &|| false).unwrap(),
         1
     );
-    let atom = crate::GrepAtom::read_until(grep.clone(), &pinned, &|| false).unwrap();
-    let candidates = walk(pinned.top(atom.cursor_until(&pinned, &|| false).unwrap()));
+    let atom = crate::GrepAtom::read(grep.clone(), &pinned, &|| false).unwrap();
+    let candidates = walk(pinned.top(atom.cursor(&pinned, &|| false).unwrap()));
     assert_eq!(candidates, vec![(0, Certainty::Maybe)]);
     assert!(grep.find(literal.as_bytes()).is_some());
 }
@@ -449,10 +449,10 @@ fn a_grep_cursor_without_postings_is_the_one_its_keys_build() {
             let grep = ferret_verify::GrepFlags::default()
                 .compile(pattern)
                 .unwrap();
-            let atom = crate::GrepAtom::read_until(grep, &pinned, &|| false).unwrap();
+            let atom = crate::GrepAtom::read(grep, &pinned, &|| false).unwrap();
             assert_eq!(
-                walk(atom.cursor_until(&pinned, &|| false).unwrap()),
-                walk(atom.tree_cursor_until(&pinned, &|| false).unwrap()),
+                walk(atom.cursor(&pinned, &|| false).unwrap()),
+                walk(atom.tree_cursor(&pinned, &|| false).unwrap()),
                 "{pattern}"
             );
         }

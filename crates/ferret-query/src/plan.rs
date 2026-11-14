@@ -24,7 +24,6 @@
 //! checked reader; this crate opens no file.
 
 use std::ops::ControlFlow;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use ferret_catalog::{Catalog, NameId, Section};
@@ -198,13 +197,13 @@ impl Query {
         options: &RunOptions<'_>,
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<Stats, RunError> {
-        match self.content_until(catalog, index, content, readers, options, emit) {
+        match self.content(catalog, index, content, readers, options, emit) {
             Err(RunError::Index(ferret_index::ReadError::Cancelled)) => Ok(Stats::default()),
             result => result,
         }
     }
 
-    fn content_until(
+    fn content(
         &self,
         catalog: &Catalog,
         index: &NameIndex,
@@ -214,7 +213,7 @@ impl Query {
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<Stats, RunError> {
         let cancelled = options.cancelled;
-        let stopped = || cancelled.is_some_and(|flag| flag.load(Ordering::Acquire));
+        let stopped = options.stopped();
         let mut advance = Advance::new(&stopped);
         checked(&stopped)?;
         if !self.has_content() {
@@ -324,7 +323,7 @@ impl Query {
                 if stopped() {
                     return Err(ferret_index::ReadError::Cancelled);
                 }
-                text.estimate_until(pinned, stopped)
+                text.estimate(pinned, stopped)
             })
             .collect::<Result<Vec<_>, _>>()
             .map_err(RunError::Index)
@@ -347,7 +346,7 @@ impl Query {
                 } else {
                     None
                 };
-                atom.read_until(pinned, stopped, grep_plan)
+                atom.read(pinned, stopped, grep_plan)
             })
             .collect::<Result<Vec<_>, _>>()
             .map_err(RunError::Index)
@@ -538,9 +537,7 @@ fn probe(
     }
     for (i, atom) in atoms.iter().enumerate() {
         checked(stopped)?;
-        let mut cursor = atom
-            .cursor_until(pinned, stopped)
-            .map_err(RunError::Index)?;
+        let mut cursor = atom.cursor(pinned, stopped).map_err(RunError::Index)?;
         for (j, &doc) in docs.iter().enumerate() {
             checked(stopped)?;
             let next = if cancellable {
@@ -601,7 +598,7 @@ fn compile<'a>(
         return Err(ferret_index::ReadError::Cancelled);
     }
     Ok(match tree {
-        Node::Leaf(Test::Content(i)) => atoms[*i].cursor_until(pinned, stopped)?,
+        Node::Leaf(Test::Content(i)) => atoms[*i].cursor(pinned, stopped)?,
         // A driving tree is content-only; a name test never gets here.
         Node::Leaf(_) => Cursor::bits(pinned.live(), Certainty::Maybe),
         Node::And(all) => {
@@ -629,10 +626,10 @@ fn compile<'a>(
                 .collect::<Result<Vec<_>, _>>()?;
             Cursor::and_not(
                 cursor,
-                Cursor::or_until(exclusions, pinned.live().bound(), stopped)?,
+                Cursor::or(exclusions, pinned.live().bound(), stopped)?,
             )
         }
-        Node::Or(any) => Cursor::or_until(
+        Node::Or(any) => Cursor::or(
             any.iter()
                 .map(|n| compile(n, atoms, pinned, stopped))
                 .collect::<Result<_, _>>()?,

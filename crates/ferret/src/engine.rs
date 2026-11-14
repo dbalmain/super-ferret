@@ -770,22 +770,14 @@ pub fn live_documents(view: &Catalog) -> DocSet {
 }
 
 /// As [`live_documents`], `None` once `cancelled` answers true. It is asked
-/// before allocating and after every [`DocSet::CHECK_EVERY`] document rows
+/// before allocating and after every [`Catalog::CHECK_EVERY`] document rows
 /// and overlay records scanned, dead ones included.
 fn live_documents_until(view: &Catalog, cancelled: impl Fn() -> bool) -> Option<DocSet> {
     if cancelled() {
         return None;
     }
     let mut live = DocSet::empty(view.next_doc().0);
-    let scanned = std::cell::Cell::new(0usize);
-    let finished = view.for_each_doc_until(
-        &|| {
-            let count = scanned.get() + 1;
-            scanned.set(count);
-            count.is_multiple_of(DocSet::CHECK_EVERY) && cancelled()
-        },
-        |doc| live.insert(doc.0),
-    );
+    let finished = view.for_each_doc(&cancelled, |doc| live.insert(doc.0));
     finished.then_some(live)
 }
 

@@ -55,8 +55,8 @@ pub(crate) fn trigram_cursor<'a>(
     query: &Trigrams,
     terms: &'a HashMap<Vec<u8>, postings::Term>,
     live: &'a DocSet,
-) -> Cursor<'a> {
-    match query {
+) -> crate::Result<Cursor<'a>> {
+    Ok(match query {
         Trigrams::All => Cursor::bits(live, Certainty::Maybe),
         Trigrams::None => Cursor::Empty,
         Trigrams::Key(key) => term_cursor(&terms[key.as_slice()]),
@@ -64,16 +64,17 @@ pub(crate) fn trigram_cursor<'a>(
             parts
                 .iter()
                 .map(|part| trigram_cursor(part, terms, live))
-                .collect(),
+                .collect::<crate::Result<_>>()?,
         ),
         Trigrams::Or(parts) => Cursor::or(
             parts
                 .iter()
                 .map(|part| trigram_cursor(part, terms, live))
-                .collect(),
+                .collect::<crate::Result<_>>()?,
             live.bound(),
-        ),
-    }
+            &|| false,
+        )?,
+    })
 }
 
 pub(crate) fn term_cursor(term: &postings::Term) -> Cursor<'_> {

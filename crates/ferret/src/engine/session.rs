@@ -179,7 +179,7 @@ impl QuerySession {
             .ok_or(ferret_index::ReadError::Cancelled)?;
         let pinned = Pinned::new_until(self.content.as_deref(), live, &stopped)
             .ok_or(ferret_index::ReadError::Cancelled)?;
-        let atom = ferret_query::GrepAtom::read_until(grep.clone(), &pinned, stopped)?;
+        let atom = ferret_query::GrepAtom::read(grep.clone(), &pinned, stopped)?;
         Ok(GrepCandidates {
             atom,
             probed: DocSet::empty(0),

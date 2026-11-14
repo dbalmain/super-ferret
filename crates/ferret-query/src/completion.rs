@@ -435,7 +435,7 @@ pub enum GroupSchedule {
 /// it during filtering or traversal before returning its next task.
 pub fn completion_groups<Task: Send, State, Group: Send>(
     schedule: GroupSchedule,
-    cancelled: &AtomicBool,
+    stopped: &(dyn Fn() -> bool + Sync),
     next: impl FnMut(&dyn Fn() -> bool) -> Option<(u64, Task)> + Send,
     make: impl Fn() -> State + Sync,
     work: impl Fn(&mut State, Task, &dyn Fn() -> bool) -> Group + Sync,
@@ -444,7 +444,7 @@ pub fn completion_groups<Task: Send, State, Group: Send>(
 ) -> Option<Shortfall> {
     completion_groups_with_handoff(
         schedule,
-        cancelled,
+        stopped,
         next,
         make,
         |state, task, stopped, _, _| work(state, task, stopped),
@@ -459,10 +459,9 @@ pub fn completion_groups<Task: Send, State, Group: Send>(
 /// the single-thread and spawn-fallback paths handoffs publish synchronously;
 /// callers must not wait for that same task to supply more data in that case.
 /// A failed handoff means the publisher stopped and the task must unwind.
-/// On the serial path it also sets `cancelled`, which the caller can observe.
 pub fn completion_groups_with_handoff<Task: Send, State, Group: Send>(
     schedule: GroupSchedule,
-    cancelled: &AtomicBool,
+    stopped: &(dyn Fn() -> bool + Sync),
     next: impl FnMut(&dyn Fn() -> bool) -> Option<(u64, Task)> + Send,
     make: impl Fn() -> State + Sync,
     work: impl Fn(&mut State, Task, &dyn Fn() -> bool, &dyn Fn(Group) -> bool, bool) -> Group + Sync,
@@ -474,7 +473,7 @@ pub fn completion_groups_with_handoff<Task: Send, State, Group: Send>(
         GroupSchedule::Indexed(threads) => (threads, true),
     };
     if threads <= 1 {
-        groups_alone_with_handoff(next, cancelled, &make, &work, &mut emit);
+        groups_alone_with_handoff(next, stopped, &make, &work, &mut emit);
         return None;
     }
     let gate = Gate::new();
@@ -489,7 +488,8 @@ pub fn completion_groups_with_handoff<Task: Send, State, Group: Send>(
         let work = &work;
         let feed = &feed;
         let gate = &gate;
-        let stopped = move || gate.halted() || cancelled.load(Ordering::Acquire);
+        let requested = stopped;
+        let stopped = move || gate.halted() || requested();
         let weight = &weight;
         let held = &held;
         let mut refused = None;
@@ -546,7 +546,7 @@ pub fn completion_groups_with_handoff<Task: Send, State, Group: Send>(
         if !fed {
             // Any started workers find the feed closed and empty, and leave.
             feed.close();
-            groups_alone_with_handoff(&mut *lock(source), cancelled, make, work, &mut emit);
+            groups_alone_with_handoff(&mut *lock(source), requested, make, work, &mut emit);
             return shortfall;
         }
         collect(&receiver, held, &stopped, &mut emit);
@@ -741,16 +741,17 @@ fn publish<Group>(
 
 fn groups_alone_with_handoff<Task, State, Group>(
     mut next: impl FnMut(&dyn Fn() -> bool) -> Option<(u64, Task)>,
-    cancelled: &AtomicBool,
+    stopped: &(dyn Fn() -> bool + Sync),
     make: &impl Fn() -> State,
     work: &impl Fn(&mut State, Task, &dyn Fn() -> bool, &dyn Fn(Group) -> bool, bool) -> Group,
     emit: &mut impl FnMut(Group) -> ControlFlow<()>,
 ) {
-    let stopped = || cancelled.load(Ordering::Acquire);
+    let refused = Cell::new(false);
+    let stopped = || refused.get() || stopped();
     let emit = std::cell::RefCell::new(emit);
     let handoff = |group| {
         if stopped() || emit.borrow_mut()(group).is_break() {
-            cancelled.store(true, Ordering::Release);
+            refused.set(true);
             false
         } else {
             true

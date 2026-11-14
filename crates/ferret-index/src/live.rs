@@ -72,7 +72,7 @@ impl DocSet {
     /// ids of bitmap copied, empty words included, and after every
     /// [`DocSet::CHECK_EVERY`] ids of `extra` read, members or not: `None`
     /// once it answers true.
-    pub fn tail_until(
+    pub fn tail(
         &self,
         from: u32,
         extra: impl IntoIterator<Item = u32>,
@@ -215,7 +215,7 @@ mod tests {
         assert!(set.contains(64) && !set.contains(66) && !set.contains(300));
     }
 
-    /// `tail_until` agrees with its definition: members at or above `from`,
+    /// `tail` agrees with its definition: members at or above `from`,
     /// plus `extra`'s members, at word edges and past the bound.
     #[test]
     fn tail_is_the_members_from_a_point_plus_the_extra_members() {
@@ -232,12 +232,8 @@ mod tests {
                     .filter(|&d| d >= from)
                     .chain(extra.iter().copied().filter(|&d| set.contains(d))),
             );
-            assert_eq!(
-                set.tail_until(from, extra, &|| false),
-                Some(expected),
-                "{from}"
-            );
+            assert_eq!(set.tail(from, extra, &|| false), Some(expected), "{from}");
         }
-        assert_eq!(set.tail_until(0, extra, &|| true), None);
+        assert_eq!(set.tail(0, extra, &|| true), None);
     }
 }

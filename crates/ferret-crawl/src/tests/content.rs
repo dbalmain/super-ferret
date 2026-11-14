@@ -271,7 +271,7 @@ fn stream_with(
 ) -> Streamed {
     let mut calls = Vec::new();
     let name = name_of(tmp, catalog, rel);
-    let stat = documents.stream_current_name_until(
+    let stat = documents.stream_current_name(
         catalog,
         name,
         &mut |source, size| {

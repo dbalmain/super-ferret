@@ -203,7 +203,7 @@ pub(in super::super) fn run<'a, W: Write>(
         } else {
             GroupSchedule::Streaming(threads)
         },
-        cancelled,
+        &|| cancelled.load(Ordering::Acquire),
         |stopped| {
             let _descriptors = search.descriptors.acquire(stopped)?;
             let _publication = search

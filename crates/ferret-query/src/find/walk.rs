@@ -557,9 +557,8 @@ pub trait EntrySource {
         &mut self,
         descend: bool,
         before_directory: &mut dyn FnMut() -> io::Result<()>,
-        stopped: &dyn Fn() -> bool,
+        _stopped: &dyn Fn() -> bool,
     ) -> Option<Result<&Entry, WalkError>> {
-        let _ = stopped;
         self.next_with(descend, before_directory)
     }
 }

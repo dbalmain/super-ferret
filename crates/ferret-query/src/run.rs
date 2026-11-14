@@ -40,6 +40,14 @@ impl Default for RunOptions<'_> {
 }
 
 impl RunOptions<'_> {
+    /// Borrows the host flag as the predicate shared by execution paths.
+    pub(crate) fn stopped(&self) -> impl Fn() -> bool + Sync + '_ {
+        || {
+            self.cancelled
+                .is_some_and(|flag| flag.load(Ordering::Acquire))
+        }
+    }
+
     /// Rejects name-only policy on execution paths that cannot apply it.
     pub(crate) fn reject_name_options(&self) -> Result<(), RunError> {
         if self.scope.is_some() {
@@ -206,11 +214,7 @@ impl Query {
         if index.is_none() {
             options.reject_name_options()?;
         }
-        let stopped = || {
-            options
-                .cancelled
-                .is_some_and(|flag| flag.load(Ordering::Acquire))
-        };
+        let stopped = options.stopped();
         self.with_residual(catalog, emit, |emit| match index {
             Some(index) => self.s1_indexed(
                 catalog,
@@ -220,7 +224,7 @@ impl Query {
                 &stopped,
                 emit,
             ),
-            None => self.s1_run_until(catalog, &stopped, emit),
+            None => self.s1_run(catalog, &stopped, emit),
         })
     }
 
@@ -235,7 +239,7 @@ impl Query {
         mut emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<Stats, RunError> {
         if scope.is_none() && self.names.is_empty() && self.driver.is_none() {
-            return self.s1_run_until(catalog, stopped, emit);
+            return self.s1_run(catalog, stopped, emit);
         }
         let mut selection = self
             .name_selection(catalog, index, scope)
@@ -303,7 +307,7 @@ impl Query {
         Ok(stats)
     }
 
-    pub(crate) fn s1_run_until(
+    pub(crate) fn s1_run(
         &self,
         catalog: &Catalog,
         stopped: &dyn Fn() -> bool,

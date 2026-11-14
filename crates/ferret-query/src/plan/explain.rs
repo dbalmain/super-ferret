@@ -123,7 +123,7 @@ impl Query {
         let atoms = self
             .atoms
             .iter()
-            .map(|atom| atom.estimate_until(pinned, &|| false))
+            .map(|atom| atom.estimate(pinned, &|| false))
             .collect::<Result<Vec<_>, _>>()
             .map_err(RunError::Index)?;
         self.plan_from_estimates(catalog, index, pinned, &atoms, &|| false)

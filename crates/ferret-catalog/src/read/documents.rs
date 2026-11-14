@@ -1,5 +1,7 @@
 //! The catalog's work trees and its documents' content hashes.
 
+use std::cell::Cell;
+
 use super::*;
 use crate::format::{HASH_ROW, WORK_TREE_ROW, u64_at};
 
@@ -134,15 +136,24 @@ impl Catalog {
         base.chain(delta)
     }
 
+    /// Scanned document rows between cooperative cancellation checks.
+    pub const CHECK_EVERY: usize = 4096;
+
     /// Calls `f` with each live document id [`Catalog::docs`] yields, in its
-    /// order, asking `stopped` before every base row and overlay record read,
-    /// dead and superseded ones included, so a caller can bound the work
-    /// between asks. False once `stopped` answers true, the scan unfinished.
+    /// order, asking `stopped` every [`Catalog::CHECK_EVERY`] scan steps,
+    /// dead and superseded rows and the overlay's sort boundary included.
+    /// False once `stopped` answers true, the scan unfinished.
     /// Needs [`Section::Docs`].
-    pub fn for_each_doc_until(&self, stopped: &dyn Fn() -> bool, mut f: impl FnMut(DocId)) -> bool {
+    pub fn for_each_doc(&self, stopped: &dyn Fn() -> bool, mut f: impl FnMut(DocId)) -> bool {
+        let scanned = Cell::new(0usize);
+        let checkpoint = || {
+            let count = scanned.get() + 1;
+            scanned.set(count);
+            count.is_multiple_of(Self::CHECK_EVERY) && stopped()
+        };
         let ids = self.column(Column::DocId);
         for row in 0..self.layout.docs {
-            if stopped() {
+            if checkpoint() {
                 return false;
             }
             let id = DocId(ids.sequence(row) as u32);
@@ -156,12 +167,12 @@ impl Catalog {
         if let Some(o) = &self.overlay {
             let Some(records) = o
                 .projection(Family::Docs)
-                .records_until(overlay::DOC, stopped)
+                .records_until(overlay::DOC, &checkpoint)
             else {
                 return false;
             };
             for r in records {
-                if stopped() {
+                if checkpoint() {
                     return false;
                 }
                 if let Record::DocPut { id, .. } = r {

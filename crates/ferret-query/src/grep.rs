@@ -81,17 +81,17 @@ fn ranked(
 
 impl GrepAtom {
     /// Dictionary-only upper bound, including uncovered documents.
-    pub fn estimate_until(
+    pub fn estimate(
         grep: &Grep,
         pinned: &Pinned<'_>,
         stopped: &dyn Fn() -> bool,
     ) -> Result<u64, ReadError> {
-        Self::estimate_trigrams_until(grep.planning_trigrams(), pinned, stopped)
+        Self::estimate_trigrams(grep.planning_trigrams(), pinned, stopped)
     }
 
-    /// [`GrepAtom::estimate_until`] for any uncapped trigram query, such as
+    /// [`GrepAtom::estimate`] for any uncapped trigram query, such as
     /// a blob `text:` atom's ([`ferret_verify::Text::trigrams`]).
-    pub(crate) fn estimate_trigrams_until(
+    pub(crate) fn estimate_trigrams(
         planning: &Trigrams,
         pinned: &Pinned<'_>,
         stopped: &dyn Fn() -> bool,
@@ -106,25 +106,25 @@ impl GrepAtom {
     }
 
     /// Reads only the selected keys. Missing sources conservatively admit all.
-    pub fn read_until(
+    pub fn read(
         grep: Grep,
         pinned: &Pinned<'_>,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Self, ReadError> {
-        Self::read_selected_until(&explain(&grep, pinned, stopped)?.selected, pinned, stopped)
+        Self::read_selected(&explain(&grep, pinned, stopped)?.selected, pinned, stopped)
     }
 
-    /// [`GrepAtom::read_until`] for any uncapped trigram query.
-    pub(crate) fn read_trigrams_until(
+    /// [`GrepAtom::read`] for any uncapped trigram query.
+    pub(crate) fn read_trigrams(
         planning: &Trigrams,
         pinned: &Pinned<'_>,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Self, ReadError> {
         let (selected, _) = select_ranked(planning, pinned, stopped)?;
-        Self::read_selected_until(&selected, pinned, stopped)
+        Self::read_selected(&selected, pinned, stopped)
     }
 
-    pub(crate) fn read_selected_until(
+    pub(crate) fn read_selected(
         tree: &Trigrams,
         pinned: &Pinned<'_>,
         stopped: &dyn Fn() -> bool,
@@ -146,7 +146,7 @@ impl GrepAtom {
         })
     }
 
-    /// [`GrepAtom::estimate_until`]'s bound, from the lists already read.
+    /// [`GrepAtom::estimate`]'s bound, from the lists already read.
     pub fn bound(&self, pinned: &Pinned<'_>) -> u64 {
         let live = u64::from(pinned.live().len());
         let frequencies = self
@@ -160,7 +160,7 @@ impl GrepAtom {
     }
 
     /// Necessary candidates, always Maybe, with uncovered documents included.
-    pub fn cursor_until<'a>(
+    pub fn cursor<'a>(
         &'a self,
         pinned: &'a Pinned<'_>,
         stopped: &dyn Fn() -> bool,
@@ -175,11 +175,11 @@ impl GrepAtom {
         if whole(&self.tree, &self.lists) == Some(true) {
             return Ok(Cursor::bits(pinned.live(), Certainty::Maybe));
         }
-        self.tree_cursor_until(pinned, stopped)
+        self.tree_cursor(pinned, stopped)
     }
 
-    /// [`GrepAtom::cursor_until`] built key by key, whatever the tree.
-    pub(crate) fn tree_cursor_until<'a>(
+    /// [`GrepAtom::cursor`] built key by key, whatever the tree.
+    pub(crate) fn tree_cursor<'a>(
         &'a self,
         pinned: &'a Pinned<'_>,
         stopped: &dyn Fn() -> bool,
@@ -188,7 +188,7 @@ impl GrepAtom {
     }
 }
 
-/// One node of [`GrepAtom::tree_cursor_until`]'s tree.
+/// One node of [`GrepAtom::tree_cursor`]'s tree.
 fn compile<'a>(
     tree: &Trigrams,
     lists: &'a [([u8; 3], Option<Candidates>)],
@@ -215,7 +215,7 @@ fn compile<'a>(
                 .map(|p| compile(p, lists, pinned, stopped))
                 .collect::<Result<_, _>>()?,
         ),
-        Trigrams::Or(parts) => Cursor::or_until(
+        Trigrams::Or(parts) => Cursor::or(
             parts
                 .iter()
                 .map(|p| compile(p, lists, pinned, stopped))

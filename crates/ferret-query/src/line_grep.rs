@@ -204,7 +204,7 @@ pub fn candidates(
     pinned: &ferret_index::Pinned<'_>,
     stopped: &dyn Fn() -> bool,
 ) -> Result<ferret_index::DocSet, ferret_index::ReadError> {
-    let mut cursor = atom.cursor_until(pinned, stopped)?;
+    let mut cursor = atom.cursor(pinned, stopped)?;
     let mut docs = ferret_index::DocSet::empty(pinned.live().bound());
     let mut at = 0;
     while let Some((doc, _)) = cursor.next_geq(at) {
@@ -229,7 +229,7 @@ pub fn candidates_among(
     among: &ferret_index::DocSet,
     stopped: &dyn Fn() -> bool,
 ) -> Result<ferret_index::DocSet, ferret_index::ReadError> {
-    let mut cursor = atom.cursor_until(pinned, stopped)?;
+    let mut cursor = atom.cursor(pinned, stopped)?;
     let mut docs = ferret_index::DocSet::empty(pinned.live().bound());
     let mut target = among.next_geq(0);
     while let Some(at) = target {

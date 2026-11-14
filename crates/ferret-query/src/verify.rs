@@ -165,11 +165,7 @@ impl Query {
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<(Stats, Tally), RunError> {
         NameTester::load(catalog)?;
-        let stopped = || {
-            options
-                .cancelled
-                .is_some_and(|flag| flag.load(Ordering::Acquire))
-        };
+        let stopped = options.stopped();
         let scan = Scan::new(self, catalog, probed, &stopped);
         match readers {
             Readers::One(read) => scan.alone(read, emit),

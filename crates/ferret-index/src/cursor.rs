@@ -117,12 +117,8 @@ impl<'a> Cursor<'a> {
     /// Documents some child yields. `bound` is the view's `next_doc`, which
     /// sizes a materialised union; a document at or past it is dropped
     /// there, as it cannot be live.
-    pub fn or(children: Vec<Cursor<'a>>, bound: u32) -> Self {
-        Self::or_until(children, bound, &|| false).unwrap_or(Self::Empty)
-    }
-
-    /// Like `or`, checking cancellation while materialising a wide/dense union.
-    pub fn or_until(
+    /// Checks cancellation while materialising a wide/dense union.
+    pub fn or(
         children: Vec<Cursor<'a>>,
         bound: u32,
         stopped: &dyn Fn() -> bool,

@@ -44,13 +44,13 @@ use held::Held;
 /// is visible; nonzero sizes bound reads. Both retain the closing fstat against
 /// the opening version, even after an early stop. The caller owns retry and
 /// publication of buffered output.
-pub fn stream_file_until(
+pub fn stream_file(
     path: &std::path::Path,
     cap: Option<u64>,
     each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
     stopped: &dyn Fn() -> bool,
 ) -> Result<ferret_catalog::Stat, ContentFault> {
-    stream_file_until_with_growth(
+    stream_file_with_growth(
         Named::follow(rustix::fs::CWD, path.as_os_str()),
         cap,
         each,
@@ -59,15 +59,15 @@ pub fn stream_file_until(
     )
 }
 
-/// Search-only form of [`stream_file_until`]. The caller publishes the
+/// Search-only form of [`stream_file`]. The caller publishes the
 /// opening-size prefix only after this function accepts its closing stat.
-pub fn stream_search_file_until(
+pub fn stream_search_file(
     path: &std::path::Path,
     cap: Option<u64>,
     each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
     stopped: &dyn Fn() -> bool,
 ) -> Result<ferret_catalog::Stat, ContentFault> {
-    stream_file_until_with_growth(
+    stream_file_with_growth(
         Named::follow(rustix::fs::CWD, path.as_os_str()),
         cap,
         each,
@@ -76,11 +76,11 @@ pub fn stream_search_file_until(
     )
 }
 
-/// [`stream_search_file_until`] for a name a walk listed in `directory`,
+/// [`stream_search_file`] for a name a walk listed in `directory`,
 /// opened beneath that descriptor without following a symlink, and checked
 /// by that same name, no-follow, at the close. A name swapped for a symlink
 /// after the listing reads as changed rather than through the link (D21).
-pub fn stream_search_listed_until(
+pub fn stream_search_listed(
     directory: BorrowedFd<'_>,
     name: &std::ffi::OsStr,
     cap: Option<u64>,
@@ -93,15 +93,15 @@ pub fn stream_search_listed_until(
         open: OFlags::NOFOLLOW,
         check: AtFlags::SYMLINK_NOFOLLOW,
     };
-    stream_file_until_with_growth(named, cap, each, stopped, true)
+    stream_file_with_growth(named, cap, each, stopped, true)
 }
 
-/// [`stream_search_listed_until`] without the changed-during-read check: reads
+/// [`stream_search_listed`] without the changed-during-read check: reads
 /// the opening size once and passes whatever it read, as rg does. For
 /// uncovered rg-mode scans only (D123), which answer for the file as it was
 /// opened; the check would retry, then fail, a file that shrank or was
 /// replaced during the read.
-pub fn stream_listed_once_until(
+pub fn stream_listed_once(
     directory: BorrowedFd<'_>,
     name: &std::ffi::OsStr,
     each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
@@ -116,9 +116,9 @@ pub fn stream_listed_once_until(
     stream_once(&named, each, stopped)
 }
 
-/// [`stream_listed_once_until`] for a path, following symlinks: an uncovered
+/// [`stream_listed_once`] for a path, following symlinks: an uncovered
 /// scan under `-L`.
-pub fn stream_file_once_until(
+pub fn stream_file_once(
     path: &std::path::Path,
     each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
     stopped: &dyn Fn() -> bool,
@@ -160,7 +160,7 @@ impl<'a> Named<'a> {
     }
 }
 
-fn stream_file_until_with_growth(
+fn stream_file_with_growth(
     named: Named<'_>,
     cap: Option<u64>,
     each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
@@ -488,7 +488,7 @@ impl Documents {
     }
 
     /// Search-only version of [`Documents::read_current_name`].
-    pub fn read_search_name_until(
+    pub fn read_search_name(
         &mut self,
         catalog: &Catalog,
         name: NameId,
@@ -508,11 +508,10 @@ impl Documents {
     ) -> Result<ferret_catalog::Stat, ContentFault> {
         out.clear();
         let (cap, limiter) = (self.config.size_cap, self.limiter.clone());
-        let current =
-            self.current_until(catalog, name, stopped, accept_growth, &mut |file, size| {
-                out.clear();
-                read_all(file, size, cap, limiter.as_deref(), out, stopped)
-            });
+        let current = self.current(catalog, name, stopped, accept_growth, &mut |file, size| {
+            out.clear();
+            read_all(file, size, cap, limiter.as_deref(), out, stopped)
+        });
         if current.is_ok() {
             self.bytes_read += out.len() as u64;
         }
@@ -524,7 +523,7 @@ impl Documents {
     /// needs, with the document's size, and should stop between reads once
     /// `stopped` says so, failing. `each` is called once, and only for a
     /// regular file.
-    pub fn stream_current_name_until(
+    pub fn stream_current_name(
         &mut self,
         catalog: &Catalog,
         name: NameId,
@@ -534,8 +533,8 @@ impl Documents {
         self.stream_current_name_with_growth(catalog, name, each, stopped, false)
     }
 
-    /// Search-only version of [`Documents::stream_current_name_until`].
-    pub fn stream_search_name_until(
+    /// Search-only version of [`Documents::stream_current_name`].
+    pub fn stream_search_name(
         &mut self,
         catalog: &Catalog,
         name: NameId,
@@ -554,7 +553,7 @@ impl Documents {
         accept_growth: bool,
     ) -> Result<ferret_catalog::Stat, ContentFault> {
         let (cap, limiter) = (self.config.size_cap, self.limiter.clone());
-        self.current_until(catalog, name, stopped, accept_growth, &mut |file, size| {
+        self.current(catalog, name, stopped, accept_growth, &mut |file, size| {
             if stopped() {
                 return Err(ContentFault::Cancelled);
             }
@@ -586,7 +585,7 @@ impl Documents {
     ///
     /// The calls, for a file in a held directory: `openat`, `fstat`, the
     /// reads, `fstat`, and (for search) one no-follow `fstatat`, then `close`.
-    fn current_until(
+    fn current(
         &mut self,
         catalog: &Catalog,
         name: NameId,

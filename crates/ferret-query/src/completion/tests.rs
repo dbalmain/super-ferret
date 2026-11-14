@@ -38,7 +38,7 @@ fn indexed_run_is_stolen_while_its_head_is_blocked() {
     let mut tasks = (0..RUN_TASKS).map(|task| (1, task));
     completion_groups(
         GroupSchedule::Indexed(2),
-        &AtomicBool::new(false),
+        &|| false,
         |_| tasks.next(),
         || (),
         |_, task, _| {
@@ -77,7 +77,7 @@ fn completion_queue_bounds_captures_and_releases_blocked_senders() {
     let mut emitted = 0;
     completion_groups(
         GroupSchedule::Streaming(threads),
-        &AtomicBool::new(false),
+        &|| false,
         |_| tasks.next(),
         || (),
         |_, task, _| {
@@ -181,7 +181,7 @@ fn completion_worker_panic_wakes_input_budget_waiters() {
     let seen = panics(|| {
         completion_groups_with_handoff(
             GroupSchedule::Streaming(3),
-            &AtomicBool::new(false),
+            &|| false,
             |stopped| {
                 // The poller reserves first, so the panicking reader's
                 // buffer fits beside it and the waiter's two do not.
@@ -245,7 +245,7 @@ fn a_first_task_hit_reaches_a_worker_while_the_producer_blocks() {
         let mut calls = 0;
         completion_groups(
             schedule,
-            &cancelled,
+            &|| cancelled.load(Ordering::Acquire),
             |stopped| {
                 calls += 1;
                 if calls == 1 {
@@ -280,7 +280,7 @@ fn completion_queue_bounds_small_groups_by_batch() {
     let mut tasks = (0..1024).map(|task| (1, task));
     completion_groups(
         GroupSchedule::Streaming(threads),
-        &AtomicBool::new(false),
+        &|| false,
         |_| tasks.next(),
         || (),
         |_, task, _| {
@@ -320,7 +320,7 @@ fn group_completed_while_the_caller_is_idle_publishes_before_a_slow_task() {
     let mut emitted = Vec::new();
     completion_groups(
         GroupSchedule::Streaming(2),
-        &AtomicBool::new(false),
+        &|| false,
         |_| tasks.next(),
         || (),
         |_, task, _| {
@@ -375,7 +375,7 @@ fn group_held_while_the_caller_is_busy_publishes_before_a_slow_task() {
     let mut emitted = Vec::new();
     completion_groups(
         GroupSchedule::Streaming(2),
-        &AtomicBool::new(false),
+        &|| false,
         |_| tasks.next(),
         || (),
         |_, task, _| {
@@ -459,7 +459,7 @@ fn groups_use_parallel_workers_and_preserve_each_payload() {
     let mut tasks = (0..80).map(|at| (1, at));
     completion_groups(
         GroupSchedule::Streaming(4),
-        &AtomicBool::new(false),
+        &|| false,
         move |_| tasks.next(),
         || false,
         |started, at, _| {
@@ -496,7 +496,7 @@ fn a_group_emission_break_cancels_in_progress_work() {
     let mut tasks = (0..80).map(|at| (1, at));
     completion_groups(
         GroupSchedule::Streaming(4),
-        &AtomicBool::new(false),
+        &|| false,
         move |_| tasks.next(),
         || (),
         |_, at, stopped| {
@@ -538,7 +538,7 @@ fn spawn_failure_still_emits_every_group() {
         let on_caller = AtomicUsize::new(0);
         completion_groups(
             GroupSchedule::Streaming(threads),
-            &AtomicBool::new(false),
+            &|| false,
             |_| tasks.next(),
             || (),
             |_, task, _| {
@@ -875,7 +875,7 @@ fn active_handoffs_publish_synchronously_on_serial_and_spawn_fallback_paths() {
         let mut emitted = Vec::new();
         completion_groups_with_handoff(
             GroupSchedule::Streaming(threads),
-            &AtomicBool::new(false),
+            &|| false,
             |_| tasks.next(),
             || (),
             |_, task, _, handoff, concurrent| {
@@ -890,5 +890,43 @@ fn active_handoffs_publish_synchronously_on_serial_and_spawn_fallback_paths() {
             },
         );
         assert_eq!(emitted, (0..8).collect::<Vec<_>>());
+    }
+}
+
+// A refused synchronous handoff must stop the task even when the host's
+// predicate stays false. Spawn fallbacks must obey the same local stop.
+#[test]
+fn refused_synchronous_handoffs_stop_without_writing_the_hosts_flag() {
+    if completion_child("refused_synchronous_handoffs_stop_without_writing_the_hosts_flag") {
+        return;
+    }
+    for (threads, fail_spawn_at) in [(1, None), (2, Some(0)), (2, Some(2))] {
+        let _seams = seam::Seams {
+            fail_spawn_at,
+            ..Default::default()
+        }
+        .set();
+        let flag = AtomicBool::new(false);
+        let mut tasks = (0..4).map(|task| (1, task));
+        let mut emitted = Vec::new();
+        completion_groups_with_handoff(
+            GroupSchedule::Streaming(threads),
+            &|| flag.load(Ordering::Acquire),
+            |_| tasks.next(),
+            || (),
+            |_, task, stopped, handoff, concurrent| {
+                assert!(!concurrent);
+                assert!(!handoff(task));
+                assert!(stopped());
+                task + 10
+            },
+            |_| 0,
+            |item| {
+                emitted.push(item);
+                ControlFlow::Break(())
+            },
+        );
+        assert_eq!(emitted, [0]);
+        assert!(!flag.load(Ordering::Acquire));
     }
 }
