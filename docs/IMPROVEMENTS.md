@@ -635,6 +635,20 @@ Mechanical, and wide. Do it per crate, bottom up (`ferret-index`,
 `ferret-catalog`, `ferret-crawl`, `ferret-query`, then the host), a commit
 each. Where item 16 introduces an options struct, `stopped` goes in it.
 
+**Done for the library crates (2026-11-15, `5649c90a..e84cefd7`).** All four
+library crates take `stopped`; forwarding twins are gone and survivors lost
+the suffix, except six `_until` functions that collide with an unsuffixed
+sibling of a different contract. Kept on purpose: the cursor
+`checkpoint: &mut impl FnMut` hot path, and `RunOptions` choosing
+`next_geq` or `next_geq_until` by whether a flag is present. Gates 2,170 /
+0 / 11; extended 10 passed.
+
+**Still to do: the host.** Convert `crates/ferret`'s own plumbing, including
+the test-only `RefCell` in `grep/groups/source.rs`. `Catalog::CHECK_EVERY`
+and `DocSet::CHECK_EVERY` are separate constants, both 4096, and the live-set
+engine tests size catalogs from the `DocSet` one; make them one constant or
+tie the tests to the one they exercise.
+
 ### 19. Typed operations in the daemon client
 
 `daemon/client.rs` (760 lines) runs one event loop for every command and
