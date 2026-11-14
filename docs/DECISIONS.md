@@ -8460,6 +8460,30 @@ packing lives; the index is still the most-changed library crate we have.
 Change to A if you want the index usable by another project now, or if
 D60-style index work is finished.
 
+> Dave (2026-11-14, in chat): I don't feel strongly about pulling anything
+> out, but I'm planning to do a Victoria logs like service in Rust so some
+> of that might be worth extracting.
+
+What a VictoriaLogs-like service would plausibly reuse, by how directly
+(my reading, not measured against a design for that service):
+
+- **Directly:** intpack, and the catalog's `packed` columns (a log store is
+  columnar: timestamps, stream ids and field dictionaries are packed
+  integer columns). This strengthens moving `packed` into intpack.
+- **Probably:** `ferret-text`'s tokenizer, and from `ferret-index` the
+  container parts: checksummed immutable segments, the manifest and its
+  crash-safe publication, level merges and pacing.
+- **Probably not as is:** the trigram and term postings. VictoriaLogs
+  screens blocks with per-block Bloom filters over word tokens and has no
+  postings; D68 found no filter layout worth building for desktop search,
+  so no Bloom filter exists here to extract.
+
+So the second consumer is the right trigger for extracting the index: its
+needs decide where the cut goes (whole crate, or only the segment
+container), which cannot be judged before that service has a design.
+B's recommendation stands, with "extract when the log service starts"
+replacing "when churn falls".
+
 ## D144 — Whether the batch host and the example binaries stay
 
 **Status: open.** Raised 2026-11-14 with [IMPROVEMENTS.md](IMPROVEMENTS.md)
