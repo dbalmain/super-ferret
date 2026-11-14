@@ -31,7 +31,7 @@ pub(crate) fn search(
     query(
         &context.index,
         atoms,
-        "search",
+        Op::Search,
         json,
         Options {
             limit,
@@ -44,7 +44,7 @@ pub(crate) fn search(
     .or_else(|| stale_notice(&context.index, now))
 }
 pub(crate) fn find(index: &Path, args: &[OsString], json: bool, now: SystemTime) -> Option<Exit> {
-    query(index, args, "find", json, Options::default(), now, None)
+    query(index, args, Op::Find, json, Options::default(), now, None)
         .or_else(|| stale_notice(index, now))
 }
 
@@ -56,7 +56,7 @@ pub(crate) fn grep(
     query(
         index,
         args,
-        "grep",
+        Op::Grep,
         false,
         Options {
             grep: Some(options),
@@ -119,7 +119,7 @@ pub(crate) fn writer_command(
     query(
         &context.index,
         &args,
-        command,
+        Op::from_name(command)?,
         false,
         Options::default(),
         SystemTime::now(),
@@ -130,7 +130,7 @@ pub(crate) fn daemon_status(context: &Context) -> Exit {
     query(
         &context.index,
         &[],
-        "status",
+        Op::Status,
         false,
         Options::default(),
         SystemTime::now(),
@@ -143,7 +143,7 @@ pub(crate) fn daemon_stats(context: &Context) -> Exit {
     query(
         &context.index,
         &["--stats".into()],
-        "status",
+        Op::Status,
         false,
         Options::default(),
         SystemTime::now(),
@@ -162,7 +162,7 @@ pub(crate) fn daemon_stats_text(context: &Context) -> Exit {
             OsString::from("--stats-text"),
             context.index.as_os_str().to_owned(),
         ],
-        "status",
+        Op::Status,
         false,
         Options {
             text_report: true,
@@ -277,25 +277,39 @@ fn read_payload(
     }
 }
 
-// Each arm collects the client's event, output and failure rules for an
-// operation.
+/// Client event, output and failure rules for each operation.
 #[derive(Clone, Copy)]
 struct OpFacts {
+    /// Use writer connection handling and accept log events.
     writer: bool,
-    query: bool,
+    /// Start a daemon on a miss and negotiate raw output for text requests.
+    starts_daemon: bool,
+    /// Accept rows and track their count and first-output time.
     search_rows: bool,
-    find_frames: bool,
+    /// Write the search query log after the relay finishes.
+    log_search: bool,
+    /// Report end errors in JSON and prefix read errors with the index path.
+    search_end_errors: bool,
+    /// Copy every event frame for JSON find.
+    copy_json_frames: bool,
+    /// Accept and render find diagnostic events.
+    find_diagnostics: bool,
+    /// Ignore errors writing and flushing stderr.
     ignore_stderr_failure: bool,
+    /// Accept the status event as the complete response.
     status_event: bool,
+    /// Prefix end errors with the operation name.
     prefix_end_error: bool,
+    /// Choose the exit for a broken stdout pipe.
     broken_pipe: BrokenPipe,
+    /// Exit for other stdout failures.
     output_error: Exit,
+    /// Exit for transport failures.
     transport_error: Exit,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 enum BrokenPipe {
-    #[default]
     Error,
     Success,
     TextSuccess,
@@ -308,9 +322,12 @@ impl OpFacts {
             output_error: Exit::Error,
             transport_error: Exit::Error,
             writer: false,
-            query: false,
+            starts_daemon: false,
             search_rows: false,
-            find_frames: false,
+            log_search: false,
+            search_end_errors: false,
+            copy_json_frames: false,
+            find_diagnostics: false,
             ignore_stderr_failure: false,
             status_event: false,
             prefix_end_error: false,
@@ -318,21 +335,24 @@ impl OpFacts {
         };
         match op {
             Op::Search => Self {
-                query: true,
+                starts_daemon: true,
                 search_rows: true,
+                log_search: true,
+                search_end_errors: true,
                 broken_pipe: BrokenPipe::SearchRows,
                 ..base
             },
             Op::Find => Self {
-                query: true,
-                find_frames: true,
+                starts_daemon: true,
+                copy_json_frames: true,
+                find_diagnostics: true,
                 prefix_end_error: true,
                 broken_pipe: BrokenPipe::TextSuccess,
                 output_error: Exit::NoMatch,
                 ..base
             },
             Op::Grep => Self {
-                query: true,
+                starts_daemon: true,
                 ignore_stderr_failure: true,
                 prefix_end_error: true,
                 broken_pipe: BrokenPipe::Success,
@@ -351,6 +371,11 @@ impl OpFacts {
             },
         }
     }
+
+    /// Whether the operation accepts stdout and stderr events.
+    fn accepts_parts(self) -> bool {
+        self.starts_daemon || self.writer
+    }
 }
 
 #[derive(Default)]
@@ -364,7 +389,7 @@ struct Options {
 fn query(
     index: &Path,
     args: &[OsString],
-    op: &str,
+    op: Op,
     json: bool,
     options: Options,
     now: SystemTime,
@@ -377,22 +402,21 @@ fn query(
     }
     let index = fs::canonicalize(index).ok()?;
     let endpoint = Endpoint::open(&index).ok()?;
-    let facts = OpFacts::for_op(Op::from_name(op)?);
-    let writer = facts.writer;
+    let facts = OpFacts::for_op(op);
     // Build and validate before connecting: a request the protocol rejects
     // (an argv past its line or element limit) answers in-process, and must
     // neither reach a daemon nor start one.
-    let request = encode(op, facts, args, json, &options, now)?;
+    let request = encode(op, args, json, &options, now)?;
     let Options {
         limit, text_report, ..
     } = options;
     let Connected {
         mut reader,
         raw_output,
-    } = match connect(&endpoint, &index, facts.query, writer) {
+    } = match connect(&endpoint, &index, facts.starts_daemon, facts.writer) {
         Ok(reader) => reader,
         Err(ConnectError::NoOwner(_)) => return None,
-        Err(error) if writer => {
+        Err(error) if facts.writer => {
             cli::error(&format!("writer command: {error}"));
             return Some(Exit::Error);
         }
@@ -401,7 +425,6 @@ fn query(
     let mut tally = Tally::default();
     let result = Relay {
         op,
-        facts,
         json,
         text_report,
         grep_tty,
@@ -420,10 +443,10 @@ fn query(
         Ok(exit) => exit,
         Err(error) => {
             cancel(reader.get_mut());
-            failure_exit(op, facts, json, tally.rows, tally.output_failure, &error)
+            failure_exit(op, json, tally.rows, tally.output_failure, &error)
         }
     };
-    if let Some(context) = context.filter(|_| facts.search_rows) {
+    if let Some(context) = context.filter(|_| facts.log_search) {
         let run = crate::search::Run {
             limit,
             exit: exit as u8,
@@ -470,8 +493,7 @@ struct Tally {
 /// Relays one query's daemon events to stdout and stderr. Dropping it
 /// flushes stdout.
 struct Relay<'a> {
-    op: &'a str,
-    facts: OpFacts,
+    op: Op,
     json: bool,
     /// Print the status event's `report` text instead of its JSON line.
     text_report: bool,
@@ -501,10 +523,10 @@ impl Relay<'_> {
             let value = protocol::parse_object(&self.line).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidData, "invalid daemon event")
             })?;
-            if field_text(&value, "id") != Some(self.op) {
+            if field_text(&value, "id") != Some(self.op.name()) {
                 return Err(io::Error::other("wrong daemon query tag"));
             }
-            if self.facts.find_frames && self.json {
+            if OpFacts::for_op(self.op).copy_json_frames && self.json {
                 self.find_frame(&value)?;
             }
             if let Some(exit) = self.event(reader, value)? {
@@ -543,7 +565,7 @@ impl Relay<'_> {
         reader: &mut BufReader<UnixStream>,
         value: Value,
     ) -> io::Result<Option<Exit>> {
-        let facts = self.facts;
+        let facts = OpFacts::for_op(self.op);
         match field_text(&value, "event") {
             Some("begin") => {}
             Some("log") if facts.writer => {
@@ -563,12 +585,12 @@ impl Relay<'_> {
                 return Ok(Some(Exit::Ok));
             }
             Some("row") if facts.search_rows => self.row(&value)?,
-            Some("stdout" | "stderr") if facts.query || facts.writer => {
+            Some("stdout" | "stderr") if facts.accepts_parts() => {
                 if !self.json {
                     self.part(reader, &value)?;
                 }
             }
-            Some("diagnostic") if facts.find_frames => self.find_diagnostic(&value)?,
+            Some("diagnostic") if facts.find_diagnostics => self.find_diagnostic(&value)?,
             Some("end") => return self.end(value).map(Some),
             _ => return Err(io::Error::other("unexpected daemon event")),
         }
@@ -612,7 +634,7 @@ impl Relay<'_> {
             // and a long path splits across parts. `end.rows` is the count.
             // A broken pipe arrives before that event, so the first payload
             // still counts as a match.
-            if self.facts.search_rows && !empty {
+            if OpFacts::for_op(self.op).search_rows && !empty {
                 if self.tally.rows == 0 {
                     self.tally.rows = 1;
                 }
@@ -633,7 +655,7 @@ impl Relay<'_> {
             }
         } else {
             self.flush()?;
-            if self.facts.ignore_stderr_failure {
+            if OpFacts::for_op(self.op).ignore_stderr_failure {
                 // Local grep diagnostics ignore a closed stderr.
                 let _ = self
                     .err
@@ -675,8 +697,8 @@ impl Relay<'_> {
     }
 
     fn end(&mut self, value: Value) -> io::Result<Exit> {
-        let op = self.op;
-        let facts = self.facts;
+        let op = self.op.name();
+        let facts = OpFacts::for_op(self.op);
         self.flush()?;
         if facts.search_rows
             && let Some(reported) = field_number(&value, "rows")
@@ -687,11 +709,11 @@ impl Relay<'_> {
             field_number(&value, "exit")
                 .ok_or_else(|| io::Error::other("missing native status"))?,
         )?;
-        if (facts.search_rows || !self.json)
+        if (facts.search_end_errors || !self.json)
             && let Some(error) = field_text(&value, "error")
         {
             let message = field_text(&value, "message").unwrap_or(error);
-            if facts.search_rows
+            if facts.search_end_errors
                 && matches!(value.field("read_error"), Some(Value::Bool(true)))
                 && let Some(context) = self.context
             {
@@ -710,8 +732,7 @@ impl Relay<'_> {
 /// The request line for `op`, or `None` when the protocol would reject it
 /// or the cwd or clock cannot be read.
 fn encode(
-    op: &str,
-    facts: OpFacts,
+    op: Op,
     args: &[OsString],
     json: bool,
     options: &Options,
@@ -721,8 +742,8 @@ fn encode(
     let mut request = Vec::new();
     let mut object = Object::new(&mut request);
     object
-        .str("id", op)
-        .str("op", op)
+        .str("id", op.name())
+        .str("op", op.name())
         .byte_strings("args", args.iter().map(|s| s.as_bytes()))
         .opt_int("limit", options.limit)
         .int(
@@ -736,7 +757,9 @@ fn encode(
             .scan_uncovered
             .then_some(b"scan-uncovered".as_slice())
             .into_iter()
-            .chain((facts.query && !json).then_some(b"raw-output-v1".as_slice())),
+            .chain(
+                (OpFacts::for_op(op).starts_daemon && !json).then_some(b"raw-output-v1".as_slice()),
+            ),
     );
     if let Some(grep) = &options.grep {
         grep.encode(&mut object);
@@ -749,24 +772,19 @@ fn encode(
 
 /// The exit for a query that failed after connecting, having reported it:
 /// a closed stdout ends quietly where the local command would.
-fn failure_exit(
-    op: &str,
-    facts: OpFacts,
-    json: bool,
-    rows: u64,
-    output_failure: bool,
-    error: &io::Error,
-) -> Exit {
+fn failure_exit(op: Op, json: bool, rows: u64, output_failure: bool, error: &io::Error) -> Exit {
+    let facts = OpFacts::for_op(op);
     if output_failure {
         if error.kind() == io::ErrorKind::BrokenPipe {
             match facts.broken_pipe {
                 BrokenPipe::Success => return Exit::Ok,
                 BrokenPipe::TextSuccess if !json => return Exit::Ok,
                 BrokenPipe::SearchRows => return if rows > 0 { Exit::Ok } else { Exit::NoMatch },
+                // TextSuccess reaches this arm for JSON find.
                 BrokenPipe::Error | BrokenPipe::TextSuccess => {}
             }
         }
-        cli::error(&format!("{op}: writing stdout: {error}"));
+        cli::error(&format!("{}: writing stdout: {error}", op.name()));
         facts.output_error
     } else {
         cli::error(&format!("daemon transport failure: {error}"));

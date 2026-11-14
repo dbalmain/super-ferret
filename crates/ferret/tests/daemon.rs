@@ -1497,6 +1497,44 @@ fn closed_pipe() -> Stdio {
     Stdio::from(writer)
 }
 
+// The relay must match in-process output failures, including errors on flush.
+#[test]
+fn daemon_output_failures_match_in_process() {
+    let tree = Tree::new();
+    tree.start(&[]);
+    for (args, full) in [
+        (&["grep", "fn", "src"][..], false),
+        (&["grep", "fn", "src"][..], true),
+        (&["--json", "find", "src"][..], false),
+    ] {
+        let run = |local| {
+            let mut command = tree.command(args);
+            if local {
+                command.env("FERRET_NO_DAEMON", "1");
+            }
+            let stdout = if full {
+                Stdio::from(
+                    fs::OpenOptions::new()
+                        .write(true)
+                        .open("/dev/full")
+                        .unwrap(),
+                )
+            } else {
+                closed_pipe()
+            };
+            command.stdout(stdout).output().unwrap()
+        };
+        let local = run(true);
+        let remote = run(false);
+        assert_eq!(
+            remote.status.code(),
+            local.status.code(),
+            "{args:?}, full={full}: {remote:?} {local:?}"
+        );
+        assert_eq!(remote.stderr, local.stderr, "{args:?}, full={full}");
+    }
+}
+
 // A plain find the daemon answers ends quietly when its reader goes away,
 // as the in-process find does (D94).
 #[test]

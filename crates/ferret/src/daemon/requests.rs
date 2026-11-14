@@ -422,35 +422,26 @@ fn serve_report(
     } else {
         None
     };
-    emit_to(
-        destination,
-        &request.id,
-        if request.op == Op::Status {
-            "status"
-        } else {
-            "reload"
-        },
-        |o| {
-            generation(o, Some(session.generation()));
-            o.int("engine_opens", Engine::open_count())
-                .int("bytes", session.resident_bytes());
-            writer::fields(host, o);
-            let (held, running) = host.permits.snapshot();
-            o.int("worker_budget", host.permits.budget() as u64)
-                .int("worker_permits", held as u64)
-                .integers("worker_grants", running.into_iter().map(|n| n as u64));
-            crate::status::resources(o);
-            crate::status::catalog_fields(o, session);
-            let engine = lock(&host.engine);
-            if let Loaded::Ready(engine) = &*engine {
-                o.integers("pinned_internal_epochs", engine.pinned_epochs());
-            }
-            if request.args == [b"--stats".to_vec()] {
-                crate::stats::json_fields(o, session);
-            }
-            if let Some(report) = &report {
-                o.str("report", report);
-            }
-        },
-    )
+    emit_to(destination, &request.id, request.op.name(), |o| {
+        generation(o, Some(session.generation()));
+        o.int("engine_opens", Engine::open_count())
+            .int("bytes", session.resident_bytes());
+        writer::fields(host, o);
+        let (held, running) = host.permits.snapshot();
+        o.int("worker_budget", host.permits.budget() as u64)
+            .int("worker_permits", held as u64)
+            .integers("worker_grants", running.into_iter().map(|n| n as u64));
+        crate::status::resources(o);
+        crate::status::catalog_fields(o, session);
+        let engine = lock(&host.engine);
+        if let Loaded::Ready(engine) = &*engine {
+            o.integers("pinned_internal_epochs", engine.pinned_epochs());
+        }
+        if request.args == [b"--stats".to_vec()] {
+            crate::stats::json_fields(o, session);
+        }
+        if let Some(report) = &report {
+            o.str("report", report);
+        }
+    })
 }

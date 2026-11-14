@@ -130,6 +130,19 @@ pub(crate) enum Op {
 }
 
 impl Op {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Search => "search",
+            Self::Find => "find",
+            Self::Grep => "grep",
+            Self::Status => "status",
+            Self::Reload => "reload",
+            Self::Index => "index",
+            Self::IndexRebuild => "index-rebuild",
+            Self::RootsRemove => "roots-remove",
+        }
+    }
+
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         match name {
             "search" => Some(Op::Search),
