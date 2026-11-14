@@ -75,7 +75,7 @@ Predecessors, carried forward where still open:
 | D57 | Socket codec: shared JSON lines or binary framing                      | answered       | A: one tagged JSONL codec for batch and the socket; measure before considering binary                                           |
 | D58 | Batch input: serde_json or a hand-written reader                       | answered       | B: hand-written request reader with a fuzz target and round-trip property test                                                  |
 | D59 | How intpack enters the workspace                                       | answered       | A: git dependency pinned by rev; vendor only for project-specific changes; crates.io later                                      |
-| D60 | Reactivate a dead DocId when its content returns                       | answered       | A′: revive by content hash under bounded dormant permissions; merges revoke before pinning liveness; no git       |
+| D60 | Reactivate a dead DocId when its content returns                       | answered       | A′: revive by content hash under bounded dormant permissions; merges revoke before pinning liveness; no git                     |
 | D61 | Term frequencies in S2's postings                                      | answered       | B: doc ids only for now; frequencies arrive with ranking, by reindex                                                            |
 | D62 | `ferret search` syntax for content and booleans                        | answered       | A: `text:` atoms; find-style `OR`, `NOT`, `(` `)`; side survey of query languages done; `ferret grep` follows ripgrep (D72–D75) |
 | D63 | Tokenize in a follow pass, or in the crawl's hashing read              | answered       | A: the index follows the catalog in DocId order; D60's experiment found git does not remove the re-hash in a way that matters   |
@@ -182,11 +182,11 @@ than as a stop-gap scanner.
 **Question:** In `document → hash → inode(s) → name → dir inode → … → root`,
 what is the primary key of a document, and what follows from it?
 
-| Option                                                                                                                                                                        | Costs                                                                                                                                                                                                                                                                                                                                                                   | Buys                                                                                                                                                                                                                                                                                                                              |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Option                                                                                                                                                                        | Costs                                                                                                                                                                                                                                                                                                                                                                  | Buys                                                                                                                                                                                                                                                                                                                              |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A. Content-addressed: doc id ← (content hash, extractor version, tokenizer version). `(dev, ino) → doc`. `(parent ino, name) → child ino`. Paths resolved by walking parents. | Every indexed file is hashed in full (it is being read in full to tokenize, so the marginal cost is the hash). A result is a (doc, path) pair, not a path: a doc with three names is three results. Metadata predicates (`ext:`, `path:`, `mtime:`) live on the inode/name, not the doc, so composing them with term postings needs a doc↔inode mapping at query time. | Rename or move of a file or a whole directory is one row update; a cross-filesystem move (copy + delete) reuses the doc. Duplicate content is indexed once. A changed tokenizer is a reindex keyed by version, not a migration. Inode reuse (a new file landing on a recycled number) is detected by hash mismatch, not by trust. |
-| B. Inode-addressed: doc id ← `(dev, ino)`; hash kept only to skip re-tokenizing unchanged content                                                                             | A duplicate file is indexed twice. Cross-filesystem moves reindex. Inode reuse after delete is a correctness hazard: `(dev, ino)` alone is not an identity on Linux — it needs `ctime` or a generation number alongside.                                                                                                                                                | Simpler results: one doc, one path. Simpler query-time composition.                                                                                                                                                                                                                                                               |
-| C. Path-addressed                                                                                                                                                             | Every rename is a reindex — the thing the chain exists to avoid.                                                                                                                                                                                                                                                                                                        | Nothing.                                                                                                                                                                                                                                                                                                                          |
+| B. Inode-addressed: doc id ← `(dev, ino)`; hash kept only to skip re-tokenizing unchanged content                                                                             | A duplicate file is indexed twice. Cross-filesystem moves reindex. Inode reuse after delete is a correctness hazard: `(dev, ino)` alone is not an identity on Linux — it needs `ctime` or a generation number alongside.                                                                                                                                               | Simpler results: one doc, one path. Simpler query-time composition.                                                                                                                                                                                                                                                               |
+| C. Path-addressed                                                                                                                                                             | Every rename is a reindex — the thing the chain exists to avoid.                                                                                                                                                                                                                                                                                                       | Nothing.                                                                                                                                                                                                                                                                                                                          |
 
 **Recommendation:** A, with two things stated now because they shape the index:
 (1) the query engine's unit of result is `(doc, name)`, and metadata filters are
@@ -1450,16 +1450,16 @@ repeated identical denials publish no generation. Other typed coverage faults
 now follow M5's checked subtree retention (or block without a valid anchor),
 including EACCES from an ignore-file read.
 
-**Amendment (2026-10-25, stale work trees):** a `.git` file whose gitdir, or
-the directory its `commondir` names, does not exist (`ENOENT`) is a known
-state, not a coverage fault: the repository was moved or pruned, as after
-removing a main checkout whose worktrees stayed behind. The directory is still
-a work tree for `.gitignore`, contributes no exclude rules and records no work
-tree, which is what rg does with no error. Three stale worktrees under `~/w`
-had kept a 74 GB root from ever publishing. Every other gitdir failure (EACCES,
-EIO, a path through a file, an unreadable or empty `commondir`) still faults:
-those leave exclude rules unknown, not absent. The crawl already registers the
-missing path as a policy input, so the gitdir reappearing refreshes the root.
+**Amendment (2026-10-25, stale work trees):** a `.git` file whose gitdir, or the
+directory its `commondir` names, does not exist (`ENOENT`) is a known state, not
+a coverage fault: the repository was moved or pruned, as after removing a main
+checkout whose worktrees stayed behind. The directory is still a work tree for
+`.gitignore`, contributes no exclude rules and records no work tree, which is
+what rg does with no error. Three stale worktrees under `~/w` had kept a 74 GB
+root from ever publishing. Every other gitdir failure (EACCES, EIO, a path
+through a file, an unreadable or empty `commondir`) still faults: those leave
+exclude rules unknown, not absent. The crawl already registers the missing path
+as a policy input, so the gitdir reappearing refreshes the root.
 
 ## D27 — `InoId` and `NameId`: stable, or renumbered each snapshot
 
@@ -3524,74 +3524,70 @@ dominate.
 
 ### A′ design (2026-11-06)
 
-**Status: answered, A′ (Dave, 2026-11-06: "Why not do A′? It doesn't seem
-like it would be a big cost").** Designed in a two-round conversation with
-Astra. Its first round proposed exact per-segment membership files, a forced
-index rebuild and optimistic merge commits; the second withdrew all three in
-favour of the shape below. The cost of A′ is a merge-ordering protocol, not
-runtime: the catalog keeps 16 B of hash plus a DocId per dormant document,
-under a cap.
+**Status: answered, A′ (Dave, 2026-11-06: "Why not do A′? It doesn't seem like
+it would be a big cost").** Designed in a two-round conversation with Astra. Its
+first round proposed exact per-segment membership files, a forced index rebuild
+and optimistic merge commits; the second withdrew all three in favour of the
+shape below. The cost of A′ is a merge-ordering protocol, not runtime: the
+catalog keeps 16 B of hash plus a DocId per dormant document, under a cap.
 
-**Rule.** A dead DocId may become live again only by consuming a dormant
-row, and a dormant row is a permission granted once and revoked explicitly:
+**Rule.** A dead DocId may become live again only by consuming a dormant row,
+and a dormant row is a permission granted once and revoked explicitly:
 
-1. **Dormancy.** When a catalog commit removes a document's last reference,
-   the host, holding the writer gate, makes it dormant only if the selected
+1. **Dormancy.** When a catalog commit removes a document's last reference, the
+   host, holding the writer gate, makes it dormant only if the selected
    compatible content view covers it: `id < frontier` and not unreadable.
-   Otherwise it is forgotten, as under B. Permission is never inferred later
-   for an already-dead id.
+   Otherwise it is forgotten, as under B. Permission is never inferred later for
+   an already-dead id.
 2. **Revival.** A returning hash takes a live match first, then the highest
-   dormant id with that hash. The row is consumed, the id is live with
-   positive references, and `next_doc` does not move. The catalog keeps at
-   most one dormant row per hash and at most 1,000,000 rows, evicting the
-   lowest ids first. `docs()` stays live-only.
+   dormant id with that hash. The row is consumed, the id is live with positive
+   references, and `next_doc` does not move. The catalog keeps at most one
+   dormant row per hash and at most 1,000,000 rows, evicting the lowest ids
+   first. `docs()` stays live-only.
 3. **Merges revoke before they pin.** Every merge (size tier, dead fraction,
-   forced, all-dead) takes writer then content, selects its exact inputs
-   against current liveness, durably forgets the dormant ids in their
-   ranges, pins that catalog view, and releases the writer while keeping
-   content to the end. It must not reuse the daemon's earlier admission
-   pin: a revival between admission and setup would then be purged. A
-   merge that omits an id therefore always pinned it dead after its
-   permission was gone.
+   forced, all-dead) takes writer then content, selects its exact inputs against
+   current liveness, durably forgets the dormant ids in their ranges, pins that
+   catalog view, and releases the writer while keeping content to the end. It
+   must not reuse the daemon's earlier admission pin: a revival between
+   admission and setup would then be purged. A merge that omits an id therefore
+   always pinned it dead after its permission was gone.
 4. **Reset and startup** clear dormant rows durably before any follow or
    revival: on reset, on a version mismatch, and when an unusable index was
    replaced with an empty one.
-5. **Invariant.** For the writer's compatible catalog and index, live ids
-   below frontier are fully indexed except those marked unreadable. That is
-   B's invariant with liveness now able to toggle for permitted ids only.
-   `alive()` and the dead-fraction arithmetic are unchanged. A cached
-   dead-fraction selection is re-checked at setup, since a revival can
-   bring a segment back under 25%.
-6. **Formats.** The catalog and log gain a dormant table and its
-   transitions, migrated with incarnation, live ids and `next_doc`
-   preserved and the table empty. Index formats do not change, legacy
-   segments are reused, and no crate edge changes. DESIGN's ownership prose
-   names the host-mediated flow: the host grants and revokes permissions
-   from index coverage; the catalog stores identities, never postings.
+5. **Invariant.** For the writer's compatible catalog and index, live ids below
+   frontier are fully indexed except those marked unreadable. That is B's
+   invariant with liveness now able to toggle for permitted ids only. `alive()`
+   and the dead-fraction arithmetic are unchanged. A cached dead-fraction
+   selection is re-checked at setup, since a revival can bring a segment back
+   under 25%.
+6. **Formats.** The catalog and log gain a dormant table and its transitions,
+   migrated with incarnation, live ids and `next_doc` preserved and the table
+   empty. Index formats do not change, legacy segments are reused, and no crate
+   edge changes. DESIGN's ownership prose names the host-mediated flow: the host
+   grants and revokes permissions from index coverage; the catalog stores
+   identities, never postings.
 
 **Found on the way, a bug under B.** A query-only open (`ferret search`,
 `ferret grep`, batch open and reload) read the catalog and then the content
-index with no bracket. A deterministic hook reproduced the silent miss:
-a death and merge purge between the reads left an old catalog's live id
-neither in postings nor in `uncovered`. The shared paired opener now pins
-immutable content descriptors before reading the catalog, then checks
-incarnation, tokenizer versions and high water against that later catalog.
-Under A′ a purged id cannot revive, and new ids are uncovered, so an older
-compatible index is safe with a later catalog. The first fix's generation
-re-check rejected even chmod and compaction during the full catalog load;
-index-first needs no such rejection or retry. Batch replacement acquires
-its safe pair before replacing the engine; an unchanged reload may reuse
-its catalog if a manifest read after the index pin confirms its generation.
-Name-only opens stay catalog-only. Each fresh paired open reads one index
-and one catalog, with no extra generation read, full catalog reload, writer
-lock, daemon round trip or format change. The existing three-attempt index
-open bound remains. Missing or incompatible indexes use the ordinary
-uncovered scan or explicit search refusal; benign catalog writes keep
-indexed execution. Diagnostic readers in `ferret-bench` also pin every
-measured, term-control and comparison index before one catalog load, then
-check compatibility. Historical compatible controls remain valid. Later
-segment adapters duplicate pinned descriptors instead of reopening retired
-names.
+index with no bracket. A deterministic hook reproduced the silent miss: a death
+and merge purge between the reads left an old catalog's live id neither in
+postings nor in `uncovered`. The shared paired opener now pins immutable content
+descriptors before reading the catalog, then checks incarnation, tokenizer
+versions and high water against that later catalog. Under A′ a purged id cannot
+revive, and new ids are uncovered, so an older compatible index is safe with a
+later catalog. The first fix's generation re-check rejected even chmod and
+compaction during the full catalog load; index-first needs no such rejection or
+retry. Batch replacement acquires its safe pair before replacing the engine; an
+unchanged reload may reuse its catalog if a manifest read after the index pin
+confirms its generation. Name-only opens stay catalog-only. Each fresh paired
+open reads one index and one catalog, with no extra generation read, full
+catalog reload, writer lock, daemon round trip or format change. The existing
+three-attempt index open bound remains. Missing or incompatible indexes use the
+ordinary uncovered scan or explicit search refusal; benign catalog writes keep
+indexed execution. Diagnostic readers in `ferret-bench` also pin every measured,
+term-control and comparison index before one catalog load, then check
+compatibility. Historical compatible controls remain valid. Later segment
+adapters duplicate pinned descriptors instead of reopening retired names.
 
 The round-table transcripts are in `.ai/d60/` (local).
 
@@ -4431,9 +4427,9 @@ does the query refuse, at what threshold, and through which flag?
 
 Semantics under any option:
 
-- **case-sensitive by default** (A2, answered 2026-10-11), with `(?i)`
-  for Unicode case folding; `case:grep:` is accepted as a no-op to preserve
-  existing queries. `text:` and `re:` keep folding by default;
+- **case-sensitive by default** (A2, answered 2026-10-11), with `(?i)` for
+  Unicode case folding; `case:grep:` is accepted as a no-op to preserve existing
+  queries. `text:` and `re:` keep folding by default;
 - **multi-line:** `^` and `$` match at line boundaries, as grep users expect,
   and `(?-m)` restores whole-document anchors;
 - `.` does not match `\n`, the `regex` default.
@@ -4854,232 +4850,230 @@ never freshness or binary as a substitute cause.
 
 ## D76 — Rare-literal regex screens: word 4+5, the term screen, or nothing
 
-**Status: C chosen and built (2026-10-13, branch `wt/par-verify`); a
-follow-up question is open below.** Measured in [SCREENS.md](SCREENS.md) on the D65C corpus
-(3.98 GB, 112,376 readable documents, 250 case-insensitive regexes). Times
-are median ms, cold / warm; `rg` is the full scan on 32 threads.
+**Status: C chosen and built (2026-10-13, branch `wt/par-verify`); a follow-up
+question is open below.** Measured in [SCREENS.md](SCREENS.md) on the D65C
+corpus (3.98 GB, 112,376 readable documents, 250 case-insensitive regexes).
+Times are median ms, cold / warm; `rg` is the full scan on 32 threads.
 
-**Question:** Should regex search get a second screen for rare literals
-— the 1.5 GiB word 4+5 index, or a term-index screen — or neither?
+**Question:** Should regex search get a second screen for rare literals — the
+1.5 GiB word 4+5 index, or a term-index screen — or neither?
 
-| Class | rg | trigrams | word 4+5 | term screen (sound) |
-| --- | ---: | ---: | ---: | ---: |
-| rare literal | 5,182 / 168 | 2,966 / 249 | 9.9 / 0.56 | 75 / 57 |
-| identifier | 6,135 / 172 | 6,356 / 501 | 4,544 / 402 | 7,211 / 595 |
-| alternation | 5,226 / 179 | 8,272 / 542 | 5,485 / 302 | 6,347 / 428 |
-| code | 5,142 / 169 | 11,137 / 5,316 | 5,638 / 2,552 | 6,594 / 3,012 |
+| Class        |          rg |       trigrams |      word 4+5 | term screen (sound) |
+| ------------ | ----------: | -------------: | ------------: | ------------------: |
+| rare literal | 5,182 / 168 |    2,966 / 249 |    9.9 / 0.56 |             75 / 57 |
+| identifier   | 6,135 / 172 |    6,356 / 501 |   4,544 / 402 |         7,211 / 595 |
+| alternation  | 5,226 / 179 |    8,272 / 542 |   5,485 / 302 |         6,347 / 428 |
+| code         | 5,142 / 169 | 11,137 / 5,316 | 5,638 / 2,552 |       6,594 / 3,012 |
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Opt-in word 4+5 index | 1,533 MiB beside 286 MB of trigrams (38% of corpus bytes); 884 CPU s to build; a second extractor kept in step with follow and merge. | Rare literals 526× faster than a cold scan and 298× warm; sub-ms warm. Other classes 0.07–1.35× a scan, so no help there. |
-| B. Term screen with a flat dictionary and a residue store | About 484 MB new (154 MB flat dictionary, 330 MB of lost whole runs); every regex with a literal scans both (56 ms warm, linear in residue); new writer paths for both in follow and merge; substring lookups in the planner. | The same rare-literal volume as A (8.9 vs 9.3 MB median), sound in both cases; 69× a cold scan, 2.9× warm. Reuses the term index; a third of A's bytes. |
-| C. Neither; parallelise verification first | No new index. Rare literals stay at trigram speed (1.7× a cold scan, slower than a warm one) until verification is threaded. | Verification is single-threaded today and is most of every class's time; threading it is the lever for all five classes (estimate: near a warm scan), and it composes with A or B later. |
+| Option                                                    | Costs                                                                                                                                                                                                                         | Buys                                                                                                                                                                                     |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Opt-in word 4+5 index                                  | 1,533 MiB beside 286 MB of trigrams (38% of corpus bytes); 884 CPU s to build; a second extractor kept in step with follow and merge.                                                                                         | Rare literals 526× faster than a cold scan and 298× warm; sub-ms warm. Other classes 0.07–1.35× a scan, so no help there.                                                                |
+| B. Term screen with a flat dictionary and a residue store | About 484 MB new (154 MB flat dictionary, 330 MB of lost whole runs); every regex with a literal scans both (56 ms warm, linear in residue); new writer paths for both in follow and merge; substring lookups in the planner. | The same rare-literal volume as A (8.9 vs 9.3 MB median), sound in both cases; 69× a cold scan, 2.9× warm. Reuses the term index; a third of A's bytes.                                  |
+| C. Neither; parallelise verification first                | No new index. Rare literals stay at trigram speed (1.7× a cold scan, slower than a warm one) until verification is threaded.                                                                                                  | Verification is single-threaded today and is most of every class's time; threading it is the lever for all five classes (estimate: near a warm scan), and it composes with A or B later. |
 
 Rejected on the numbers: the term screen as briefed (no unit is safe under
 case-insensitive search; 7/50 rare literals case-sensitive), the term screen
-with a blanket fallback (65% of corpus bytes admitted; slower than
-trigrams), and hashed 4/5-grams at 15–17 bits (180–400 MB for at most 1.5×).
+with a blanket fallback (65% of corpus bytes admitted; slower than trigrams),
+and hashed 4/5-grams at 15–17 bits (180–400 MB for at most 1.5×).
 
-**Recommendation: C now, then B if rare literals still matter.** Four classes
-of five are bound by single-threaded verification of 1.4–3.6 GB, and no
-screen here moves their volume more than about 2×. For rare literals B
-reaches A's volume at a third of the bytes and is already 69× a cold scan;
-A's 56 ms warm saving buys little against a 170 ms scan.
+**Recommendation: C now, then B if rare literals still matter.** Four classes of
+five are bound by single-threaded verification of 1.4–3.6 GB, and no screen here
+moves their volume more than about 2×. For rare literals B reaches A's volume at
+a third of the bytes and is already 69× a cold scan; A's 56 ms warm saving buys
+little against a 170 ms scan.
 
 **Fact that would change it:** agent traces showing rare literals are a large
-share of grep time *and* warm latency below ~10 ms matters for them; then A,
-since only A is sub-ms warm. If the residue store would grow with blob
-content past roughly the size of A's index, also A.
+share of grep time _and_ warm latency below ~10 ms matters for them; then A,
+since only A is sub-ms warm. If the residue store would grow with blob content
+past roughly the size of A's index, also A.
 
 ### Update 2026-10-13: C built and measured
 
-Content verification now runs on a pool of threads. `FERRET_SEARCH_THREADS`
-sets the count, which defaults to every core (every core up to 16 since
-D77). For files that do not change
-during the query, and without cancellation, output is byte-identical at any
-thread count, and tests compare 1 thread against N. Workers reserve at most
-64 MiB of documents at once, by catalogued size, plus 1 MiB of kept buffer
-each; files that grew since indexing hold more than they reserved, and the
-calling thread's buffer sits outside the budget. The one order that changes is
-that a document can be read up to 64 rows per thread (since the scan
-work, up to 16 batches of up to 256 positions per thread) before its
-predecessors are emitted, so a result callback that changes a later file
-may not change that file's row
+Content verification now runs on a pool of threads. `FERRET_SEARCH_THREADS` sets
+the count, which defaults to every core (every core up to 16 since D77). For
+files that do not change during the query, and without cancellation, output is
+byte-identical at any thread count, and tests compare 1 thread against N.
+Workers reserve at most 64 MiB of documents at once, by catalogued size, plus 1
+MiB of kept buffer each; files that grew since indexing hold more than they
+reserved, and the calling thread's buffer sits outside the budget. The one order
+that changes is that a document can be read up to 64 rows per thread (since the
+scan work, up to 16 batches of up to 256 positions per thread) before its
+predecessors are emitted, so a result callback that changes a later file may not
+change that file's row
 ([SCREENS.md § Parallel verification](SCREENS.md#parallel-verification)).
 
 Measured through the product path in
 [SCREENS.md § Parallel verification](SCREENS.md#parallel-verification):
 
-| Class | rg cold / warm | trigrams, 1 thread | trigrams, 32 threads | best warm (threads) |
-| --- | ---: | ---: | ---: | ---: |
-| rare literal | 5,182 / 168 | 3,119 / 250 | 900 / 72 | 47 (8) |
-| identifier | 6,135 / 172 | 6,848 / 514 | 1,738 / 128 | 93 (16) |
-| alternation | 5,226 / 179 | 8,617 / 606 | 2,061 / 165 | 143 (16) |
-| broad | 5,208 / 172 | 11,160 / 965 | 2,778 / 349 | 275 (8) |
-| code | 5,142 / 169 | 11,395 / 5,340 | 1,690 / 240 | 240 (32) |
+| Class        | rg cold / warm | trigrams, 1 thread | trigrams, 32 threads | best warm (threads) |
+| ------------ | -------------: | -----------------: | -------------------: | ------------------: |
+| rare literal |    5,182 / 168 |        3,119 / 250 |             900 / 72 |              47 (8) |
+| identifier   |    6,135 / 172 |        6,848 / 514 |          1,738 / 128 |             93 (16) |
+| alternation  |    5,226 / 179 |        8,617 / 606 |          2,061 / 165 |            143 (16) |
+| broad        |    5,208 / 172 |       11,160 / 965 |          2,778 / 349 |             275 (8) |
+| code         |    5,142 / 169 |     11,395 / 5,340 |          1,690 / 240 |            240 (32) |
 
-Cold, every class now beats a scan by 1.9–5.8×, because the reads are
-bound by the device at about 1.7 GB/s, twice `rg`'s rate. Warm, rare
-literals, identifiers and alternations beat it by 1.25–3.6×. Broad and code
-do not.
+Cold, every class now beats a scan by 1.9–5.8×, because the reads are bound by
+the device at about 1.7 GB/s, twice `rg`'s rate. Warm, rare literals,
+identifiers and alternations beat it by 1.25–3.6×. Broad and code do not.
 
 Warm stops scaling at 8–16 threads, for a different reason on each class:
 
 - Memory-bound classes are limited by copying out of the page cache.
-- Broad is limited by the calling thread's per-row work: 181 of 258 ms at
-  8 threads.
+- Broad is limited by the calling thread's per-row work: 181 of 258 ms at 8
+  threads.
 - Code is limited by the regex itself.
 
-Threading also changes option B's case. B's term screen measured 57 ms warm
-on rare literals, and threaded trigrams now take 47–72 ms. B still wins
-cold, 75 ms against 900.
+Threading also changes option B's case. B's term screen measured 57 ms warm on
+rare literals, and threaded trigrams now take 47–72 ms. B still wins cold, 75 ms
+against 900.
 
-**Question:** What should come next for regex latency: A, B, or more
-product work on the verifier?
+**Question:** What should come next for regex latency: A, B, or more product
+work on the verifier?
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Opt-in word 4+5 index | As above: 1,533 MiB and a second extractor. | Rare literals 9.9 / 0.56 ms: 91× threaded trigrams cold, 84× warm. Nothing on other classes. |
-| B. Term screen and residue store | As above: about 484 MB and two new writer paths. | Rare literals 12× faster cold (75 against 900 ms). Warm is now no better than threaded trigrams. |
+| Option                                                                 | Costs                                                                                                                                                                                                  | Buys                                                                                                                                                                                         |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Opt-in word 4+5 index                                               | As above: 1,533 MiB and a second extractor.                                                                                                                                                            | Rare literals 9.9 / 0.56 ms: 91× threaded trigrams cold, 84× warm. Nothing on other classes.                                                                                                 |
+| B. Term screen and residue store                                       | As above: about 484 MB and two new writer paths.                                                                                                                                                       | Rare literals 12× faster cold (75 against 900 ms). Warm is now no better than threaded trigrams.                                                                                             |
 | D. Take per-row work off the calling thread, and read without the copy | No index bytes. Moving residual evaluation and path building to workers touches the ordered window just built; `mmap` brings unsafe or a crate, and fault handling for a file truncated during a read. | Broad's serial ~180 ms, and the memory-bound classes' copy. These are estimates: broad could move toward 100–150 ms warm, and the light classes might gain 20–40%. Nothing here is measured. |
 
-**Recommendation: D, then decide A or B on cold traces.** Every class pays
-the caller and the copy, while A and B help only rare literals, which are
-already 3.6× faster than a warm scan. D is the lever that could take broad
-past a scan.
+**Recommendation: D, then decide A or B on cold traces.** Every class pays the
+caller and the copy, while A and B help only rare literals, which are already
+3.6× faster than a warm scan. D is the lever that could take broad past a scan.
 
-**Fact that would change it:** if agents' rare-literal searches commonly
-run cold, for example as the first search after a boot or after memory
-pressure, then B, or A at its size, buys 12–90× cold that no amount of
-threading reaches.
+**Fact that would change it:** if agents' rare-literal searches commonly run
+cold, for example as the first search after a boot or after memory pressure,
+then B, or A at its size, buys 12–90× cold that no amount of threading reaches.
 
 ### D76 addendum — a suffix array or an FM-index
 
-**Status: answered C without its second screen, 2026-11-07: build neither.**
-No suffix array, no FM-index, and no word 4+5 or term screen for rare
-literals until real-world data, such as agents' traces or cold searches,
-shows they would be worth it.
+**Status: answered C without its second screen, 2026-11-07: build neither.** No
+suffix array, no FM-index, and no word 4+5 or term screen for rare literals
+until real-world data, such as agents' traces or cold searches, shows they would
+be worth it.
 
-> Dave (2026-11-07, in chat): I think build neither. C looks like it
-> recommends adding word 4+5. I don't think we want to build that just yet
-> until we have more real-life data saying it would be worth it.
+> Dave (2026-11-07, in chat): I think build neither. C looks like it recommends
+> adding word 4+5. I don't think we want to build that just yet until we have
+> more real-life data saying it would be worth it.
 
-Measured in [FMINDEX.md](FMINDEX.md) on the same
-population. Verification ran on 16 threads, the count used for threaded
-trigrams from `wt/par-verify` (D76 C, cited, not re-run). Times are median
-ms, cold / warm. The SA is per 1 GB segment, ASCII-folded, with lines
-verified around each hit.
+Measured in [FMINDEX.md](FMINDEX.md) on the same population. Verification ran on
+16 threads, the count used for threaded trigrams from `wt/par-verify` (D76 C,
+cited, not re-run). Times are median ms, cold / warm. The SA is per 1 GB
+segment, ASCII-folded, with lines verified around each hit.
 
 **Question:** Does a suffix array or an FM-index beat word 4+5 and threaded
 trigrams by enough to justify its size and merge cost?
 
-| Class | Threaded trigrams | Word 4+5 | Suffix array | FM-index s=32 |
-| --- | ---: | ---: | ---: | ---: |
-| rare literal | 900–930 / 49.5 | 9.9 / 0.56 | 57.9 / 0.82 | 70.5 / 1.16 |
-| identifier | 1,738–1,845 / 92.8 | 4,544 / 402 | 1,447 / 114 | est. ≥ 620 warm |
-| alternation | 2,061–2,356 / 142.9 | 5,485 / 302 | 878 / 53.3 | est. 438 warm |
-| broad | 2,778–3,532 / 301.7 | 11,164 / 880 | 2,949 / 225 | est. 13,276 warm |
-| code | 1,690–2,195 / 359.2 | 5,638 / 2,552 | 568 / 92.4 | est. ≥ 185 warm |
-| bytes | 286 MB | +1,607 MB | +19,894 MB (5.0× corpus) | +3,896 MB (0.98×) |
+| Class        |   Threaded trigrams |      Word 4+5 |             Suffix array |     FM-index s=32 |
+| ------------ | ------------------: | ------------: | -----------------------: | ----------------: |
+| rare literal |      900–930 / 49.5 |    9.9 / 0.56 |              57.9 / 0.82 |       70.5 / 1.16 |
+| identifier   |  1,738–1,845 / 92.8 |   4,544 / 402 |              1,447 / 114 |   est. ≥ 620 warm |
+| alternation  | 2,061–2,356 / 142.9 |   5,485 / 302 |               878 / 53.3 |     est. 438 warm |
+| broad        | 2,778–3,532 / 301.7 |  11,164 / 880 |              2,949 / 225 |  est. 13,276 warm |
+| code         | 1,690–2,195 / 359.2 | 5,638 / 2,552 |               568 / 92.4 |   est. ≥ 185 warm |
+| bytes        |              286 MB |     +1,607 MB | +19,894 MB (5.0× corpus) | +3,896 MB (0.98×) |
 
-Threaded-trigram cold is a range because only 8- and 32-thread cold rows
-exist. Word 4+5's non-rare rows verify on one thread. The FM's non-rare rows
-are estimates built from a measured locate cost of 3.6 µs per occurrence.
+Threaded-trigram cold is a range because only 8- and 32-thread cold rows exist.
+Word 4+5's non-rare rows verify on one thread. The FM's non-rare rows are
+estimates built from a measured locate cost of 3.6 µs per occurrence.
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Suffix array + folded text per segment | 5× corpus on disk: 20 GB here, about 50 GB at D40's 10 M entries. A merged segment is rebuilt: about 20 s and 230 CPU s per GB at 16 threads, writing 5 bytes per corpus byte. Updates go to a delta segment plus a tombstone bitmap. Each segment adds about 30 binary-search steps per literal. | Alternation 2.7× and code 3.9× faster than threaded trigrams warm (2.3–3× cold). Alternation candidates equal the oracle's documents. Rare literals 60× threaded trigrams warm, but 6× slower than word 4+5 cold. Identifier 1.2× slower warm; broad unchanged. |
-| B. FM-index, s=64 | 0.92× corpus: 3.6 GB, 2.3× word 4+5. The same rebuild as A plus 37 s per GB for the transform. Locate is 8.4 µs per occurrence. | Rare literals 0.95 ms warm and 90 ms cold (lookup only). Any literal's count in about 1 ms warm. Seconds per query on every other class: no help there. |
-| C. Neither: threaded trigrams, plus word 4+5 or the term screen for rare literals (D76 A/B) | Rare literals stay at 50 ms warm without a second screen. | No new index lifecycle. Word 4+5 already beats both arms on rare literals cold, at 8% of A's bytes. |
+| Option                                                                                      | Costs                                                                                                                                                                                                                                                                                             | Buys                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Suffix array + folded text per segment                                                   | 5× corpus on disk: 20 GB here, about 50 GB at D40's 10 M entries. A merged segment is rebuilt: about 20 s and 230 CPU s per GB at 16 threads, writing 5 bytes per corpus byte. Updates go to a delta segment plus a tombstone bitmap. Each segment adds about 30 binary-search steps per literal. | Alternation 2.7× and code 3.9× faster than threaded trigrams warm (2.3–3× cold). Alternation candidates equal the oracle's documents. Rare literals 60× threaded trigrams warm, but 6× slower than word 4+5 cold. Identifier 1.2× slower warm; broad unchanged. |
+| B. FM-index, s=64                                                                           | 0.92× corpus: 3.6 GB, 2.3× word 4+5. The same rebuild as A plus 37 s per GB for the transform. Locate is 8.4 µs per occurrence.                                                                                                                                                                   | Rare literals 0.95 ms warm and 90 ms cold (lookup only). Any literal's count in about 1 ms warm. Seconds per query on every other class: no help there.                                                                                                         |
+| C. Neither: threaded trigrams, plus word 4+5 or the term screen for rare literals (D76 A/B) | Rare literals stay at 50 ms warm without a second screen.                                                                                                                                                                                                                                         | No new index lifecycle. Word 4+5 already beats both arms on rare literals cold, at 8% of A's bytes.                                                                                                                                                             |
 
 Case, all options: the index is ASCII-folded.
-- Case-insensitive queries need nothing more, because `required_literals`
-  emits Unicode case variants as OR alternatives.
-- Case-sensitive queries use the folded screen, and verification filters.
-  The extra candidates were not measured.
+
+- Case-insensitive queries need nothing more, because `required_literals` emits
+  Unicode case variants as OR alternatives.
+- Case-sensitive queries use the folded screen, and verification filters. The
+  extra candidates were not measured.
 - An exact-case SA would double A.
 
-**Recommendation: C.** A's best wins are on alternation and code: 90 and
-267 ms saved warm, about 1.2 s cold. They cost 70× the trigram index and a
-rebuild at every merge. Its rare-literal win is matched cold by word 4+5 at
-a twelfth of the bytes. B pays nearly a corpus of bytes to answer only rare
-literals and counts. The hypothesis held for alternation and code, and
-failed on three points:
+**Recommendation: C.** A's best wins are on alternation and code: 90 and 267 ms
+saved warm, about 1.2 s cold. They cost 70× the trigram index and a rebuild at
+every merge. Its rare-literal win is matched cold by word 4+5 at a twelfth of
+the bytes. B pays nearly a corpus of bytes to answer only rare literals and
+counts. The hypothesis held for alternation and code, and failed on three
+points:
+
 - Cold rare literals: the SA is slower than word 4+5 (58 against 9.9 ms).
-- Identifiers: the literal is selective, but the regex is not. Candidates
-  are 55× the oracle's bytes, and combining 2 M positions costs 51 ms.
+- Identifiers: the literal is selective, but the regex is not. Candidates are
+  55× the oracle's bytes, and combining 2 M positions costs 51 ms.
 - Literals of 1–2 bytes never reach a screen.
 
 Line-level verification is sound for all 250 queries and independent of the
 index. It needs positions, which trigrams do not keep.
 
 **Fact that would change it:**
+
 - Agent traces showing alternation or code-class regexes dominate grep time,
   with 5× corpus on disk acceptable: then A.
-- Literal occurrence counts becoming a product feature (a frequency facet,
-  say; `grep -c` counts matching lines, which the FM cannot give without
-  locating): then B.
+- Literal occurrence counts becoming a product feature (a frequency facet, say;
+  `grep -c` counts matching lines, which the FM cannot give without locating):
+  then B.
 
 ## D77 — Default verification threads: every core, or at most 16
 
 **Status: answered 2026-10-15, C, stored. Dave took the recommendation after
 asking that the count be kept in the index's configuration, so it is detected
-once and can be adjusted over time. B is built and merged (0849ec4); C is
-built (0c23072).** The count lives in `settings` in the index directory, a
-versioned `key = value` text file (`version = 1`, `search_threads = N`) that
+once and can be adjusted over time. B is built and merged (0849ec4); C is built
+(0c23072).** The count lives in `settings` in the index directory, a versioned
+`key = value` text file (`version = 1`, `search_threads = N`) that
 `ferret index` writes when it creates the catalog and never overwrites, so it
-can be edited by hand; `crates/ferret/src/settings.rs` documents it. An
-index made before C has no file and keeps B's rule until one is added; the
-daemon cannot create an index, so it writes none. Physical cores are counted from `/sys/devices/system/cpu/*/topology`
-when the index is created and stored with it. Each search takes the smaller of
-that count and `available_parallelism`, so affinity and cgroup limits still
-apply, and `FERRET_SEARCH_THREADS` still overrides it. If the count can't be
-read, the default is `min(16, available_parallelism)`.
-Measured in [SCAN.md § Threads](SCAN.md#threads) on the D65C corpus (3.98 GB,
-112,376 readable documents), a pure scan through the product path, 5 queries
-per class and case, after the scan work (steps 1–3). Median ms over the five
-classes, as the range of class medians; 16 cores, 32 threads.
+can be edited by hand; `crates/ferret/src/settings.rs` documents it. An index
+made before C has no file and keeps B's rule until one is added; the daemon
+cannot create an index, so it writes none. Physical cores are counted from
+`/sys/devices/system/cpu/*/topology` when the index is created and stored with
+it. Each search takes the smaller of that count and `available_parallelism`, so
+affinity and cgroup limits still apply, and `FERRET_SEARCH_THREADS` still
+overrides it. If the count can't be read, the default is
+`min(16, available_parallelism)`. Measured in
+[SCAN.md § Threads](SCAN.md#threads) on the D65C corpus (3.98 GB, 112,376
+readable documents), a pure scan through the product path, 5 queries per class
+and case, after the scan work (steps 1–3). Median ms over the five classes, as
+the range of class medians; 16 cores, 32 threads.
 
-| Threads | Warm ci | Warm cs | Warm CPU s | Cold ci | Cold cs |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 12 | 178–265 | 162–219 | 1.8–2.1 | 3,825–4,136 | 3,813–4,174 |
-| 16 | 162–216 | 155–173 | 2.1–2.4 | 3,544–3,822 | 3,507–3,871 |
-| 24 | 164–222 | 167–179 | 2.9–3.3 | | |
-| 32 | 179–217 | 174–187 | 3.5–4.0 | 3,194–3,654 | 3,135–3,749 |
-| `rg` (12) | 158–175 | 144–156 | 1.4–1.8 | 5,137–5,332 | 5,174–5,247 |
+|   Threads | Warm ci | Warm cs | Warm CPU s |     Cold ci |     Cold cs |
+| --------: | ------: | ------: | ---------: | ----------: | ----------: |
+|        12 | 178–265 | 162–219 |    1.8–2.1 | 3,825–4,136 | 3,813–4,174 |
+|        16 | 162–216 | 155–173 |    2.1–2.4 | 3,544–3,822 | 3,507–3,871 |
+|        24 | 164–222 | 167–179 |    2.9–3.3 |             |             |
+|        32 | 179–217 | 174–187 |    3.5–4.0 | 3,194–3,654 | 3,135–3,749 |
+| `rg` (12) | 158–175 | 144–156 |    1.4–1.8 | 5,137–5,332 | 5,174–5,247 |
 
-**Question:** Should `ferret search` verify content on every available core,
-or on at most 16?
+**Question:** Should `ferret search` verify content on every available core, or
+on at most 16?
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Every core (32 here), the default before | 1.3–1.6 s more CPU per warm scan than B (about 60%), for 10–20 ms more wall on most classes. | The fastest cold scan: 2–12% faster than B (70–380 ms), most on alternations. |
-| B. `min(16, available_parallelism)` (built) | Cold 2–12% slower than A; still 1.35–1.5× faster than `rg`. On a machine with more than 16 physical cores, leaves cores idle. | The fastest warm scan on every class and case, at 60% of A's CPU, which matters on a laptop running other work. |
-| C. Physical cores, read from `/sys/devices/system/cpu` topology | A sysfs read and its fallback on every `search` process; more code to test. | B's result here, and the right count on machines whose physical core count is not 16. |
+| Option                                                          | Costs                                                                                                                         | Buys                                                                                                            |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| A. Every core (32 here), the default before                     | 1.3–1.6 s more CPU per warm scan than B (about 60%), for 10–20 ms more wall on most classes.                                  | The fastest cold scan: 2–12% faster than B (70–380 ms), most on alternations.                                   |
+| B. `min(16, available_parallelism)` (built)                     | Cold 2–12% slower than A; still 1.35–1.5× faster than `rg`. On a machine with more than 16 physical cores, leaves cores idle. | The fastest warm scan on every class and case, at 60% of A's CPU, which matters on a laptop running other work. |
+| C. Physical cores, read from `/sys/devices/system/cpu` topology | A sysfs read and its fallback on every `search` process; more code to test.                                                   | B's result here, and the right count on machines whose physical core count is not 16.                           |
 
-**Recommendation: B.** The warm scan is the repeated case for an agent
-working in one tree, and B is fastest there at the least CPU. A wins only
-cold, by at most 0.38 s of a 3.5 s scan that already beats `rg` by 1.4 s.
+**Recommendation: B.** The warm scan is the repeated case for an agent working
+in one tree, and B is fastest there at the least CPU. A wins only cold, by at
+most 0.38 s of a 3.5 s scan that already beats `rg` by 1.4 s.
 
-**Fact that would change it:** if agents' full scans mostly run cold, A,
-since its cold gain (70–380 ms) exceeds B's warm gain (10–20 ms) in
-absolute terms. If a machine with more than 16 physical cores is a target,
-C.
+**Fact that would change it:** if agents' full scans mostly run cold, A, since
+its cold gain (70–380 ms) exceeds B's warm gain (10–20 ms) in absolute terms. If
+a machine with more than 16 physical cores is a target, C.
 
 ## D78 — Should a one-shot `ferret search` build resident names?
 
 **Status: answered 2026-10-15, A. Dave took the recommendation; nothing to
-build.**
-Measured in [SCAN.md § Remaining gap](SCAN.md#remaining-gap): a no-daemon
-`ferret search --scan` over the D65C catalog (112,377 name rows) spent 26 ms in
-`Engine::open` building the resident names (D54 B's interned table and postings)
-before it read a document. The build now runs on up to 8 threads, with the other
-sections loading alongside, and costs about 9 ms. The whole query now takes
-136–155 ms warm against `rg`'s 147–180, so this no longer decides the comparison
-with `rg`. These are the benchmark's `FERRET_NO_DAEMON=1` runs. By default a
-`search` that finds no daemon starts one and answers that query in-process
-(`daemon/client.rs`); the daemon then pays the build once, so a one-shot query
-pays it only before the daemon is ready, or where daemons are disabled.
+build.** Measured in [SCAN.md § Remaining gap](SCAN.md#remaining-gap): a
+no-daemon `ferret search --scan` over the D65C catalog (112,377 name rows) spent
+26 ms in `Engine::open` building the resident names (D54 B's interned table and
+postings) before it read a document. The build now runs on up to 8 threads, with
+the other sections loading alongside, and costs about 9 ms. The whole query now
+takes 136–155 ms warm against `rg`'s 147–180, so this no longer decides the
+comparison with `rg`. These are the benchmark's `FERRET_NO_DAEMON=1` runs. By
+default a `search` that finds no daemon starts one and answers that query
+in-process (`daemon/client.rs`); the daemon then pays the build once, so a
+one-shot query pays it only before the daemon is ready, or where daemons are
+disabled.
 
 **Measured at 10M rows (2026-10-15):** building the resident names for the
 synthetic 10M catalog (D40; 10,448,739 name rows) took 300 ms on up to 8
@@ -5123,16 +5117,16 @@ empty records, while the contract’s per-line spans give six. On
 `ox\ncedar\nx\n`, `-no '\A'` emits `1:`, `2:`, `3:x`. Ordinary nonempty
 absolute-anchor matches and `^|$` do follow the expected per-line rule.
 
-| Option | Tradeoff |
-| --- | --- |
-| A. Retain per-line spans | Keeps one iterator and the written contract; documented rg differences for these empty-absolute-anchor outputs. |
-| B. Reproduce rg artefacts | Closer output on those probes; depends on cross-line state that is not described by the matcher’s spans, with unclear bounds and buffer sensitivity. |
+| Option                      | Tradeoff                                                                                                                                                  |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Retain per-line spans    | Keeps one iterator and the written contract; documented rg differences for these empty-absolute-anchor outputs.                                           |
+| B. Reproduce rg artefacts   | Closer output on those probes; depends on cross-line state that is not described by the matcher’s spans, with unclear bounds and buffer sensitivity.      |
 | C. Refuse affected profiles | Avoids output disagreement but rejects valid regular syntax that M2 promises, including patterns outside the observed cases if detection is conservative. |
 
 **Recommendation: A.** Keep anchors’ assertion context and byte-wise empty
-advancement consistent in the shared iterator; do not infer a new span rule
-from erroneous-looking cross-line output. M2 records this as provisional,
-not an approved blanket compatibility waiver.
+advancement consistent in the shared iterator; do not infer a new span rule from
+erroneous-looking cross-line output. M2 records this as provisional, not an
+approved blanket compatibility waiver.
 
 **Fact that would change it:** a documented, stable rg rule that cheaply
 explains these outputs, or significant affected commands in the 3,332 audit.
@@ -5144,14 +5138,13 @@ Then B, with owned positive/negative cases for that rule.
 
 **Question:** should `-U -v -m` reproduce rg 15.2.0's positive-search limit and
 its gaps, or keep GREP.md's nonmatching-line selection rule? Owned probes (no
-oracle source): on `foo foo\nbar\nfoo\n`, `rg -U -vn -m1 'foo(?:\nbar)?'`
-prints `2:bar` and `3:foo`; unlimited prints only `2:bar`. On
-`x\na\ny\na\nz\n`, `-U -vnc -m1 'a|\n'` prints 6 although its plain output
-has four lines.
+oracle source): on `foo foo\nbar\nfoo\n`, `rg -U -vn -m1 'foo(?:\nbar)?'` prints
+`2:bar` and `3:foo`; unlimited prints only `2:bar`. On `x\na\ny\na\nz\n`,
+`-U -vnc -m1 'a|\n'` prints 6 although its plain output has four lines.
 
-| Option | Tradeoff |
-| --- | --- |
-| A. Selected nonmatching lines | Exclude every line a multiline match intersects, then limit selected lines. Keeps the written inversion and count contract; differs from rg's multiline path on overlapping line groups and limits. |
+| Option                                                   | Tradeoff                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Selected nonmatching lines                            | Exclude every line a multiline match intersects, then limit selected lines. Keeps the written inversion and count contract; differs from rg's multiline path on overlapping line groups and limits.                                                                                                         |
 | B. Reproduce rg's search path, keep selected-line counts | Limit positive searches, skip each matched line group and emit the remainder as a gap when the limit is exhausted. Agrees with the oracle's output, but can print lines that match the pattern. `-c` still counts selected lines (4 on the probe, where rg prints 6), so one owned count exception remains. |
 
 **Recommendation: B** for the LF-including multiline profile; LF-excluding
@@ -5169,12 +5162,12 @@ artefact. Then A.
 resume, or follow rg's suffix-based search while counting and rendering against
 the clipped region? Owned probes: on `abc\nabc\n`, `rg -U -n '\A'` prints both
 lines while `-U -c '\A'` prints 1 and `-U -o '\A'` prints nothing. A terminal
-`\z` on unterminated `abc` can render the whole line even under `-o`; a
-terminal match after LF can print before-context while exiting 1.
+`\z` on unterminated `abc` can render the whole line even under `-o`; a terminal
+match after LF can print before-context while exiting 1.
 
-| Option | Tradeoff |
-| --- | --- |
-| A. One original haystack | Smaller API and intuitive absolute assertions (`\A` selects only the first line). Differs from rg's plain multiline rendering and trailing context. |
+| Option                             | Tradeoff                                                                                                                                                                                                                      |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. One original haystack           | Smaller API and intuitive absolute assertions (`\A` selects only the first line). Differs from rg's plain multiline rendering and trailing context.                                                                           |
 | B. Suffix search, bounded re-match | An explicit search-region iterator mode in the shared verifier; counts and spans keep their own bounds and assertion context. Slightly more machinery; matches rg without a CLI regex executor or pattern-text special cases. |
 
 **Recommendation: B.** D79 (line-mode empty absolute anchors) stays separate.
@@ -5193,15 +5186,15 @@ discovered match? Owned probe: on `a\nb\n`, `rg -Ucm1 'a\n\b'` prints 1; the
 boundary after `a\n` needs the `b`, which lies beyond the clipped prefix, so
 M7's bounded re-match finds 0.
 
-| Option | Tradeoff |
-| --- | --- |
-| A. Keep bounded re-matching | Prints nothing without `--include-zero` and 0 with it, exit 0. Keeps D81 B's separation of search and count bounds; differs from rg on this boundary case. |
-| B. Count the discovered match | Reproduces rg's 1, but changes the count bounds and can disconnect counts from the separately bounded printable spans. |
+| Option                        | Tradeoff                                                                                                                                                   |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Keep bounded re-matching   | Prints nothing without `--include-zero` and 0 with it, exit 0. Keeps D81 B's separation of search and count bounds; differs from rg on this boundary case. |
+| B. Count the discovered match | Reproduces rg's 1, but changes the count bounds and can disconnect counts from the separately bounded printable spans.                                     |
 
 **Recommendation: A.** Follows from D81; if D81 goes to A, revisit this.
 
-**Fact that would change it:** a requirement to reproduce rg's count here.
-Then B.
+**Fact that would change it:** a requirement to reproduce rg's count here. Then
+B.
 
 ## D83 — Replacement presentation and terminal empty matches
 
@@ -5211,20 +5204,20 @@ Question: should replacement use every ordinary line span, or reproduce pinned
 rg 15.2.0's replacement-specific terminal bounds and whole-line fallback?
 
 - **A — reuse every ordinary span.** Smallest implementation and uniform
-  iteration, but adds a replacement at unterminated EOF that rg omits. It
-  also replaces the line selected solely by a first terminal assertion.
+  iteration, but adds a replacement at unterminated EOF that rg omits. It also
+  replaces the line selected solely by a first terminal assertion.
 - **B — retain discovery/counts, bound replacement presentation.** Keep the
   shared iterator and original capture haystack, but omit terminal EOF
   replacement on an unterminated line. A line selected solely by that terminal
   assertion retains its unchanged whole-line fallback, including under -o.
-  Requires retaining source termination through line rendering, but agrees
-  with the oracle and preserves M7's search/publication distinction.
+  Requires retaining source termination through line rendering, but agrees with
+  the oracle and preserves M7's search/publication distinction.
 
 Recommendation: B, provisional. On abc without LF, -or X '' emits three X
 records, whereas abc-LF emits four. On unterminated abc, -or X '\z' emits abc;
 with LF it emits X. Counts still describe original matches. Requiring uniform
-span and replacement presentation, or a new oracle removing this artifact,
-would change the recommendation to A.
+span and replacement presentation, or a new oracle removing this artifact, would
+change the recommendation to A.
 
 ## D84 — Multiline replacement records
 
@@ -5233,19 +5226,19 @@ would change the recommendation to A.
 Question: should multiline replacement preserve one output record per source
 line, or reproduce rg's transformed match-group records?
 
-- **A — preserve source lines.** Smaller record model, but cannot remove an
-  LF captured across lines or add correctly prefixed replacement lines.
+- **A — preserve source lines.** Smaller record model, but cannot remove an LF
+  captured across lines or add correctly prefixed replacement lines.
 - **B — expand bounded capture spans before projecting output lines.** Render
   each selected source group, split the result for LF-including profiles and
   retain original source end separately for context boundaries. LF-excluding
-  profiles retain line-mode replacement bytes (literal replacement LF does
-  not acquire another prefix). This agrees with pinned rg while adding source
+  profiles retain line-mode replacement bytes (literal replacement LF does not
+  acquire another prefix). This agrees with pinned rg while adding source
   boundary metadata to cached records.
 
-Recommendation: B, provisional. On a/b/c/d with -UnC1 -r X 'b\nc', rg emits
-1-a, 2:X, 4-d without a group separator. Replacing with X-LF-Y-LF-Z emits
-2:X, 3:Y, 4:Z and still 4-d. A requirement for stable source-line records, or
-an oracle changing this projection, would change the recommendation to A.
+Recommendation: B, provisional. On a/b/c/d with -UnC1 -r X 'b\nc', rg emits 1-a,
+2:X, 4-d without a group separator. Replacing with X-LF-Y-LF-Z emits 2:X, 3:Y,
+4:Z and still 4-d. A requirement for stable source-line records, or an oracle
+changing this projection, would change the recommendation to A.
 
 ## D85 — Replacement captures after multiline clipping
 
@@ -5261,17 +5254,18 @@ rg's replacement-specific unbounded re-match and suffix publication after -m?
 - **B — reproduce rg's replacement suffix.** Re-match the source beyond the
   clipped group, potentially capture across its end, and in plain output copy
   later unmatched lines into that positive group before emitting the requested
-  context again. This matches rg but weakens the existing clipping contract
-  and requires independently tracking replacement's expanded publication bounds.
+  context again. This matches rg but weakens the existing clipping contract and
+  requires independently tracking replacement's expanded publication bounds.
 
 Recommendation: A, provisional. The owned input red-red/LF/blue/LF/gap/LF/red/
-LF/blue/LF with -Unm1 -A2 -r '<$0>' 'red(?:\nblue)?' makes rg capture the
-second red plus blue, then copy the entire remaining suffix into the match
-record, followed by blue/gap again as context. Ferret retains two bounded red
-expansions and the requested blue/gap context. Under -o rg still captures the
-cross-boundary blue, without the unmatched suffix. A requirement that replacement
-must override the accepted M7 clipping rule, or a pinned oracle whose bounded
-behavior no longer conflicts, would change the recommendation to B.
+LF/blue/LF with -Unm1 -A2 -r '<$0>' 'red(?:\nblue)?' makes rg capture the second
+red plus blue, then copy the entire remaining suffix into the match record,
+followed by blue/gap again as context. Ferret retains two bounded red expansions
+and the requested blue/gap context. Under -o rg still captures the
+cross-boundary blue, without the unmatched suffix. A requirement that
+replacement must override the accepted M7 clipping rule, or a pinned oracle
+whose bounded behavior no longer conflicts, would change the recommendation to
+B.
 
 This is an explicit owned spec/oracle conflict, not a D74 audit waiver. No
 private corpus row has been licensed by this decision.
@@ -5279,8 +5273,8 @@ private corpus row has been licensed by this decision.
 M8-C also applies to independently discovered trailing context: recheck a
 cross-line tail within each source line. Mandatory LF patterns retain whole
 context (matching rg); optional LF patterns retain a bounded local capture
-instead of expanding a cross-line capture and publishing the suffix again.
-The owned tail regression records both the agreement and the rg discrepancy.
+instead of expanding a cross-line capture and publishing the suffix again. The
+owned tail regression records both the agreement and the rg discrepancy.
 
 ## D86 — Inherited absolute-anchor presentation
 
@@ -5289,28 +5283,28 @@ The owned tail regression records both the agreement and the rg discrepancy.
 Question: should replacement inherit D79's per-line absolute-anchor spans or
 reproduce rg's cross-line empty-anchor presentation state?
 
-- **A — inherit per-line spans.** Preserves GREP.md's line-mode assertion
-  scope and the existing M2/D79 recommendation, with no alternate executor.
-  It differs from rg when an empty absolute-start capture is rendered across
-  several lines, including ordinary replacement output.
+- **A — inherit per-line spans.** Preserves GREP.md's line-mode assertion scope
+  and the existing M2/D79 recommendation, with no alternate executor. It differs
+  from rg when an empty absolute-start capture is rendered across several lines,
+  including ordinary replacement output.
 - **B — reproduce cross-line presentation state.** Matches rg's first-only
-  replacement, with unchanged whole-line fallback on later selected lines,
-  but introduces a second assertion/presentation boundary in line mode.
+  replacement, with unchanged whole-line fallback on later selected lines, but
+  introduces a second assertion/presentation boundary in line mode.
 
 Recommendation: A, provisional, extending the already-open D79 choice to
 replacement. On three red-LF lines, -nr '<$0:$1>' '()\A' emits <:>red on every
-line in ferret, versus only the first in rg. Under -nor, ferret emits three
-<:> records; rg emits <:>, red, red. An answer to D79 choosing oracle artifacts
-or a requirement to give replacement different assertion truth would change
-the recommendation to B. Owned tests record both outputs; no output code was
-changed by this final coverage addition, and no private row is waived.
+line in ferret, versus only the first in rg. Under -nor, ferret emits three <:>
+records; rg emits <:>, red, red. An answer to D79 choosing oracle artifacts or a
+requirement to give replacement different assertion truth would change the
+recommendation to B. Owned tests record both outputs; no output code was changed
+by this final coverage addition, and no private row is waived.
 
 ## D87 — Clipped multiline JSON submatches
 
 **Status: answered 2026-10-19 by D98.** (Was: open, 2026-10-17; provisional.)
 
-Question: should JSON re-match beyond a clipped selected region to reproduce
-rg 15.2.0, or retain M7/M8's bounded publication contract?
+Question: should JSON re-match beyond a clipped selected region to reproduce rg
+15.2.0, or retain M7/M8's bounded publication contract?
 
 - **A — unbounded oracle re-match.** Reproduces rg's cross-boundary captures
   where it succeeds, but can attach spans beyond the event's source bytes and
@@ -5318,52 +5312,52 @@ rg 15.2.0, or retain M7/M8's bounded publication contract?
   existing bounded capture/publication contract.
 - **B — bounded event submatches.** Retain the existing scanner's clipped
   assertion/span bounds. Recheck a split trailing occurrence within each
-  original source line, retaining its LF and only complete regex matches.
-  Lines with no local match become JSON context, even when plain discovery
-  keeps match formatting. Valid byte bounds alone cannot license a submatch.
-  This avoids publishing an unselected suffix, but can omit a discovered
-  boundary-sensitive submatch that rg reports after initial-region truncation.
+  original source line, retaining its LF and only complete regex matches. Lines
+  with no local match become JSON context, even when plain discovery keeps match
+  formatting. Valid byte bounds alone cannot license a submatch. This avoids
+  publishing an unselected suffix, but can omit a discovered boundary-sensitive
+  submatch that rg reports after initial-region truncation.
 
 Recommendation: B, provisional, extending D82/M8-C. On red-red/LF/blue/LF with
 -U -m1 'red(?:\nblue)?', pinned rg --json panics at an out-of-range slice. On
 a/LF/b/LF with -Um1 'a\n\b', rg reports the truncated a-LF span while bounded
 re-matching has no span. Preserve the selected event and search status, with
-zero submatches for the latter, consistently with the existing count bounds.
-A requirement for JSON-specific unbounded assertion truth, or a pinned oracle
-with safe clipping consistent with the existing contract, would change this
+zero submatches for the latter, consistently with the existing count bounds. A
+requirement for JSON-specific unbounded assertion truth, or a pinned oracle with
+safe clipping consistent with the existing contract, would change this
 recommendation. These owned conflicts are not private-audit waivers.
 
 Fix round 1 changes D87's tail rule explicitly: blanket span intersection was
 incorrect, not an intended compatibility choice. On a/LF/b/LF/a/LF/b/LF with
 --json -Um1 -A2 'a\nb', rechecking yields one a-LF-b-LF match event and two
-context events, matches 1 / matched_lines 2, agreeing with pinned rg 15.2.0.
-For 'a(?:\nb)?', the trailing a line retains only the complete local a match;
-b becomes context. That is matches 2 / matched_lines 3; rg panics after its
+context events, matches 1 / matched_lines 2, agreeing with pinned rg 15.2.0. For
+'a(?:\nb)?', the trailing a line retains only the complete local a match; b
+becomes context. That is matches 2 / matched_lines 3; rg panics after its
 initial event. Initial clipped-region assertion bounds are unchanged.
 
 ## D88 — rg 15.2 replacement metadata versus the written contract
 
 **Status: answered 2026-10-19 by D98.** (Was: open, 2026-10-17; provisional.)
 
-Question: should JSON ignore replacement as GREP.md explicitly requires, or
-add rg 15.2.0's replacement metadata to each submatch?
+Question: should JSON ignore replacement as GREP.md explicitly requires, or add
+rg 15.2.0's replacement metadata to each submatch?
 
 - **A — honor the explicit ignore rule.** Keep source lines and submatches
   identical to JSON without -r. Small, independent publication surface, but
   differs from rg 15.2.0's optional `replacement` field.
 - **B — add replacement metadata.** Matches the pinned schema extension and
-  helps consumers preview transformations, but changes the explicit contract
-  and requires original capture expansion at every JSON submatch boundary,
-  including provisional clipping/assertion bounds.
+  helps consumers preview transformations, but changes the explicit contract and
+  requires original capture expansion at every JSON submatch boundary, including
+  provisional clipping/assertion bounds.
 
 Recommendation: A, provisional, because the current slice explicitly says to
-ignore replacement. On red-LF with --json -or X red, rg retains lines red-LF
-and match red but adds replacement {text:X}. Ferret emits the same event as
-without -r. An instruction to adopt replacement metadata, or an updated
-contract that distinguishes metadata from transformed source, would change
-this to B. The better future contract is original source plus optional
-replacement metadata, with capture bounds stated explicitly. No private
-corpus row is waived by this owned discrepancy.
+ignore replacement. On red-LF with --json -or X red, rg retains lines red-LF and
+match red but adds replacement {text:X}. Ferret emits the same event as without
+-r. An instruction to adopt replacement metadata, or an updated contract that
+distinguishes metadata from transformed source, would change this to B. The
+better future contract is original source plus optional replacement metadata,
+with capture bounds stated explicitly. No private corpus row is waived by this
+owned discrepancy.
 
 ## D89 — Inherited line assertion presentation in JSON
 
@@ -5380,11 +5374,11 @@ rg's stateful absolute-assertion spans and trailing-context classification?
   assertion/publication state alongside the established per-line contract.
 
 Recommendation: A, provisional. On abc-LF/abc-LF with --json '\A', ferret
-reports one empty submatch on each selected source line; rg reports it only
-on the first. On a-LF/bc with --json -m1 -A1 '\z', ferret classifies bc as a
-match without printable submatches; rg classifies it as context. This extends
-the documented D79/line-scope choice rather than silently adopting a new scope.
-A decision that JSON must have its own stateful assertion contract, or a D79
+reports one empty submatch on each selected source line; rg reports it only on
+the first. On a-LF/bc with --json -m1 -A1 '\z', ferret classifies bc as a match
+without printable submatches; rg classifies it as context. This extends the
+documented D79/line-scope choice rather than silently adopting a new scope. A
+decision that JSON must have its own stateful assertion contract, or a D79
 answer replacing per-line scope, would change the recommendation to B.
 
 ## D90 — Inherited inverted limit/context windows
@@ -5394,12 +5388,12 @@ answer replacing per-line scope, would change the recommendation to B.
 Question: should JSON reuse the selected-line and clipped-window contract, or
 reproduce rg's additional inverted tail search and terminal suffix artifacts?
 
-- **A — retain established selection and windows.** Keeps the written -m and
-  -A rules and the existing scanner for all publication modes. It can differ
-  from rg's inverted after-context path and suffix rebasing at terminal LF.
-- **B — reproduce the extra tail search.** Matches rg's extra selected lines
-  and their shifted context boundary, but changes existing selection/window
-  behavior and adds separate JSON selection state or a broader plain fix.
+- **A — retain established selection and windows.** Keeps the written -m and -A
+  rules and the existing scanner for all publication modes. It can differ from
+  rg's inverted after-context path and suffix rebasing at terminal LF.
+- **B — reproduce the extra tail search.** Matches rg's extra selected lines and
+  their shifted context boundary, but changes existing selection/window behavior
+  and adds separate JSON selection state or a broader plain fix.
 
 Recommendation: A, provisional. On x-LF/a-LF/y-LF/a-LF/z-LF with -Uvm1 -A1 a,
 ferret publishes match x and context a; rg publishes matches x, a and y. The
@@ -5430,8 +5424,8 @@ rg's separate counting iterator and inverted logical-line floor?
 Recommendation: B, provisional. On unterminated abc, --json '\z' publishes a
 selected source with no submatches, while adding -q reports matches 1. On
 x/a/y/a/z with -Uqv -m1 'a|\n', quiet stats are matched_lines 4 / matches 6;
-with -Uqv '\z' over the same LF-terminated bytes they are 5 / 5. The owned
-quiet matrix and cross-line gap case pin the first-terminal, advanced-EOF and
+with -Uqv '\z' over the same LF-terminated bytes they are 5 / 5. The owned quiet
+matrix and cross-line gap case pin the first-terminal, advanced-EOF and
 line-floor distinctions. A requirement that -q preserve event-span counts
 exactly, or a pinned oracle removing this separate counting path, would change
 the recommendation to A.
@@ -5440,17 +5434,17 @@ the recommendation to A.
 
 **Status: answered, 2026-10-18.**
 
-Question: when several threads search, should `ferret grep` publish each
-file's output as soon as that file finishes, or keep today's fixed order?
+Question: when several threads search, should `ferret grep` publish each file's
+output as soon as that file finishes, or keep today's fixed order?
 
 Measured at 32 threads on indexed `-F -a the` over the 4 GB corpus, which
 produces 2.3 GB of output from 56k files (`wt/grep-perf1` `4bc4eb3`):
 
-| Destination | rg | ferret | ferret, never spilling |
-| --- | ---: | ---: | ---: |
-| `/dev/null` | 0.22 s | 0.86 s | 0.56 s |
-| file on tmpfs | 0.95 s | 1.39 s | 1.14 s |
-| pipe to `cat` | 0.70 s | 1.12 s | 0.91 s |
+| Destination   |     rg | ferret | ferret, never spilling |
+| ------------- | -----: | -----: | ---------------------: |
+| `/dev/null`   | 0.22 s | 0.86 s |                 0.56 s |
+| file on tmpfs | 0.95 s | 1.39 s |                 1.14 s |
+| pipe to `cat` | 0.70 s | 1.12 s |                 0.91 s |
 
 Peak memory: rg 263 MiB, ferret 254 MiB, the never-spilling build 622 MiB.
 Ordered publication holds finished groups until every earlier group is
@@ -5458,23 +5452,23 @@ published, and each group over 64 KiB spills to a temp file and is read back.
 That costs about 0.28 s here, plus about 0.12 s for one thread copying every
 byte to stdout.
 
-- **A — a shared in-memory budget (256 MiB) for finished, unpublished
-  groups.** Keeps the fixed order; spills only past the budget. Peak memory
-  rises by up to the budget on dense queries.
-- **B — publish each file as soon as it finishes, as rg does.** Few groups
-  are held, so little spills and no single thread copies all output. Output
-  order across files varies between runs with more than one thread; groups
-  still never interleave, and one thread keeps walk order.
+- **A — a shared in-memory budget (256 MiB) for finished, unpublished groups.**
+  Keeps the fixed order; spills only past the budget. Peak memory rises by up to
+  the budget on dense queries.
+- **B — publish each file as soon as it finishes, as rg does.** Few groups are
+  held, so little spills and no single thread copies all output. Output order
+  across files varies between runs with more than one thread; groups still never
+  interleave, and one thread keeps walk order.
 - **C — keep 64 KiB per group.** No memory change; keeps the 0.28 s.
 
 Recommendation was A, for the fixed order at a bounded memory cost.
 
 > Dave: B, matching rg. A flag for sort order can come later.
 
-**Answer: B.** Multi-threaded grep publishes groups in completion order.
-GREP.md already promised only that files finish in any order and their
-groups do not interleave. A sort-order flag (rg's `--sort path`, refused
-today) is a later feature.
+**Answer: B.** Multi-threaded grep publishes groups in completion order. GREP.md
+already promised only that files finish in any order and their groups do not
+interleave. A sort-order flag (rg's `--sort path`, refused today) is a later
+feature.
 
 ## D93 — Grep capture memory at high thread counts
 
@@ -5518,18 +5512,18 @@ exits 0 silently. Nothing had decided ferret's behaviour; M9 inherited it.
 **Status: answered, 2026-10-18.**
 
 Question: should `ferret grep` close its last gap to rg (dense output to
-`/dev/null` at 32 threads, about 358 ms against 285 ms) by letting workers
-write stdout themselves?
+`/dev/null` at 32 threads, about 358 ms against 285 ms) by letting workers write
+stdout themselves?
 
-Today workers render each file's group and pass it through a bounded queue;
-one thread writes every group (D92 B keeps completion order either way). That
-thread spends about 3.8 µs per group, so on `/dev/null`, where a write costs
-nothing, it is the bottleneck. On a pipe or a file the kernel's copy of the
-output dominates and the per-group cost overlaps it.
+Today workers render each file's group and pass it through a bounded queue; one
+thread writes every group (D92 B keeps completion order either way). That thread
+spends about 3.8 µs per group, so on `/dev/null`, where a write costs nothing,
+it is the bottleneck. On a pipe or a file the kernel's copy of the output
+dominates and the per-group cost overlaps it.
 
-- **A — keep the single writer.** Ahead of rg on a pipe (755 against 845 ms)
-  and a tmpfs file (999 against 1032 ms); about 70 ms behind on `/dev/null`.
-  Cut its per-group cost instead (batched handoffs).
+- **A — keep the single writer.** Ahead of rg on a pipe (755 against 845 ms) and
+  a tmpfs file (999 against 1032 ms); about 70 ms behind on `/dev/null`. Cut its
+  per-group cost instead (batched handoffs).
 - **B — workers write directly.** perf4 measured it: `/dev/null` 0.74 → 0.69 s,
   but pipe 1.09 → 1.21 s, because a worker blocked on a full pipe stops
   searching.
@@ -5553,10 +5547,10 @@ the producer or holds a task while it blocks. Should that thread count against
 the T search threads (`-j`, `FERRET_SEARCH_THREADS`, the index `settings`
 count)?
 
-- **1 — T workers plus the producer.** Workers keep all their capacity. At
-  T = 32 on a 32-thread machine one core is oversubscribed only while all 33
-  threads are runnable; the serial producer's work was about 0.08 s of a 4 GB
-  search after P1.
+- **1 — T workers plus the producer.** Workers keep all their capacity. At T =
+  32 on a 32-thread machine one core is oversubscribed only while all 33 threads
+  are runnable; the serial producer's work was about 0.08 s of a 4 GB search
+  after P1.
 - **2 — T − 1 workers plus the producer.** The thread count is exactly as
   configured, at the cost of a worker, which matters most at small T: `-j2`
   searches with one worker.
@@ -5564,22 +5558,22 @@ count)?
 Recommendation: 1. The fact that would change it: P2's measurements showing
 slower 1-thread runs or more context switches.
 
-> Dave: Agree, but we should consider a thread count where we do T-1 if the
-> core that the producer thread is running on is close to saturated by the
-> producer thread.
+> Dave: Agree, but we should consider a thread count where we do T-1 if the core
+> that the producer thread is running on is close to saturated by the producer
+> thread.
 
 **Answer: 1, with a refinement to measure.** Where the producer itself nearly
-saturates a core (a live walk over many small files is the likely case), use
-T − 1 workers. P2's measurements record the producer thread's CPU share per
-corpus shape to find where that happens.
+saturates a core (a live walk over many small files is the likely case), use T −
+1 workers. P2's measurements record the producer thread's CPU share per corpus
+shape to find where that happens.
 
 **Measured 2026-10-20** (P2 + P5 and the D98 stack, kernel 6.18.56, turbo off):
 the producer thread peaks at about 66% of one core, on a deep tree of small
 files at 8 threads, and uses 14–46% on the flat 4 GB corpus. It never nears
 saturation, so T − 1 is not needed for any shape measured. A live (`-u`) walk
-was not measured. Separately, 32 workers run 13–26% slower than 8 on every
-case; that extra CPU is in the workers, not the producer. The query matrix
-will establish where the thread-count knee is.
+was not measured. Separately, 32 workers run 13–26% slower than 8 on every case;
+that extra CPU is in the workers, not the producer. The query matrix will
+establish where the thread-count knee is.
 
 ## D97 — When GNU grep and rg disagree
 
@@ -5590,28 +5584,28 @@ will establish where the thread-count knee is.
 > matches neither output and is simpler than both, we take that too.
 
 **Answer:** where the two oracles disagree, ferret's behaviour is chosen for
-simplicity and speed rather than for matching either one. A third behaviour
-that is more correct and simpler than both is allowed. D79–D91 are being
-re-examined under this rule.
+simplicity and speed rather than for matching either one. A third behaviour that
+is more correct and simpler than both is allowed. D79–D91 are being re-examined
+under this rule.
 
 Scope: the rule also covers features only rg has (`-U`, `--json`, `-r`
 replacement). Where rg's output there looks like an artefact rather than a
 design, ferret takes the simplest correct behaviour instead of copying it.
 
-> Dave: Agree, option A. We could even open a PR in ripgrep if we are
-> confident it is an error. The reds example appears to be that to me.
+> Dave: Agree, option A. We could even open a PR in ripgrep if we are confident
+> it is an error. The reds example appears to be that to me.
 
 Because of the clean room, ferret's side reports a confirmed rg error upstream
 as an issue with a minimal repro, not as a source patch.
 
 ## D98 — D79–D91 under D97: four cluster answers
 
-**Status: answered, 2026-10-19: every recommendation taken (D79 D, D83 A,
-D86 A; D81 C, D80 A, D91 A, D82/D85/D87 moot; lines after `-m` are context,
-D89 A, D90 A; D84 B, D88 A).** Built from a read-only review (private notes;
-oracles GNU grep 3.12 and rg 15.2.0, synthetic probes, `LC_ALL=C`). D79–D91
-stay as written; this brief proposes revised answers for them in four
-clusters, so they can be answered in four lines.
+**Status: answered, 2026-10-19: every recommendation taken (D79 D, D83 A, D86 A;
+D81 C, D80 A, D91 A, D82/D85/D87 moot; lines after `-m` are context, D89 A, D90
+A; D84 B, D88 A).** Built from a read-only review (private notes; oracles GNU
+grep 3.12 and rg 15.2.0, synthetic probes, `LC_ALL=C`). D79–D91 stay as written;
+this brief proposes revised answers for them in four clusters, so they can be
+answered in four lines.
 
 Three findings change the earlier briefs:
 
@@ -5622,9 +5616,9 @@ Three findings change the earlier briefs:
    stdin; D79's brief quoted the stdin output. The grep test fixtures feed rg
    through stdin, so "matches rg" on the M branches means "matches rg's stream
    reader".
-2. **D82, D85, D87, D91 and the tails of D89/D90 exist only because `-U`
-   clips its input after `-m`** and re-matches inside the clip. A single pass
-   over the original input never clips, so those questions disappear.
+2. **D82, D85, D87, D91 and the tails of D89/D90 exist only because `-U` clips
+   its input after `-m`** and re-matches inside the clip. A single pass over the
+   original input never clips, so those questions disappear.
 3. **On `a\nbc` with `-m1 -A1 '\z'`, GNU and rg both print `2-bc` (context);
    ferret prints `2:bc`.** GNU's rule is that lines after `-m` are context, and
    they are never searched.
@@ -5634,17 +5628,17 @@ production code across `multiline.rs`, `matcher.rs`, `replacement.rs`,
 `events.rs` and `line_grep.rs`. Every one removes a special case or changes
 nothing, and none adds work to an ordinary line-mode search. The cost is in
 tests: about 22 M7–M9 test functions pin rg's stdin output and need owned
-expectations, an estimated 400–600 changed test lines, in one slice on the
-grep tip.
+expectations, an estimated 400–600 changed test lines, in one slice on the grep
+tip.
 
 ### Cluster 1: `-o` and empty matches (D79, D83, D86)
 
 **Question:** should `-o` print empty matches at all?
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Per-line empty records (D79 A today) | Keeps two `-o` fallback branches. Prints records neither GNU nor rg's file reader agree on. | Closest to rg's stdin output on `\A`. |
-| **D. `-o` never prints an empty record** (GNU's rule; a non-empty `-r` expansion still prints) | Differs from rg wherever rg prints an empty record. | About −35 lines; one rule. D83 becomes A (ordinary spans, about −12 more), D86 stays A. |
+| Option                                                                                         | Costs                                                                                       | Buys                                                                                    |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| A. Per-line empty records (D79 A today)                                                        | Keeps two `-o` fallback branches. Prints records neither GNU nor rg's file reader agree on. | Closest to rg's stdin output on `\A`.                                                   |
+| **D. `-o` never prints an empty record** (GNU's rule; a non-empty `-r` expansion still prints) | Differs from rg wherever rg prints an empty record.                                         | About −35 lines; one rule. D83 becomes A (ordinary spans, about −12 more), D86 stays A. |
 
 **Recommendation: D.** GNU and rg disagree, and D is the simpler of the two.
 **Would change it:** agents relying on empty `-o` records as markers.
@@ -5654,36 +5648,36 @@ grep tip.
 **Question:** should `-U` search, count and render from one pass over the
 original input, with no clipping after `-m`?
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. One haystack, re-match inside the clip | Keeps the separate count and render passes and every clip question (D82, D85, D87, D91). | `\A` means the start of the file. |
-| B. Suffix search (built) | 3–5 regex passes per `-U` search; `rebased_spans`; every clip question. One rough run put the count re-match alone at about +30%. | Matches rg's stdin output. |
-| **C. One pass, whole matches, no clip** | After `-m`, can print one more line than rg: the rest of a match that started on the last selected line. | About −230 / +40 lines and one regex pass. D82, D85, D87 become moot; D80 becomes A; D91 becomes A by construction. |
+| Option                                    | Costs                                                                                                                             | Buys                                                                                                                |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| A. One haystack, re-match inside the clip | Keeps the separate count and render passes and every clip question (D82, D85, D87, D91).                                          | `\A` means the start of the file.                                                                                   |
+| B. Suffix search (built)                  | 3–5 regex passes per `-U` search; `rebased_spans`; every clip question. One rough run put the count re-match alone at about +30%. | Matches rg's stdin output.                                                                                          |
+| **C. One pass, whole matches, no clip**   | After `-m`, can print one more line than rg: the rest of a match that started on the last selected line.                          | About −230 / +40 lines and one regex pass. D82, D85, D87 become moot; D80 becomes A; D91 becomes A by construction. |
 
 On `red red\nblue\n`, `-Unm1 'red(?:\nblue)?'` under C prints `1:red red` and
 `2:blue`. rg prints only line 1, but its own `-or '<$0>'` already shows
 `<red\nblue>`, so C is rg's `-o` view made consistent.
 
-**Recommendation: C.** **Would change it:** a requirement that `-U -m N`
-never prints a line past the N-th group's last line; then A.
+**Recommendation: C.** **Would change it:** a requirement that `-U -m N` never
+prints a line past the N-th group's last line; then A.
 
 ### Cluster 3: lines after `-m` (D89 tail, D90)
 
 **Question:** are lines printed after the `-m` limit always context?
 
-| Option | Costs | Buys |
-| --- | --- | --- |
+| Option                         | Costs                                                                                                                                                        | Buys                                                                                                 |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
 | **GNU's rule: always context** | Changes ferret's line-mode output on `-m N -A M` where a trailing line would match (it agrees with GNU and rg on the probe; today ferret differs from both). | Removes the tail search: about −70 lines, and no regex run on trailing lines. D89 A for `\A`, D90 A. |
-| Today's re-search of the tail | Keeps `tail_selection`, `tail_match` and the `-o` tail licence. | Nothing either oracle does. |
+| Today's re-search of the tail  | Keeps `tail_selection`, `tail_match` and the `-o` tail licence.                                                                                              | Nothing either oracle does.                                                                          |
 
-**Recommendation: GNU's rule.** **Would change it:** none known; both
-oracles already do this.
+**Recommendation: GNU's rule.** **Would change it:** none known; both oracles
+already do this.
 
 ### Cluster 4: unchanged
 
-D84 B (expanding a replacement that spans lines is what substitution means)
-and D88 A (rg's `replacement` field is a feature, not an artefact; GREP.md says
-JSON ignores `-r`).
+D84 B (expanding a replacement that spans lines is what substitution means) and
+D88 A (rg's `replacement` field is a feature, not an artefact; GREP.md says JSON
+ignores `-r`).
 
 **Recommendation:** take both as recommended.
 
@@ -5694,19 +5688,19 @@ JSON ignores `-r`).
 **Status: answered, 2026-10-19.**
 
 Question: when `ferret grep` is given no path, searches the current directory,
-and its filters leave nothing to search, should it exit 2 with a diagnostic,
-as rg 15.2.0 does ("No files were searched, which means ripgrep probably
-applied a filter you didn't expect"), or exit 1 silently?
+and its filters leave nothing to search, should it exit 2 with a diagnostic, as
+rg 15.2.0 does ("No files were searched, which means ripgrep probably applied a
+filter you didn't expect"), or exit 1 silently?
 
-Probed with the pinned binaries: GNU grep 3.12 and rg both exit 1 silently
-when an explicit path or an include glob leaves nothing to search; rg exits 2
-only in the no-path case above. GNU grep with no path reads stdin, so it has
-no conflicting behaviour. The random tests found about 200 differences, all
-of this one shape.
+Probed with the pinned binaries: GNU grep 3.12 and rg both exit 1 silently when
+an explicit path or an include glob leaves nothing to search; rg exits 2 only in
+the no-path case above. GNU grep with no path reads stdin, so it has no
+conflicting behaviour. The random tests found about 200 differences, all of this
+one shape.
 
-- **A — match rg in that one case.** About 10 lines: a count of files
-  searched, checked at exit only when no path operand was given; one test. No
-  cost on the search path. An agent whose filters exclude everything learns why.
+- **A — match rg in that one case.** About 10 lines: a count of files searched,
+  checked at exit only when no path operand was given; one test. No cost on the
+  search path. An agent whose filters exclude everything learns why.
 - **B — keep exit 1.** One less rule.
 
 Recommendation: A. Would change it: scripts that run ferret with no path and
@@ -5725,24 +5719,24 @@ empty match can occur?
 
 Built on `wt/grep-d98` as yes. Probed with rg 15.2.0, `--count-matches`:
 
-| Input   | Pattern | rg | ferret |
-| ------- | ------- | -: | -----: |
-| `abc`   | `''`    |  3 |      4 |
-| `abc`   | `x*`    |  3 |      4 |
-| `abc`   | `$`     |  1 |      1 |
-| `abc\n` | `''`    |  4 |      4 |
+| Input   | Pattern |  rg | ferret |
+| ------- | ------- | --: | -----: |
+| `abc`   | `''`    |   3 |      4 |
+| `abc`   | `x*`    |   3 |      4 |
+| `abc`   | `$`     |   1 |      1 |
+| `abc\n` | `''`    |   4 |      4 |
 
-rg already matches `$` at that position, so its 3 for `''` is inconsistent
-with its own `$`. GNU grep has no `--count-matches`: its `-c` counts lines, and
-`-o` prints no empty matches, which ferret now also does (D79 D).
+rg already matches `$` at that position, so its 3 for `''` is inconsistent with
+its own `$`. GNU grep has no `--count-matches`: its `-c` counts lines, and `-o`
+prints no empty matches, which ferret now also does (D79 D).
 
 - **A — yes (as built).** The count is the same with or without a final LF, and
   agrees with where `$` matches. 89 exclusion rows; no special case in code.
 - **B — match rg.** A rule that drops the final empty match only when the file
   has no final LF, and only for patterns that are not anchored with `$`.
 
-Recommendation: A, under D97 (simpler, and consistent). Would change it: a
-tool that depends on rg's count for unterminated files.
+Recommendation: A, under D97 (simpler, and consistent). Would change it: a tool
+that depends on rg's count for unterminated files.
 
 > Dave: Agree with all of your recommendations from D100 up.
 
@@ -5755,16 +5749,16 @@ tool that depends on rg's count for unterminated files.
 Question: under `-U`, should `-c` keep counting matches for a pattern that can
 match LF, as GREP.md documents since M7, or count selected lines?
 
-On `foo foo\nfoo\n` with `foo(?:\nbar)?`: ferret and rg both give 3 for
-`-Uc` and 2 for `-Ucm1`. With `-Ucm2` ferret gives 3, because D98 takes whole
-line groups; rg gives 2, because it stops after two matches. Patterns that
-cannot match LF count lines in both tools.
+On `foo foo\nfoo\n` with `foo(?:\nbar)?`: ferret and rg both give 3 for `-Uc`
+and 2 for `-Ucm1`. With `-Ucm2` ferret gives 3, because D98 takes whole line
+groups; rg gives 2, because it stops after two matches. Patterns that cannot
+match LF count lines in both tools.
 
 - **A — keep match counts (as built).** No change; agrees with rg on `-Uc` and
   `-Ucm1`; `-c` equals `--count-matches` for this class.
-- **B — always count lines.** `-c` means lines everywhere, as in GNU grep.
-  Costs new differences from rg on `-Uc` and `-Ucm1`, more exclusion rows, and
-  edits to GREP.md and the M7 spec test.
+- **B — always count lines.** `-c` means lines everywhere, as in GNU grep. Costs
+  new differences from rg on `-Uc` and `-Ucm1`, more exclusion rows, and edits
+  to GREP.md and the M7 spec test.
 
 Recommendation: A. Would change it: wanting `-c` to mean lines everywhere more
 than agreement with rg.
@@ -5778,16 +5772,17 @@ than agreement with rg.
 **Status: answered, 2026-10-20.**
 
 Question: when grep cannot create or write the temp file a capture over 4 MiB
-spills to (D93), should that fail only the file being captured, or the whole
-run as now?
+spills to (D93), should that fail only the file being captured, or the whole run
+as now?
 
 Found by the hostile suite and reproduced: with `r/a` holding `hit small`, `r/b`
-holding one 6 MiB matching line, `TMPDIR=/nonexistent FERRET_SEARCH_THREADS=1
-ferret grep -uu hit r` prints only `writing stdout: create output spill …` and
-exits 2. `r/a`'s match is never printed. At `ulimit -n 32` and 32 threads,
-1,900 of 4,000 small files were dropped this way without any message naming
-them. rg printed every file. GREP.md documents spill faults as fatal, so this
-is the design working as written. The message also blames stdout.
+holding one 6 MiB matching line,
+`TMPDIR=/nonexistent FERRET_SEARCH_THREADS=1 ferret grep -uu hit r` prints only
+`writing stdout: create output spill …` and exits 2. `r/a`'s match is never
+printed. At `ulimit -n 32` and 32 threads, 1,900 of 4,000 small files were
+dropped this way without any message naming them. rg printed every file. GREP.md
+documents spill faults as fatal, so this is the design working as written. The
+message also blames stdout.
 
 - **A — fail the file.** Name the file in a diagnostic, publish nothing for it,
   carry on, exit 2: the same treatment as a read error. About 30 lines; the
@@ -5819,12 +5814,12 @@ must hold the file's whole output (or D102 applies).
 - **A — stream at the head.** Once a capture passes 4 MiB, the worker waits for
   the output writer, writes what it has, and writes the rest directly as it
   scans. A closed pipe is then seen on the next write. If the closing check
-  finds the file changed, what was printed cannot be withdrawn: grep says so
-  and exits 2, without a retry. Buys: `| head` in milliseconds, no temp disk,
-  and the spill machinery can probably be deleted (D97: simpler). Costs: other
+  finds the file changed, what was printed cannot be withdrawn: grep says so and
+  exits 2, without a retry. Buys: `| head` in milliseconds, no temp disk, and
+  the spill machinery can probably be deleted (D97: simpler). Costs: other
   workers' groups wait while one file streams, up to D93's queue bound, then
-  workers stall; "one version per file" weakens to "one version or a
-  diagnostic" for files over 4 MiB.
+  workers stall; "one version per file" weakens to "one version or a diagnostic"
+  for files over 4 MiB.
 - **B — poll stdout for closure.** The output thread checks fd 1 for a closed
   reader while it waits. Cheap, but it does not help `| head -n1` on one file,
   because nothing is written for head to close on until the scan ends.
@@ -5837,14 +5832,13 @@ large file's output from two versions.
 
 **Answer: A.**
 
-
-**Applied 2026-10-20, by the D103 A answer's own rule:** a temp-file fault
-after a file has started streaming (a before-context spool that fails on a
-later long line, say) keeps the printed prefix, names the file and the fault,
-continues with other files and exits 2, without a retry. Before the first
-published byte, D102 A applies and nothing for the file is printed. For
-`--json`, the begun group is closed and its statistics cover only what was
-observed. Raised by Sol while building the slice; not a new question.
+**Applied 2026-10-20, by the D103 A answer's own rule:** a temp-file fault after
+a file has started streaming (a before-context spool that fails on a later long
+line, say) keeps the printed prefix, names the file and the fault, continues
+with other files and exits 2, without a retry. Before the first published byte,
+D102 A applies and nothing for the file is printed. For `--json`, the begun
+group is closed and its statistics cover only what was observed. Raised by Sol
+while building the slice; not a new question.
 
 ## D104 — Files that grow during the search
 
@@ -5868,13 +5862,13 @@ mid-read; a randomised run saw 428 growth signatures and no mixed bytes.
 - **A — keep exit 2.**
 - **B — accept growth.** Read only up to the first observed size; accept the
   read when device and inode match and the new size is no smaller. About 20
-  lines in the checked read. Costs: a copytruncate that lands mid-read can
-  print a mix of old and new bytes, as rg can.
-- **C — B, but only after the one retry fails.** Same risk, slightly rarer,
-  and one more read of every growing file.
+  lines in the checked read. Costs: a copytruncate that lands mid-read can print
+  a mix of old and new bytes, as rg can.
+- **C — B, but only after the one retry fails.** Same risk, slightly rarer, and
+  one more read of every growing file.
 
-Recommendation: B. Would change it: logs rotated by copytruncate being common
-in the trees ferret searches.
+Recommendation: B. Would change it: logs rotated by copytruncate being common in
+the trees ferret searches.
 
 > Dave: Agree with all of your recommendations from D100 up.
 
@@ -5887,23 +5881,23 @@ in the trees ferret searches.
 Question: should `ferret grep -uu` (the live walk, no index) walk on several
 threads, as `ferret find` already does?
 
-Measured on a deep tree of ~300k small files: one producer thread does the
-whole walk, using 1.12 s CPU, which is the whole wall time. More workers do not
-help: ferret stays at ~1 s from 2 threads up, about 3.5–4× rg's 0.26 s.
-`ferret find -I` makes the same walk (the same ~490k syscalls) in 0.07–0.09 s
-on ~15 threads.
+Measured on a deep tree of ~300k small files: one producer thread does the whole
+walk, using 1.12 s CPU, which is the whole wall time. More workers do not help:
+ferret stays at ~1 s from 2 threads up, about 3.5–4× rg's 0.26 s.
+`ferret find -I` makes the same walk (the same ~490k syscalls) in 0.07–0.09 s on
+~15 threads.
 
 - **A — keep the serial producer.** No code. deep-uu stays ~0.9 s; src-uu keeps
   a ~0.2 s floor.
 - **B — several producers, each owning a split of the walk**, reusing find's
   `LiveWalk::split` and its donation queue, all feeding the existing queue.
-  About 300–400 lines with tests; one thread keeps the serial path, and
-  `--live` stays serial at first. Expected 0.15–0.3 s (estimated from find's
-  walk, not measured). Output order is already completion order, so nothing
-  visible changes.
-- **C — workers walk their own subtrees** (rg's model, no producer). The
-  largest rewrite. Gives directory locality for free, but gives up P2's rule
-  that any idle worker takes any task as soon as it exists.
+  About 300–400 lines with tests; one thread keeps the serial path, and `--live`
+  stays serial at first. Expected 0.15–0.3 s (estimated from find's walk, not
+  measured). Output order is already completion order, so nothing visible
+  changes.
+- **C — workers walk their own subtrees** (rg's model, no producer). The largest
+  rewrite. Gives directory locality for free, but gives up P2's rule that any
+  idle worker takes any task as soon as it exists.
 
 Recommendation: B. Would change it: `--live` (policy mode) being the main use;
 then split the policy stack in the same slice, about a third more code.
@@ -5915,24 +5909,24 @@ then split the policy stack in the same slice, about a third more code.
 **Answer: parallel walks for both `-uu` and `--live`, built orthogonally.** The
 complicated part (find's sibling donation, suspended donors, the active count
 and cancellation in `find/parallel.rs`) becomes a reusable walk scheduler,
-generic over what each worker does with an entry. find evaluates its
-expression; grep runs the checked read and search and hands the group to the
-output thread. `--live` gives each split its own copy of the D13 policy state.
-Neither B nor C as written: the scheduler is shared, not duplicated.
+generic over what each worker does with an entry. find evaluates its expression;
+grep runs the checked read and search and hands the group to the output thread.
+`--live` gives each split its own copy of the D13 policy state. Neither B nor C
+as written: the scheduler is shared, not duplicated.
 
 ## D106 — Keeping a directory's files on one worker (index mode)
 
 **Status: answered, 2026-10-20.**
 
-Question: should a worker take a run of consecutive small files at once, so
-that one directory's files are read by one worker?
+Question: should a worker take a run of consecutive small files at once, so that
+one directory's files are read by one worker?
 
 Measured on the deep tree with its index, at 32 threads: 0.70 s wall and
 8.7–12.5 s of kernel time, against rg's 0.26 s. Neighbouring files go to
 different workers, and each re-opens the same directories for the checked-path
-rule (D21): 514k directory opens at 32 threads against 84k at 1. This is most
-of why 32 threads runs slower than 8 (see D96's measurement note). Taking runs
-of 16 tasks cuts kernel time to 2–4 s; with D107 B the wall falls to ~0.50 s.
+rule (D21): 514k directory opens at 32 threads against 84k at 1. This is most of
+why 32 threads runs slower than 8 (see D96's measurement note). Taking runs of
+16 tasks cuts kernel time to 2–4 s; with D107 B the wall falls to ~0.50 s.
 
 - **A — batched take.** A worker takes up to 16 consecutive tasks whose sizes
   sum to at most 64 KiB. About 40 lines. Cost: up to 15 small files (64 KiB in
@@ -5944,8 +5938,8 @@ of 16 tasks cuts kernel time to 2–4 s; with D107 B the wall falls to ~0.50 s.
   lines and a new concurrent structure to review.
 - **C — share checked directory descriptors across workers.** Scheduling
   unchanged, but it needs a sharded descriptor map with an LRU against D21's
-  1,024-descriptor budget. A quick global-mutex version cut kernel time but
-  made the wall worse (1.24 s).
+  1,024-descriptor budget. A quick global-mutex version cut kernel time but made
+  the wall worse (1.24 s).
 
 Recommendation: B. Would change it: accepting a bounded hold-back of up to 15
 small files behind a slow one; then A, for a quarter of the code.
@@ -5984,9 +5978,9 @@ streaming latency on slow filesystems mattering more than CPU; then C.
 
 **Status: answered, 2026-10-21.**
 
-Question: when the system refuses a search thread (for example
-`RLIMIT_NPROC`, or a thread limit under load), should grep still finish the
-search on fewer threads, and does the refusal change the exit status?
+Question: when the system refuses a search thread (for example `RLIMIT_NPROC`,
+or a thread limit under load), should grep still finish the search on fewer
+threads, and does the refusal change the exit status?
 
 Astra's review of the grep stack found the answer depends on which spawn is
 refused. With `pthread_create` failing on demand at four threads:
@@ -6006,10 +6000,10 @@ no output at all.
   thread. The exit status describes the search only. Cost: about 30 lines to
   restructure the outer spawn so a refusal doesn't consume the operands; a
   resource limit that makes grep slow is invisible.
-- **B — degrade and warn.** As A, plus one stderr line per run, "ferret: searching
-  with N of M threads: <cause>". Exit status unchanged. Cost: A's 30 lines plus
-  a latch; stderr is no longer empty on every exit-0 run, which GNU and rg
-  conventions don't promise but our tests often assert.
+- **B — degrade and warn.** As A, plus one stderr line per run, "ferret:
+  searching with N of M threads: <cause>". Exit status unchanged. Cost: A's 30
+  lines plus a latch; stderr is no longer empty on every exit-0 run, which GNU
+  and rg conventions don't promise but our tests often assert.
 - **C — error everywhere.** Fall back where possible so the output is complete,
   but latch the refusal and exit 2 with the message. Consistent with "anything
   on stderr means exit 2". Cost: a script sees failure for a search that
@@ -6027,8 +6021,8 @@ treating thread limits as never worth a message (then A).
 
 **Status: answered, 2026-10-21.**
 
-Question: while one file streams its output through the publisher (D103 A),
-what should another worker do when its own capture passes 4 MiB?
+Question: while one file streams its output through the publisher (D103 A), what
+should another worker do when its own capture passes 4 MiB?
 
 Today it blocks until that stream ends, so files with heavy output publish one
 at a time and the pool idles. Measured on src-uu (a source tree with 32 files
@@ -6038,19 +6032,19 @@ whose `-v` output totals 197 MiB) at T=32, locked, after the walk-lending fix
 gives 0.42 / 0.29 s, with 513 MB RSS.
 
 - **A — keep blocking at 4 MiB.** No new code. Resident capture stays at
-  (2T+1)×4 MiB + (4T+1)×64 KiB. About 1.7× slower than 3348266 on `-v` and
-  1.5× on `--json` for trees with several big-output files.
+  (2T+1)×4 MiB + (4T+1)×64 KiB. About 1.7× slower than 3348266 on `-v` and 1.5×
+  on `--json` for trees with several big-output files.
 - **B — one shared capture budget of D93's total.** A waiting owner keeps
-  capturing past 4 MiB while the pool's (2T+1)×4 MiB total has room, and
-  streams from the 4 MiB point once the publisher is free, so `| head` still
-  sees output early. D93's bound is unchanged; one file may use most of it.
-  Estimated 0.42–0.77 s on `-v` (unmeasured). 60–100 lines: a shared counter
-  and a wait in the capture path. Multi-GiB single files stay serial: huge-uu
-  `--json` stays at 11.7 s, against 3.5 s at 3348266.
-- **C — spill a waiting owner's capture to a temp file.** Recovers the
-  multi-GiB case too (3348266, which spilled, ran huge `--json` in 3.45 s).
-  Restores the spill code removed in 938054a and its fault paths (D102: a
-  full or unwritable temp directory), and writes the output's size to disk.
+  capturing past 4 MiB while the pool's (2T+1)×4 MiB total has room, and streams
+  from the 4 MiB point once the publisher is free, so `| head` still sees output
+  early. D93's bound is unchanged; one file may use most of it. Estimated
+  0.42–0.77 s on `-v` (unmeasured). 60–100 lines: a shared counter and a wait in
+  the capture path. Multi-GiB single files stay serial: huge-uu `--json` stays
+  at 11.7 s, against 3.5 s at 3348266.
+- **C — spill a waiting owner's capture to a temp file.** Recovers the multi-GiB
+  case too (3348266, which spilled, ran huge `--json` in 3.45 s). Restores the
+  spill code removed in 938054a and its fault paths (D102: a full or unwritable
+  temp directory), and writes the output's size to disk.
 
 Recommendation: B. It keeps D93 exactly, needs no disk, and fixes the common
 case of a source tree with a few big generated or log files. Would change it:
@@ -6065,33 +6059,32 @@ heavy output from multi-GiB single files mattering; only C fixes that.
 > Dave: Also, agree on D110.
 
 Question: when a client connects to a ferretd that has already decided to exit,
-should the daemon stop that from happening, or should the client wait and
-retry?
+should the daemon stop that from happening, or should the client wait and retry?
 
 Found while fixing the watch idle-exit flake (7b5f8e3); the evidence is from
 reading the code at 7b5f8e3. Once the idle loop in `daemon.rs` breaks, ferretd
-sets `stop`, joins the writer, calls `close_writer`, removes its socket and
-only then drops the endpoint lock. Until the socket is removed, `connect`
-succeeds: the listener thread keeps accepting, but nobody reads the channel,
-and the streams are closed when `run` returns. The client sees EOF before any
-hello. The same thing happens in two other places. During an explicit drain
-(the build-mismatch replacement), the main loop drops `Accepted` streams and
-`connection()` returns before writing a hello. A 33rd client (`CLIENTS = 32`)
-is also dropped without a hello.
+sets `stop`, joins the writer, calls `close_writer`, removes its socket and only
+then drops the endpoint lock. Until the socket is removed, `connect` succeeds:
+the listener thread keeps accepting, but nobody reads the channel, and the
+streams are closed when `run` returns. The client sees EOF before any hello. The
+same thing happens in two other places. During an explicit drain (the
+build-mismatch replacement), the main loop drops `Accepted` streams and
+`connection()` returns before writing a hello. A 33rd client (`CLIENTS = 32`) is
+also dropped without a hello.
 
-What the client does with that EOF (`client.rs`, `connect_owner`): the error
-is `Owner`, not `NoOwner`, because it did connect. Queries then fall back to
-the in-process engine, which is correct, just not served by the daemon. Writer
-commands (`index`, `roots remove`) fail with exit 3 and "writer command:
-daemon closed the connection". The window is usually milliseconds: the
-writer is idle, so `join` returns as soon as `Intake` wakes it. But if the
-writer had already taken a debounced burst when the exit was decided, the
-window is the whole of that refresh, which takes seconds on a large tree. With
-the production idle of 15 minutes this is rare. Drain makes it more likely,
-since that is when clients are actively arriving.
+What the client does with that EOF (`client.rs`, `connect_owner`): the error is
+`Owner`, not `NoOwner`, because it did connect. Queries then fall back to the
+in-process engine, which is correct, just not served by the daemon. Writer
+commands (`index`, `roots remove`) fail with exit 3 and "writer command: daemon
+closed the connection". The window is usually milliseconds: the writer is idle,
+so `join` returns as soon as `Intake` wakes it. But if the writer had already
+taken a debounced burst when the exit was decided, the window is the whole of
+that refresh, which takes seconds on a large tree. With the production idle of
+15 minutes this is rare. Drain makes it more likely, since that is when clients
+are actively arriving.
 
-Two locks rule out a second writer whatever we choose, and they were checked
-for each option:
+Two locks rule out a second writer whatever we choose, and they were checked for
+each option:
 
 - the endpoint lock (`ferret/lock` in the runtime dir) is held from startup
   until after the socket is removed. A starter that cannot take it, and whose
@@ -6105,71 +6098,69 @@ So no option can let two writers touch the index at once. They differ in what
 the client sees.
 
 - **A — remove the socket as soon as the exit is decided, before joining the
-  writer.** About 10 lines in `run`: move the identity-checked
-  `remove_socket` above `writer.join()`, keeping the lock until the end.
-  What it buys: new connections get `ENOENT` straight away, and queries take
-  the no-owner path: spawn a starter, answer in-process. The starter waits on
-  the endpoint lock, polling every 20 ms, and then wins. If the join outlasts
-  10 s, it gives up and the next client spawns another. What it costs: a
-  writer command now reaches `NoOwner` and runs in-process, but the exiting
-  writer still holds the catalog flock. So it fails with "another `ferret
-  index` holds the catalog lock", which replaces one error with another.
-  Streams already in the channel or the kernel backlog when the socket is
-  removed still see EOF. It does nothing for drain or the 33rd client. What it
-  forecloses: nothing, and it combines with B.
-- **B — the client treats EOF before hello as an owner leaving, and waits for
-  it to go.** About 15 lines in `connect_owner`. On EOF before hello, record
-  the socket's dev/ino in `draining_socket` (the existing build-mismatch wait)
-  and `continue`. Once the socket is gone or replaced, behave as if no owner
-  had been seen. A writer command then finds no owner and runs in-process,
-  because `close_writer` runs before the socket is removed, so the flock is
-  already free. A query spawns a daemon and answers in-process as today. What
-  it buys: one fix for idle exit, drain and the client cap, and no
-  daemon-side change. What it costs in latency: the time until the old
-  daemon removes its socket, plus up to one 20 ms poll. That is milliseconds
-  when the writer is idle. In the bad case it is the rest of an in-flight
-  refresh, capped at the 10 s startup deadline, after which today's
-  `OwnerTimeout` message stands. Queries should keep falling back at once
-  instead of waiting, so the wait applies to writers only. For the client cap
-  the socket never goes away, so a writer would wait out the whole 10 s and
-  then report `OwnerTimeout`. What it forecloses: a daemon can no longer
-  refuse a writer "now, try later" with a silent close; it would have to say
-  so in a hello.
-- **C — accept it and document it.** No code. Writer commands that race an
-  exit or a drain fail with exit 3, and a retry by the user succeeds. What it
-  costs: a scripted `ferret index` in a cron job or a git hook fails at
-  random, at a rate set by how often it lands on the idle boundary.
+  writer.** About 10 lines in `run`: move the identity-checked `remove_socket`
+  above `writer.join()`, keeping the lock until the end. What it buys: new
+  connections get `ENOENT` straight away, and queries take the no-owner path:
+  spawn a starter, answer in-process. The starter waits on the endpoint lock,
+  polling every 20 ms, and then wins. If the join outlasts 10 s, it gives up and
+  the next client spawns another. What it costs: a writer command now reaches
+  `NoOwner` and runs in-process, but the exiting writer still holds the catalog
+  flock. So it fails with "another `ferret index` holds the catalog lock", which
+  replaces one error with another. Streams already in the channel or the kernel
+  backlog when the socket is removed still see EOF. It does nothing for drain or
+  the 33rd client. What it forecloses: nothing, and it combines with B.
+- **B — the client treats EOF before hello as an owner leaving, and waits for it
+  to go.** About 15 lines in `connect_owner`. On EOF before hello, record the
+  socket's dev/ino in `draining_socket` (the existing build-mismatch wait) and
+  `continue`. Once the socket is gone or replaced, behave as if no owner had
+  been seen. A writer command then finds no owner and runs in-process, because
+  `close_writer` runs before the socket is removed, so the flock is already
+  free. A query spawns a daemon and answers in-process as today. What it buys:
+  one fix for idle exit, drain and the client cap, and no daemon-side change.
+  What it costs in latency: the time until the old daemon removes its socket,
+  plus up to one 20 ms poll. That is milliseconds when the writer is idle. In
+  the bad case it is the rest of an in-flight refresh, capped at the 10 s
+  startup deadline, after which today's `OwnerTimeout` message stands. Queries
+  should keep falling back at once instead of waiting, so the wait applies to
+  writers only. For the client cap the socket never goes away, so a writer would
+  wait out the whole 10 s and then report `OwnerTimeout`. What it forecloses: a
+  daemon can no longer refuse a writer "now, try later" with a silent close; it
+  would have to say so in a hello.
+- **C — accept it and document it.** No code. Writer commands that race an exit
+  or a drain fail with exit 3, and a retry by the user succeeds. What it costs:
+  a scripted `ferret index` in a cron job or a git hook fails at random, at a
+  rate set by how often it lands on the idle boundary.
 
 Recommendation: B, for writer commands only. It is the one option that turns
-every no-hello close into the right outcome. It relies on an ordering the
-daemon already guarantees (writer lock released, then socket removed, then
-endpoint lock released), and it covers drain, which is the more likely of the
-three windows. A is cheap, but it moves the writer failure from EOF to the
+every no-hello close into the right outcome. It relies on an ordering the daemon
+already guarantees (writer lock released, then socket removed, then endpoint
+lock released), and it covers drain, which is the more likely of the three
+windows. A is cheap, but it moves the writer failure from EOF to the
 catalog-lock error, so on its own it does not help.
 
-What would change it: if refreshes taken after the exit decision often run
-for seconds (a large tree with heavy churn), B's wait would become visible. Then
-add A as well, and have the writer refuse new bursts once `stop` is set, so the
-join is always short.
+What would change it: if refreshes taken after the exit decision often run for
+seconds (a large tree with heavy churn), B's wait would become visible. Then add
+A as well, and have the writer refuse new bursts once `stop` is set, so the join
+is always short.
 
 ## D111 — Indexed grep pays for the whole index on every call
 
-**Status: A built (2026-10-21); B's DocNames removal built (2026-11-07).**
-Grep keeps indexed scheduling and uses catalog `nlink > 1` or document inode
+**Status: A built (2026-10-21); B's DocNames removal built (2026-11-07).** Grep
+keeps indexed scheduling and uses catalog `nlink > 1` or document inode
 references `> 1` as a duplicate-cache hint, without building `DocNames`.
 Distinct equal-content files can share a document; `st_nlink` alone misses
-those. Links outside the roots can enable unnecessary caching, and stale
-nlink can miss reuse; every selected name still gets a checked read or stat
-before replay. Output keeps each selected name, including hard-link aliases.
+those. Links outside the roots can enable unnecessary caching, and stale nlink
+can miss reuse; every selected name still gets a checked read or stat before
+replay. Output keeps each selected name, including hard-link aliases.
 
 Measured in release at 300,300 names, searching the same 1,000-file subtree:
-cold daemon first/warm grep 13.39/3.44 ms before, 5.05/4.32 ms after;
-controlled cross-epoch resident batch first/warm 16.26/7.34 ms before,
-8.26/6.69 ms after (reload excluded, same shared grep execution). These are
-single first/warm pairs, not medians. Writer following may build `DocNames`
-before grep arrives; ordinary content search and following still need names.
-The in-process one-shot opener already skips interning and defers `NameIndex`;
-loading and validating only selected sections would be a separate change.
+cold daemon first/warm grep 13.39/3.44 ms before, 5.05/4.32 ms after; controlled
+cross-epoch resident batch first/warm 16.26/7.34 ms before, 8.26/6.69 ms after
+(reload excluded, same shared grep execution). These are single first/warm
+pairs, not medians. Writer following may build `DocNames` before grep arrives;
+ordinary content search and following still need names. The in-process one-shot
+opener already skips interning and defers `NameIndex`; loading and validating
+only selected sections would be a separate change.
 
 > Dave: I'm not sure I understand why A is more work and helps less. For any
 > user that can't reach the daemon, perhaps ferret is not for them. I've had no
@@ -6179,23 +6170,23 @@ loading and validating only selected sections would be a separate change.
 > in general.
 
 Question: should a directory `ferret grep` stop paying, on every call, a
-start-up cost that grows with every name in the index rather than with the
-tree it searches?
+start-up cost that grows with every name in the index rather than with the tree
+it searches?
 
 Evidence. **Measured** in the impact investigation (8f72c86, warm, the same
-62-file tree searched through indexes that differ only in how many other
-names they hold): 2.4 ms with its own 102-name index, 11.0 ms at 64k names,
-22.7 ms at 250k, 80.1 ms at 1M; rg 4.1–4.5 ms throughout. About 75 µs per
-1,000 names, independent of thread count. Linear extrapolation to D40's 10M
-target: **~0.75 s per call** (the report's "~210 ms" at 10M is that figure
-weighted by the 28% of invocations that search a directory, not a per-call
-cost). **Measured** here, same tree and 64k index, 15 runs each: content grep
-11.0 ms; `grep --files` 2.9 ms; `-u` 2.6 ms; `--live` 5.0 ms. `--files` walks
-the same catalog subtree, so the catalog walk itself is not the cost.
-Earlier measurements: SCAN.md § Remaining gap puts "catalog residency, in
-`Engine::open`" at 9 ms and "document names, live set and pin" at 4 ms on a
-112k-name catalog; D78 measured the resident-name build alone at 300 ms on a
-synthetic 10M catalog, with an 841 MB peak.
+62-file tree searched through indexes that differ only in how many other names
+they hold): 2.4 ms with its own 102-name index, 11.0 ms at 64k names, 22.7 ms at
+250k, 80.1 ms at 1M; rg 4.1–4.5 ms throughout. About 75 µs per 1,000 names,
+independent of thread count. Linear extrapolation to D40's 10M target: **~0.75 s
+per call** (the report's "~210 ms" at 10M is that figure weighted by the 28% of
+invocations that search a directory, not a per-call cost). **Measured** here,
+same tree and 64k index, 15 runs each: content grep 11.0 ms; `grep --files` 2.9
+ms; `-u` 2.6 ms; `--live` 5.0 ms. `--files` walks the same catalog subtree, so
+the catalog walk itself is not the cost. Earlier measurements: SCAN.md §
+Remaining gap puts "catalog residency, in `Engine::open`" at 9 ms and "document
+names, live set and pin" at 4 ms on a 112k-name catalog; D78 measured the
+resident-name build alone at 300 ms on a synthetic 10M catalog, with an 841 MB
+peak.
 
 **Read from the code at cba36ae** (the impact report's claims hold, with one
 correction):
@@ -6210,15 +6201,15 @@ correction):
 - Grep never reads the `NameIndex`. Its uses of the pin are `catalog()` (the
   `CatalogSource` subtree walk), `grep_candidates` (live `DocSet` plus content
   postings), `doc_names_until` and `search_threads`. The only consumer of
-  `DocNames` is `groups.rs:959`, which asks whether a document has more than
-  one name (hard links); building it is one pass over every name
-  (`plan.rs:211`, "2 ms at 112k names" in its comment).
+  `DocNames` is `groups.rs:959`, which asks whether a document has more than one
+  name (hard links); building it is one pass over every name (`plan.rs:211`, "2
+  ms at 112k names" in its comment).
 - `grep --files` already opens differently (`grep/names.rs:23`): `Catalog::open`
   plus `load(CatalogSource::sections())` — Names, Links, Roots, Entries — with
   no resident build and no name index. That is the 2.9 ms row above.
 - The daemon protocol (`protocol.rs` `Op`) has search, find, status, reload,
-  index and roots-remove. Find already streams its output through the daemon
-  as `stdout`/`stderr` frames (`find_json.rs` `FrameOutput`, rendered in
+  index and roots-remove. Find already streams its output through the daemon as
+  `stdout`/`stderr` frames (`find_json.rs` `FrameOutput`, rendered in
   `daemon/client.rs:442`), so a grep route has a precedent to copy.
 - A section is read whole and checked whole (`read.rs:789` `load_one`,
   `format::check`). There is no row-range read.
@@ -6227,40 +6218,40 @@ Options:
 
 - **A — serve directory grep through the daemon.** Add `Op::Grep`; the client
   resolves tty, colour and heading locally and sends them as explicit flags,
-  with its cwd; the daemon runs the existing grep host against a frame sink;
-  the client renders frames and maps the `end` exit. Stdin and explicit file
-  operands stay in-process. About 500–700 lines with tests, all in the
-  `ferret` crate: `grep.rs` split so the host takes a writer, cwd and pin as
-  parameters rather than reaching for `io::stdout()` and `current_dir()`;
-  a `batch::grep_request`; the client arm. No new crate edge, no dependency.
-  What it buys: the open drops to a connect and hello while a daemon is up,
-  at any index size; candidates come from a followed, fresher generation. What
-  it costs: every output byte is JSON-framed in the daemon and decoded in the
-  client — negligible at the median 11 output lines, unmeasured on dense
-  output, where ferret is now only 0.91× rg (C3). The first call with no daemon
-  still pays the full in-process open and spawns ferretd (as `search` does,
-  D78). It gives nothing where no daemon can run: `FERRET_NO_DAEMON=1`, or an
-  agent sandbox that cannot reach the runtime socket — and agents are most of
-  the callers. Forecloses nothing.
+  with its cwd; the daemon runs the existing grep host against a frame sink; the
+  client renders frames and maps the `end` exit. Stdin and explicit file
+  operands stay in-process. About 500–700 lines with tests, all in the `ferret`
+  crate: `grep.rs` split so the host takes a writer, cwd and pin as parameters
+  rather than reaching for `io::stdout()` and `current_dir()`; a
+  `batch::grep_request`; the client arm. No new crate edge, no dependency. What
+  it buys: the open drops to a connect and hello while a daemon is up, at any
+  index size; candidates come from a followed, fresher generation. What it
+  costs: every output byte is JSON-framed in the daemon and decoded in the
+  client — negligible at the median 11 output lines, unmeasured on dense output,
+  where ferret is now only 0.91× rg (C3). The first call with no daemon still
+  pays the full in-process open and spawns ferretd (as `search` does, D78). It
+  gives nothing where no daemon can run: `FERRET_NO_DAEMON=1`, or an agent
+  sandbox that cannot reach the runtime socket — and agents are most of the
+  callers. Forecloses nothing.
 - **B — open only what grep reads.** A grep constructor that does what
   `grep --files` does: `Catalog::open` without `into_resident`, no
   `NameIndex::new`, sections loaded by the calls that need them; and the
   hard-link check at `groups.rs:959` reads the inode's `st_nlink` (already a
   section) instead of a whole `DocNames`. About 100–150 lines in `engine.rs`,
   `grep.rs` and `grep/groups.rs`, plus a test that grep never builds resident
-  names (`grep/names.rs` has the `OPENED` hook to copy). No format change,
-  no crate edge, no dependency. What it buys (estimated, not measured): most
-  of the 8 ms at 64k — the residual is the content open, the live `DocSet` and
+  names (`grep/names.rs` has the `OPENED` hook to copy). No format change, no
+  crate edge, no dependency. What it buys (estimated, not measured): most of the
+  8 ms at 64k — the residual is the content open, the live `DocSet` and
   whole-section reads, so roughly 4–5 ms, against rg's 4.1; at 10M it removes
   the 300 ms name build and the DocNames pass, leaving whole-section reads of a
-  ~420 MB snapshot (this index is 42 B per name) at perhaps 100–250 ms. It
-  stays O(index), with a smaller constant; it works with or without a daemon.
-  It reopens D78 for grep only: D78 A kept the build on every open because
-  `search` reaches a daemon, and grep does not; D78's own "would change it"
-  was this case. Forecloses nothing; A can come later on top.
+  ~420 MB snapshot (this index is 42 B per name) at perhaps 100–250 ms. It stays
+  O(index), with a smaller constant; it works with or without a daemon. It
+  reopens D78 for grep only: D78 A kept the build on every open because `search`
+  reaches a daemon, and grep does not; D78's own "would change it" was this
+  case. Forecloses nothing; A can come later on top.
 - **C — proportional to the tree: read only the operand's subtree.** Row-range
-  section reads with per-row checks, overlay records applied to a partial
-  view, and a walk that reads children by range. A storage-reader change in
+  section reads with per-row checks, overlay records applied to a partial view,
+  and a walk that reads children by range. A storage-reader change in
   `ferret-catalog` plus `ferret-query`'s walk: weeks, not days, and a second
   validation model beside whole-section checks. Buys rg-like scaling with no
   daemon. Nothing needs it if A and B both land.
@@ -6270,15 +6261,15 @@ Options:
 
 Recommendation: B now, A when indexes grow past about 1M names. **Fastest and
 simplest disagree here:** A is fastest (near zero open while a daemon runs, at
-any size) but is the larger change and does nothing for sandboxed or
-no-daemon agents; B is the simplest (a grep-only open path that copies
-`--files`) and helps every call, but stays linear in the index. B's
-estimates need one measurement after it lands; if the residual at 1M names is
-still over 50 ms, A becomes the real fix rather than a later one.
+any size) but is the larger change and does nothing for sandboxed or no-daemon
+agents; B is the simplest (a grep-only open path that copies `--files`) and
+helps every call, but stays linear in the index. B's estimates need one
+measurement after it lands; if the residual at 1M names is still over 50 ms, A
+becomes the real fix rather than a later one.
 
-What would change it: evidence that agent sandboxes reach the daemon socket
-and that real indexes will approach 10M soon; then do A first, and B only for
-the no-daemon path.
+What would change it: evidence that agent sandboxes reach the daemon socket and
+that real indexes will approach 10M soon; then do A first, and B only for the
+no-daemon path.
 
 ## D112 — Grep on a directory no index covers
 
@@ -6286,187 +6277,186 @@ the no-daemon path.
 
 > Dave: go with D112 B, matching rg's ignore behaviour
 
-Read as: an operand no index covers is searched live, anchored at the
-enclosing work tree, with rg's ignore rules rather than D13's. So the
-fallback reads `.gitignore` files from the work-tree top down, plus
-`.git/info/exclude`, the global git excludes file, `.ignore` and `.rgignore`;
-skips hidden entries; applies no `DEFAULT_IGNORE` and no 8 MiB size cap; and
-always searches an operand it is given by name, even an ignored one, while
-still applying the parent directories' rules inside it. Checked with rg
-15.1.0 (2026-10-21): with `.gitignore` holding `target/` and `*.log`,
-`rg hit target` searches `target/a.txt` and `target/sub/b.txt` but not
-`target/c.log`. Behaviour is pinned by differential tests against the dev
-shell's `FERRET_RG`, not by reading rg's source. A's message fixes land too.
+Read as: an operand no index covers is searched live, anchored at the enclosing
+work tree, with rg's ignore rules rather than D13's. So the fallback reads
+`.gitignore` files from the work-tree top down, plus `.git/info/exclude`, the
+global git excludes file, `.ignore` and `.rgignore`; skips hidden entries;
+applies no `DEFAULT_IGNORE` and no 8 MiB size cap; and always searches an
+operand it is given by name, even an ignored one, while still applying the
+parent directories' rules inside it. Checked with rg 15.1.0 (2026-10-21): with
+`.gitignore` holding `target/` and `*.log`, `rg hit target` searches
+`target/a.txt` and `target/sub/b.txt` but not `target/c.log`. Behaviour is
+pinned by differential tests against the dev shell's `FERRET_RG`, not by reading
+rg's source. A's message fixes land too.
 
 > Dave: I agree with what you said above.
 
 (Confirms that reading, including dropping the 8 MiB cap in the fallback.)
 
-Question: when `ferret grep PATTERN DIR` names a directory that no index
-covers, should it fail as it does today, or search the directory, and with
-which ignore rules?
+Question: when `ferret grep PATTERN DIR` names a directory that no index covers,
+should it fail as it does today, or search the directory, and with which ignore
+rules?
 
 Evidence. **Measured** with the 8f72c86 binary and isolated config:
 
-- No index at the default location (Dave's state: `~/.local/share/ferret`
-  does not exist): `ferret grep -n parse_date src` exits 2 with "no index in
+- No index at the default location (Dave's state: `~/.local/share/ferret` does
+  not exist): `ferret grep -n parse_date src` exits 2 with "no index in
   …/ferret; run ferret index DIR; live modes arrive in M6". The last clause is
   stale; M6 merged.
-- An index exists but the operand is outside its roots (`grep -n fn /tmp`):
-  exit 2, "start is outside the catalog or the index is stale; run ferret
-  index DIR or use -I; index this directory or use --live / --no-ignore". Two
-  hints are wrong: `-I` in grep means no filename (D74), and `--live` fails
-  outside roots too ("directory is outside configured roots; index it or use
-  --no-ignore").
-- On a real Rust repo with a 13 GB `target/` (`~/w/tally`), anchored at its
-  top: `ferret grep --live --files .` and `rg --files` list the same 75 files;
+- An index exists but the operand is outside its roots (`grep -n fn /tmp`): exit
+  2, "start is outside the catalog or the index is stale; run ferret index DIR
+  or use -I; index this directory or use --live / --no-ignore". Two hints are
+  wrong: `-I` in grep means no filename (D74), and `--live` fails outside roots
+  too ("directory is outside configured roots; index it or use --no-ignore").
+- On a real Rust repo with a 13 GB `target/` (`~/w/tally`), anchored at its top:
+  `ferret grep --live --files .` and `rg --files` list the same 75 files;
   `-u --files` lists 38,225.
 - On a toy git repo (`.gitignore`: `*.log`, `gen/`; `src/.gitignore`:
   `secret.txt`; plus `src/node_modules/` and an unignored `target/`),
   `-l needle`:
 
-  | run                                    | files reported                                                   |
-  | -------------------------------------- | ---------------------------------------------------------------- |
-  | `rg src`                               | `src/a.rs`, `src/node_modules/m/i.js`                            |
-  | `--live`, root at the repo top, op src | `src/a.rs`                                                       |
-  | `--live`, root at `src` itself         | `src/a.rs`, `src/gen/b.rs`, `src/secret.txt`, `src/x.log`        |
-  | `-u src`                               | all five under `src`, `node_modules` included                    |
+  | run                                    | files reported                                            |
+  | -------------------------------------- | --------------------------------------------------------- |
+  | `rg src`                               | `src/a.rs`, `src/node_modules/m/i.js`                     |
+  | `--live`, root at the repo top, op src | `src/a.rs`                                                |
+  | `--live`, root at `src` itself         | `src/a.rs`, `src/gen/b.rs`, `src/secret.txt`, `src/x.log` |
+  | `-u src`                               | all five under `src`, `node_modules` included             |
 
-  A root at a subdirectory of a work tree reads no `.gitignore` at all, not
-  even its own: D22 A treats it as outside any work tree.
+  A root at a subdirectory of a work tree reads no `.gitignore` at all, not even
+  its own: D22 A treats it as outside any work tree.
+
 - Speed on the 62-file `tally/src`: `--live` 5.0 ms, `-u` 2.6 ms, rg 4.1 ms
   (impact report; U2, 9 MB tree: `--live` 7.0 ms, rg 5.3).
 
-**Read from the code:** `--live` (`grep/live.rs`) uses the catalog only for
-its list of root paths (`Anchors { roots, faults, global, index }`); `start`
-walks from the covering root down to the operand, applying D13 rules at each
-step. With no global ignore file it falls back to `DEFAULT_IGNORE`
-(`.git/ node_modules/ vendor/ .venv/ target/ dist/ build/ .next/ result
-.cache/ __pycache__/ .direnv/`), so it needs no setup. A synthetic root is
-therefore just a path in that list. In `grep.rs` today the engine opens
-before operands are checked, so a fallback must check coverage first (the
-Roots section only), or every uncovered call would pay D111's open and then
-walk anyway.
+**Read from the code:** `--live` (`grep/live.rs`) uses the catalog only for its
+list of root paths (`Anchors { roots, faults, global, index }`); `start` walks
+from the covering root down to the operand, applying D13 rules at each step.
+With no global ignore file it falls back to `DEFAULT_IGNORE`
+(`.git/ node_modules/ vendor/ .venv/ target/ dist/ build/ .next/ result .cache/ __pycache__/ .direnv/`),
+so it needs no setup. A synthetic root is therefore just a path in that list. In
+`grep.rs` today the engine opens before operands are checked, so a fallback must
+check coverage first (the Roots section only), or every uncovered call would pay
+D111's open and then walk anyway.
 
 Options:
 
 - **A — keep exiting 2; fix the messages.** About 20 lines across `grep.rs`,
-  `grep/live.rs` and `grep/names.rs`: drop the M6 clause and the `-I` hint,
-  stop suggesting `--live` where it cannot work, and name both working
-  commands (`ferret index DIR`; `-u`, which searches ignored files). What it
-  buys: no change to D73's model. What it costs: the first directory search
-  in any uncovered tree fails; an agent then retries, usually with `-u`
-  (the only flag that works without an index), and gets the `-u` output below.
-  Every directory call fails until someone indexes, and the investigation
-  found the owner has no index. Forecloses nothing.
-- **B — fall back to `--live` anchored at the enclosing work tree.** If no
-  index covers an operand, search it live with D13 policy, anchored at the
-  nearest ancestor holding `.git`, or at the operand when there is none. About
-  100–150 lines in the `ferret` crate: an `Anchors` constructor from synthetic
-  roots, an upward `.git` probe (a few `stat` calls), coverage checked before
-  the engine opens, per-operand routing, and tests; no crate edge, no
-  dependency. What it buys: rg's file set on a plain repo — identical on
-  `tally` — at 5 ms against rg's 4 on a small tree. Remaining differences
-  against rg: `DEFAULT_IGNORE` directories are skipped even when git tracks
-  them (a committed Go `vendor/`, a source directory named `build/` or
-  `dist/`, `node_modules/` above); files over 8 MiB are not searched;
-  `.ignore` and `.rgignore` are not read (D74). Anchoring at the operand
-  instead would be about 30 lines less and would search everything the repo's
-  `.gitignore` excludes, as in the table. The upward probe does not
-  contradict D22 A, which governs configured roots; it does reintroduce a
-  small `.git` search that D22's revision removed from the walker, here used
+  `grep/live.rs` and `grep/names.rs`: drop the M6 clause and the `-I` hint, stop
+  suggesting `--live` where it cannot work, and name both working commands
+  (`ferret index DIR`; `-u`, which searches ignored files). What it buys: no
+  change to D73's model. What it costs: the first directory search in any
+  uncovered tree fails; an agent then retries, usually with `-u` (the only flag
+  that works without an index), and gets the `-u` output below. Every directory
+  call fails until someone indexes, and the investigation found the owner has no
+  index. Forecloses nothing.
+- **B — fall back to `--live` anchored at the enclosing work tree.** If no index
+  covers an operand, search it live with D13 policy, anchored at the nearest
+  ancestor holding `.git`, or at the operand when there is none. About 100–150
+  lines in the `ferret` crate: an `Anchors` constructor from synthetic roots, an
+  upward `.git` probe (a few `stat` calls), coverage checked before the engine
+  opens, per-operand routing, and tests; no crate edge, no dependency. What it
+  buys: rg's file set on a plain repo — identical on `tally` — at 5 ms against
+  rg's 4 on a small tree. Remaining differences against rg: `DEFAULT_IGNORE`
+  directories are skipped even when git tracks them (a committed Go `vendor/`, a
+  source directory named `build/` or `dist/`, `node_modules/` above); files over
+  8 MiB are not searched; `.ignore` and `.rgignore` are not read (D74).
+  Anchoring at the operand instead would be about 30 lines less and would search
+  everything the repo's `.gitignore` excludes, as in the table. The upward probe
+  does not contradict D22 A, which governs configured roots; it does reintroduce
+  a small `.git` search that D22's revision removed from the walker, here used
   only to choose the anchor. Forecloses: a missing index becomes silent, so
   nothing tells the user that indexing would make the call faster; covered
-  directories answer from a snapshot (D73 A) while uncovered ones answer
-  live, which is a visible difference in freshness between two directories.
+  directories answer from a snapshot (D73 A) while uncovered ones answer live,
+  which is a visible difference in freshness between two directories.
 - **C — fall back to the unrestricted walk (`-u`).** About 10 lines. No ignore
   rules at all: on `tally` it lists 38,225 files including 13 GB of `target/`
-  where rg lists 75, so a pattern that appears in build output prints
-  thousands of lines rg never shows, and the walk reads gigabytes the first
-  time (U3: 65 ms per warm GB). Matches neither rg nor D74 A's intent that
-  `-u` is an explicit request. Simple but wrong output.
-- **D — index on first use.** Run `ferret index DIR` from inside grep. Cost:
-  the first call pays a crawl and content index (0.13 s for `tally`'s 80
-  files; seconds to minutes for a large tree), and a read command adds roots
-  and daemon watches as a side effect, so an agent grepping `/tmp/x` or a
-  throwaway worktree registers it permanently. Buys indexed speed on every
-  later call. Forecloses grep being read-only; better offered as a hint in
-  B or A than done implicitly.
+  where rg lists 75, so a pattern that appears in build output prints thousands
+  of lines rg never shows, and the walk reads gigabytes the first time (U3: 65
+  ms per warm GB). Matches neither rg nor D74 A's intent that `-u` is an
+  explicit request. Simple but wrong output.
+- **D — index on first use.** Run `ferret index DIR` from inside grep. Cost: the
+  first call pays a crawl and content index (0.13 s for `tally`'s 80 files;
+  seconds to minutes for a large tree), and a read command adds roots and daemon
+  watches as a side effect, so an agent grepping `/tmp/x` or a throwaway
+  worktree registers it permanently. Buys indexed speed on every later call.
+  Forecloses grep being read-only; better offered as a hint in B or A than done
+  implicitly.
 
-Recommendation: B, anchored at the enclosing work tree. **Fastest and
-simplest disagree here:** A is the simplest (20 lines) and B the fastest in
-the sense that matters, one call instead of a failure, a retry and possibly
-`-u`'s 38,000-file output. B also needs D111's ordering fix (check coverage
-before opening the engine) or its fallback calls pay the open for nothing.
-Fix A's messages in either case, since the outside-roots hint names a flag
-that means something else.
+Recommendation: B, anchored at the enclosing work tree. **Fastest and simplest
+disagree here:** A is the simplest (20 lines) and B the fastest in the sense
+that matters, one call instead of a failure, a retry and possibly `-u`'s
+38,000-file output. B also needs D111's ordering fix (check coverage before
+opening the engine) or its fallback calls pay the open for nothing. Fix A's
+messages in either case, since the outside-roots hint names a flag that means
+something else.
 
-What would change it: Dave preferring that ferret never silently differ from
-an indexed answer (then A, with the corrected messages), or agents mostly
-calling grep in trees whose committed sources sit under `vendor/`, `build/` or
-`dist/`, where B's default ignores would hide real matches (then B with
-`DEFAULT_IGNORE` limited to what git ignores when a work tree is found).
+What would change it: Dave preferring that ferret never silently differ from an
+indexed answer (then A, with the corrected messages), or agents mostly calling
+grep in trees whose committed sources sit under `vendor/`, `build/` or `dist/`,
+where B's default ignores would hide real matches (then B with `DEFAULT_IGNORE`
+limited to what git ignores when a work tree is found).
 
 Note (2026-10-22): the shipped fallback also reads `.ignore` and `.rgignore`
 from every ancestor above the work tree, up to `/`, and those rules stay in
 force inside a nested work tree. Each outranks every git source, including a
 closer `.gitignore`. `.gitignore`, `.git/info/exclude` and the XDG global git
-excludes (`$XDG_CONFIG_HOME/git/ignore`, or `~/.config/git/ignore`) apply
-only inside a work tree. Ferret does not read `core.excludesFile`.
+excludes (`$XDG_CONFIG_HOME/git/ignore`, or `~/.config/git/ignore`) apply only
+inside a work tree. Ferret does not read `core.excludesFile`.
 
 ## D113 — Indexed grep and files over the size cap
 
 **Status: answered, yes, 2026-10-21.**
 
-Question: should indexed `ferret grep` search catalogued files that are over
-the 8 MiB content-index cap, reading them live, rather than leaving them out?
+Question: should indexed `ferret grep` search catalogued files that are over the
+8 MiB content-index cap, reading them live, rather than leaving them out?
 
 Evidence. The cap (`ferret-policy` `DEFAULT_SIZE_CAP`, "a judgement, not a
-measurement") exists to keep big files out of the content index; grep
-inherited it only so its answers agree with the index. Today indexed grep
-skips over-cap files, and a changed candidate that has grown past the cap
-reports an error (GREP.md, "Indexed recursive content"). rg has no cap.
-**Measured** on Dave's `~/w` (2026-10-21, `rg --files` plus `stat`): 67,584
-files rg would search, 4.8 GB; 90 over 8 MiB, 1.97 GB, nearly all build
-output under one repo's unignored `target/debug` (binary; ferret's index
-leaves `target/` out anyway). Over-cap files with no NUL in their first
-8 KiB: 6 files, 110 MB, all JSONL corpora (`grep-compat`, `find-compat`),
-which are the files an agent would grep. At U3's 65 ms per warm GB, reading
-all six costs about 7 ms, paid only by searches whose operands reach them.
+measurement") exists to keep big files out of the content index; grep inherited
+it only so its answers agree with the index. Today indexed grep skips over-cap
+files, and a changed candidate that has grown past the cap reports an error
+(GREP.md, "Indexed recursive content"). rg has no cap. **Measured** on Dave's
+`~/w` (2026-10-21, `rg --files` plus `stat`): 67,584 files rg would search, 4.8
+GB; 90 over 8 MiB, 1.97 GB, nearly all build output under one repo's unignored
+`target/debug` (binary; ferret's index leaves `target/` out anyway). Over-cap
+files with no NUL in their first 8 KiB: 6 files, 110 MB, all JSONL corpora
+(`grep-compat`, `find-compat`), which are the files an agent would grep. At U3's
+65 ms per warm GB, reading all six costs about 7 ms, paid only by searches whose
+operands reach them.
 
 Options:
 
 - **Yes — search them live.** The catalog already lists over-cap files with
-  their sizes; grep reads them directly beside the index's candidates, with
-  rg's binary handling, and the grown-past-the-cap error goes. Matches rg.
-  Costs the bytes read per call in trees that hold such files.
-- **No — keep the cap.** No change; ferret silently misses matches in large
-  text files that rg finds.
+  their sizes; grep reads them directly beside the index's candidates, with rg's
+  binary handling, and the grown-past-the-cap error goes. Matches rg. Costs the
+  bytes read per call in trees that hold such files.
+- **No — keep the cap.** No change; ferret silently misses matches in large text
+  files that rg finds.
 
-> Dave: Should we be live grepping those files even when they don't show up
-> in the index? I think yes.
+> Dave: Should we be live grepping those files even when they don't show up in
+> the index? I think yes.
 
-Fact that would change it: trees where over-cap text files are common and
-large enough that every grep reads gigabytes; then a cap configurable per
-root, not a fixed exclusion.
+Fact that would change it: trees where over-cap text files are common and large
+enough that every grep reads gigabytes; then a cap configurable per root, not a
+fixed exclusion.
 
 ## D114 — A content merge blocks catalog refreshes in the daemon
 
-**Status: answered 2, 2026-10-21.** Pacing fix now; then merges move off the writer thread.
+**Status: answered 2, 2026-10-21.** Pacing fix now; then merges move off the
+writer thread.
 
 > Dave: go with D114 option 2
 
-Question: once the merge-pacing bug is fixed, should content merges move off
-the daemon's writer thread so that a file edit becomes searchable while a
-merge runs, and should the merge policy stop rewriting a mid-sized segment on
-every few edits?
+Question: once the merge-pacing bug is fixed, should content merges move off the
+daemon's writer thread so that a file edit becomes searchable while a merge
+runs, and should the merge policy stop rewriting a mid-sized segment on every
+few edits?
 
-Evidence (**measured** on a 120k-file synthetic tree, daemon running, a loop
-of one-file edits each followed by a `text:` search; report in the session
-handoff, `stall-diagnosis.md`):
+Evidence (**measured** on a 120k-file synthetic tree, daemon running, a loop of
+one-file edits each followed by a `text:` search; report in the session handoff,
+`stall-diagnosis.md`):
 
-- Normally an edit is searchable in 0.23 s (the watch debounce plus a
-  refresh). One edit in nine took 5.7 s (11.0 s for the first merge).
+- Normally an edit is searchable in 0.23 s (the watch debounce plus a refresh).
+  One edit in nine took 5.7 s (11.0 s for the first merge).
 - Each edit's content follow writes a one-document segment. The merge policy
   groups every segment under 5.6 MiB, so every nine edits it rewrites the same
   5.8 MB, 13.4k-document segment together with nine one-document ones.
@@ -6475,16 +6465,16 @@ handoff, `stall-diagnosis.md`):
   `Engine.writer` for its whole run. The refresh that publishes the edit waits
   behind it.
 - The merge took ~6 s, of which 5.68 s was pacing: every postings read is
-  rounded to a checksummed 4 KiB chunk and charged to the 32 MiB/s limiter
-  each time, so 5.77 MB of input charged ~180 MB. Unpaced: 0.29 s. That is a
-  bug and is being fixed now regardless of this decision ("fix A"); with a
-  throwaway version the worst case fell to 0.49 s.
-- Controls: protection disabled, worst case 0.24 s but 29 consecutive
-  cancelled merges and segments growing 10 → 39 (the starvation the protection
-  prevents); merges suppressed, 0.44 s; content follow suppressed, every edit
-  searchable in 0.22–0.25 s, because an edited file gets a new DocId the
-  content index does not cover and the query verifies its bytes directly. A
-  catalog refresh alone gives a correct, fresh text answer.
+  rounded to a checksummed 4 KiB chunk and charged to the 32 MiB/s limiter each
+  time, so 5.77 MB of input charged ~180 MB. Unpaced: 0.29 s. That is a bug and
+  is being fixed now regardless of this decision ("fix A"); with a throwaway
+  version the worst case fell to 0.49 s.
+- Controls: protection disabled, worst case 0.24 s but 29 consecutive cancelled
+  merges and segments growing 10 → 39 (the starvation the protection prevents);
+  merges suppressed, 0.44 s; content follow suppressed, every edit searchable in
+  0.22–0.25 s, because an edited file gets a new DocId the content index does
+  not cover and the query verifies its bytes directly. A catalog refresh alone
+  gives a correct, fresh text answer.
 - After fix A a protected merge still blocks refresh for about 0.1 s per MiB of
   merge input (**estimate**): a merge into a 40 MB segment would be a 4–6 s
   window. Under a steady edit loop every merge becomes protected after two
@@ -6495,18 +6485,17 @@ Options:
 - **1 — fix A only.** No further work. Worst case 0.5 s at this merge size;
   larger merges keep a multi-second window, proportional to merge input.
 - **2 — fix A, then B: merges off the writer thread.** Run `merge_content` on
-  its own thread holding only the content-index mutex and a pinned catalog
-  view; refreshes stay on the writer and proceed beside it; follow skips (try
-  lock) while a merge holds the content index, and uncovered documents are
-  verified directly meanwhile (bounded by the 10,000-document
-  `IndexIncomplete` limit). Watch traffic then never interrupts a merge, so the
-  cancellation counter and the protection go away. Costs a concurrency slice
-  (Sol-class): a second nice-19 thread; closing a publication race in
-  `Engine::select`, which reads the previous pin before taking the write lock
-  and could overwrite a just-published merged content view with a stale one;
-  status reporting two concurrent operations. Merges and refreshes share CPU
-  and limiter tokens. Expected 0.23 s at any merge size (**estimate**, backed
-  by the two controls).
+  its own thread holding only the content-index mutex and a pinned catalog view;
+  refreshes stay on the writer and proceed beside it; follow skips (try lock)
+  while a merge holds the content index, and uncovered documents are verified
+  directly meanwhile (bounded by the 10,000-document `IndexIncomplete` limit).
+  Watch traffic then never interrupts a merge, so the cancellation counter and
+  the protection go away. Costs a concurrency slice (Sol-class): a second
+  nice-19 thread; closing a publication race in `Engine::select`, which reads
+  the previous pin before taking the write lock and could overwrite a
+  just-published merged content view with a stale one; status reporting two
+  concurrent operations. Merges and refreshes share CPU and limiter tokens.
+  Expected 0.23 s at any merge size (**estimate**, backed by the two controls).
 - **3 — option 2 plus G: small segments merge among themselves.** In the merge
   policy's `choose`, a group whose top is above `TIER_FLOOR` stops absorbing
   floor-level segments, so nine one-document segments merge into one ~10 KB
@@ -6518,13 +6507,13 @@ Options:
   longer affects latency, only disk writes.
 
 Recommendation: **2**. Fastest and simplest disagree: 1 is the simplest and
-removes about 92% of the measured stall; 2 is the fastest and makes edit
-latency independent of merge size, which is the agent loop's worst case. G is
-worth doing for write amplification but is not needed for latency.
+removes about 92% of the measured stall; 2 is the fastest and makes edit latency
+independent of merge size, which is the agent loop's worst case. G is worth
+doing for write amplification but is not needed for latency.
 
 What would change it: a merge-size trace from the daemon on a real tree under
-agent traffic showing merges never much above ~6 MB; then 1 is enough and B
-can wait.
+agent traffic showing merges never much above ~6 MB; then 1 is enough and B can
+wait.
 
 ## D115 — Should ferret honour git's `core.excludesFile`?
 
@@ -6532,43 +6521,43 @@ can wait.
 
 > Dave: Let's go with your recommendation for now.
 
-Done, 2026-10-23 (b768ad8). Uncovered grep picks its global excludes file as
-rg 15.2.0 does, measured as a black box: the first `excludesFile = VALUE` line
-in `$GIT_CONFIG_GLOBAL`, `~/.gitconfig`, then the XDG git config, in any
-section. rg's line grammar is narrower than git's (one word of value, nothing
-after it), and a named file it cannot read means no global excludes. GREP.md
-has the rules; a 19-case differential test pins them. One existing divergence
-went with it: an unreadable `git/ignore` failed ferret's grep, and rg skips it
-silently. The crawl is unchanged.
+Done, 2026-10-23 (b768ad8). Uncovered grep picks its global excludes file as rg
+15.2.0 does, measured as a black box: the first `excludesFile = VALUE` line in
+`$GIT_CONFIG_GLOBAL`, `~/.gitconfig`, then the XDG git config, in any section.
+rg's line grammar is narrower than git's (one word of value, nothing after it),
+and a named file it cannot read means no global excludes. GREP.md has the rules;
+a 19-case differential test pins them. One existing divergence went with it: an
+unreadable `git/ignore` failed ferret's grep, and rg skips it silently. The
+crawl is unchanged.
 
 Question: should ferret read git's `core.excludesFile` setting, and if so in
 uncovered grep's rg mode (D112 B), in the indexed crawl (D13), or both?
 
-Evidence (rg 15.1 and 15.2, git 2.54, private HOME; full notes in the
-research brief):
+Evidence (rg 15.1 and 15.2, git 2.54, private HOME; full notes in the research
+brief):
 
 - **read-from-code:** the crawl's global layer is ferret's own
-  `$XDG_CONFIG_HOME/ferret/ignore`; it reads no git config. Uncovered grep
-  reads git's default global file (`$XDG_CONFIG_HOME/git/ignore`, else
+  `$XDG_CONFIG_HOME/ferret/ignore`; it reads no git config. Uncovered grep reads
+  git's default global file (`$XDG_CONFIG_HOME/git/ignore`, else
   `~/.config/git/ignore`) and applies it only inside a work tree.
 - **measured:** inside a work tree, rg and git both honour an absolute or `~/`
   `core.excludesFile` set in `~/.gitconfig` or `$XDG_CONFIG_HOME/git/config`
   (`~/.gitconfig` wins), and the setting replaces the default file. git also
   honours `[include]`d files and per-repo `.git/config`; rg honours neither.
-- **measured:** on this machine the key is unset everywhere, so uncovered
-  grep already agrees with rg and git here.
+- **measured:** on this machine the key is unset everywhere, so uncovered grep
+  already agrees with rg and git here.
 - **measured:** the rejected earlier attempt ran three `git` processes per work
-  tree, 1.55 s across the 585 work trees under `~/w`. Reading the files
-  directly costs 37 µs per uncovered grep, or 4.6 ms per crawl at 585 trees.
+  tree, 1.55 s across the 585 work trees under `~/w`. Reading the files directly
+  costs 37 µs per uncovered grep, or 4.6 ms per crawl at 585 trees.
 
 Options:
 
-- **A — neither.** No new code. A future `core.excludesFile` setting would
-  hide files from rg and git but not from ferret.
+- **A — neither.** No new code. A future `core.excludesFile` setting would hide
+  files from rg and git but not from ferret.
 - **B — uncovered grep only.** Each uncovered grep reads the two global git
   config files (and `GIT_CONFIG_GLOBAL` when set, as rg 15.2 does), then the
-  chosen excludes file: 37 µs, no watches. Matches rg exactly, including that
-  rg ignores `[include]` and `.git/config`. The index keeps D13's rules.
+  chosen excludes file: 37 µs, no watches. Matches rg exactly, including that rg
+  ignores `[include]` and `.git/config`. The index keeps D13's rules.
 - **C — both, matching git.** Read global, included and per-repo config in the
   crawl too (4.6 ms per crawl), and watch those files. The index would start
   applying git's global excludes, which it does not today, so what it hides
@@ -6576,85 +6565,82 @@ Options:
 - **D — crawl only.** The index half of C; uncovered grep still misses the
   setting.
 
-Recommendation: **B**. It closes the only rg-compatibility gap at no
-measurable cost and leaves D13's index rules alone.
+Recommendation: **B**. It closes the only rg-compatibility gap at no measurable
+cost and leaves D13's index rules alone.
 
 What would change it: deciding that the index should hide what git's global
-excludes hide. Then add one crawl-wide layer for the global setting (C
-without per-repo config).
+excludes hide. Then add one crawl-wide layer for the global setting (C without
+per-repo config).
 
 ## D116 — How long should a spawned daemon stay up when idle?
 
 **Status: answered C, 2026-10-23.** Fix the watcher's bookkeeping, then stay up.
 
 > Dave: For D116, don't we want the daemon to stay running for indexing
-> purposes? Perhaps the question should be what can the daemon drop from
-> memory when not being searched?
+> purposes? Perhaps the question should be what can the daemon drop from memory
+> when not being searched?
 
-Question: should the daemon's 15-minute idle exit change, now that grep,
-search and find all spawn it and agents work in bursts?
+Question: should the daemon's 15-minute idle exit change, now that grep, search
+and find all spawn it and agents work in bursts?
 
 Evidence (**read-from-code** unless marked):
 
-- `FERRET_DAEMON_IDLE_MS` defaults to 900,000 (15 min); `0` disables exit.
-  A burst after a longer pause pays a cold start: the command that spawns
-  answers in-process from the last published catalog, and the new daemon
-  then walks every root (the startup backstop) at nice 19.
+- `FERRET_DAEMON_IDLE_MS` defaults to 900,000 (15 min); `0` disables exit. A
+  burst after a longer pause pays a cold start: the command that spawns answers
+  in-process from the last published catalog, and the new daemon then walks
+  every root (the startup backstop) at nice 19.
 - Resident memory is **unmeasured** for a daemon. The nearest **measured**
   figures are a query-only engine at 10.4M names: 410–800 MiB current RSS
-  (ROADMAP S1b M1/M3). A daemon adds a writer, content and one inotify watch
-  per directory.
+  (ROADMAP S1b M1/M3). A daemon adds a writer, content and one inotify watch per
+  directory.
 - The hourly backstop walk keeps running while the daemon lives.
-- Separately, being built now without a decision because it changes no
-  policy: `ferret index` and `roots remove` spawn the daemon after they
-  publish, as search, find and grep already do.
+- Separately, being built now without a decision because it changes no policy:
+  `ferret index` and `roots remove` spawn the daemon after they publish, as
+  search, find and grep already do.
 
 Options:
 
-- **A — keep 15 minutes.** Memory and watches go away after a short pause.
-  A burst after a longer gap starts cold, and its first command may answer
-  from a stale catalog.
-- **B — raise the default to 4 hours** (an estimate of one sitting). One
-  loaded engine and fresh answers across a working session; holds the
-  daemon's memory and watches through the tail, plus up to four hourly
-  backstop walks.
+- **A — keep 15 minutes.** Memory and watches go away after a short pause. A
+  burst after a longer gap starts cold, and its first command may answer from a
+  stale catalog.
+- **B — raise the default to 4 hours** (an estimate of one sitting). One loaded
+  engine and fresh answers across a working session; holds the daemon's memory
+  and watches through the tail, plus up to four hourly backstop walks.
 - **C — have `ferret index` offer the user systemd unit**
   (`contrib/systemd/ferretd.service`, `--idle-ms 0`). The only setup where the
-  first command always finds a ready daemon. Holds memory for the whole
-  login, and the template's binary path and index do not match this machine
-  yet.
+  first command always finds a ready daemon. Holds memory for the whole login,
+  and the template's binary path and index do not match this machine yet.
 
-Recommendation: **A**, plus the spawn from `index` that is already being
-built.
+Recommendation: **A**, plus the spawn from `index` that is already being built.
 
-What would change it: the daemon's steady RSS on the index you actually use.
-If it is well under ~400 MiB, choose B.
+What would change it: the daemon's steady RSS on the index you actually use. If
+it is well under ~400 MiB, choose B.
 
 ### Answer to Dave's question (2026-10-22)
 
 Yes: a daemon that exits stops indexing, and each respawn pays a full rewalk.
 The measurements below say most of an idle daemon's memory is not the index at
 all. It is the file watcher's bookkeeping, which is a data-structure fix rather
-than a lifecycle choice. So the revised question is below; the original
-options above stand as asked.
+than a lifecycle choice. So the revised question is below; the original options
+above stand as asked.
 
 Evidence (`c9b17e8`, release builds, private XDG dirs and index):
 
-- **measured, msa2, `~/w`:** 65,291 entries, 8,044 directories, 7,901
-  watches. The daemon idles at **30 MB** RSS (22 MB heap) after an index, a
-  find and two greps, unchanged over 10 minutes.
+- **measured, msa2, `~/w`:** 65,291 entries, 8,044 directories, 7,901 watches.
+  The daemon idles at **30 MB** RSS (22 MB heap) after an index, a find and two
+  greps, unchanged over 10 minutes.
 - **measured, geekom, `/nix/store`:** 5.38M entries, 1.39M directories. The
-  watcher wants 3.26M watches; the cap is 458,752 (seven eighths of the
-  kernel's per-user limit). The rest of the root is uncovered, so the daemon
-  rewalks all of `/nix/store` every 5 minutes (`FERRET_POLL_MS`). Each rewalk
-  outlasts the interval, so the writer never goes idle: one nice-19 thread at
-  about 65% CPU, reading. RSS **2.0 GB** after 10 minutes, peak 2.36 GB.
-- **measured, same index, polling and the hourly backstop pushed to a day:**
-  the startup rewalk finishes in about 60 s (peak 2.0 GB), then the daemon
-  sits idle at **1.69 GB** heap, flat for 10 minutes.
-- **measured, heaptrack, same setup:** 1.27 GB live at exit against 1.82 GB
-  RSS, so about 0.5 GB is memory glibc kept after the rewalk's peak. The live
-  heap, by allocation site:
+  watcher wants 3.26M watches; the cap is 458,752 (seven eighths of the kernel's
+  per-user limit). The rest of the root is uncovered, so the daemon rewalks all
+  of `/nix/store` every 5 minutes (`FERRET_POLL_MS`). Each rewalk outlasts the
+  interval, so the writer never goes idle: one nice-19 thread at about 65% CPU,
+  reading. RSS **2.0 GB** after 10 minutes, peak 2.36 GB.
+- **measured, same index, polling and the hourly backstop pushed to a day:** the
+  startup rewalk finishes in about 60 s (peak 2.0 GB), then the daemon sits idle
+  at **1.69 GB** heap, flat for 10 minutes.
+- **measured, heaptrack, same setup:** 1.27 GB live at exit against 1.82 GB RSS,
+  so about 0.5 GB is memory glibc kept after the rewalk's peak. The live heap,
+  by allocation site:
 
   ```text
   watcher: policy inputs (per watched dir, per ignore file)   634 MB
@@ -6667,57 +6653,57 @@ Evidence (`c9b17e8`, release builds, private XDG dirs and index):
   name index                                                      5 MB
   ```
 
-  The watcher's 930 MB is about 1.6 KB per watched directory. Each record
-  owns a copy of the root path and the file name, in nested `BTreeMap`s
+  The watcher's 930 MB is about 1.6 KB per watched directory. Each record owns a
+  copy of the root path and the file name, in nested `BTreeMap`s
   (`ferret-crawl/src/watch/policy.rs`). Past the cap, every failed directory
   also keeps a `(root, full path)` record, although the whole root is polled
   anyway.
+
 - **measured, `/nix/store`:** find with no daemon (open the catalog, answer,
   exit) takes 0.41–0.52 s and 415–435 MB peak; through the daemon, 0.05 s.
-- **estimated, not measured:** your home on msa2 is about 3.3M entries and
-  185K directories once `target`, `node_modules` and `.git` are pruned, so it
-  fits under the watch cap. Scaling the per-directory and per-entry figures
-  above gives roughly 300 MB of watcher state and 200 MB of index state. I
-  did not index it: reading every private file's content into a test index
-  was refused by the session's permission check.
+- **estimated, not measured:** your home on msa2 is about 3.3M entries and 185K
+  directories once `target`, `node_modules` and `.git` are pruned, so it fits
+  under the watch cap. Scaling the per-directory and per-entry figures above
+  gives roughly 300 MB of watcher state and 200 MB of index state. I did not
+  index it: reading every private file's content into a test index was refused
+  by the session's permission check.
 - **read-from-code:** the writer needs the catalog to apply changes
   (`WriterSession::lookup_base`), so the catalog cannot be dropped while the
   daemon indexes. Only query-side state (name postings, content segments, doc
   names, planner) is free to drop: about 130 MB at 5.4M entries.
 - **measured, side finding:** a `ferretd` started before any catalog exists
   fails for good. `ferret index` then exits 3 with "daemon could not open the
-  catalog" until the daemon is restarted. An always-on unit hits this on a
-  fresh install.
+  catalog" until the daemon is restarted. An always-on unit hits this on a fresh
+  install.
 
-Question: should the daemon stay up to keep indexing, and what should it drop
-to make that cheap?
+Question: should the daemon stay up to keep indexing, and what should it drop to
+make that cheap?
 
 Options:
 
-- **A — keep the 15-minute exit (today).** Frees everything between bursts.
-  The index goes stale while no daemon runs (D117 B now says so). Each respawn
+- **A — keep the 15-minute exit (today).** Frees everything between bursts. The
+  index goes stale while no daemon runs (D117 B now says so). Each respawn
   rewalks every root: about 60 s of nice-19 I/O and a 2.0 GB peak on
   `/nix/store`.
 - **B — stay up, as the code is today.** Always fresh. Costs about 1.7 GB on
   `/nix/store`, an estimated 0.5 GB on your home, and, past the watch cap, a
   rewalk that never stops.
-- **C — fix the watcher's bookkeeping, then stay up.** Store a root as an id
-  and the policy file names as a small enum instead of owned paths. Drop
-  per-path failure records once a root is polled. Return freed memory after a
-  rewalk with `malloc_trim` (an `unsafe` FFI call, per D11). Expected,
-  unmeasured: about 1.27 GB live falls to about 0.4 GB on `/nix/store`, and
-  home falls to about 0.25 GB. Also make a daemon with no catalog able to
-  create one. A few days' work; it helps A as much as B, since the same 930 MB
-  is held for each 15-minute window.
-- **D — C, plus drop query-side state after N minutes without a query.**
-  Saves about another 130 MB at 5.4M entries. The next query reloads it,
-  bounded by the 0.4–0.5 s in-process figure above (unmeasured inside the
-  daemon).
+- **C — fix the watcher's bookkeeping, then stay up.** Store a root as an id and
+  the policy file names as a small enum instead of owned paths. Drop per-path
+  failure records once a root is polled. Return freed memory after a rewalk with
+  `malloc_trim` (an `unsafe` FFI call, per D11). Expected, unmeasured: about
+  1.27 GB live falls to about 0.4 GB on `/nix/store`, and home falls to about
+  0.25 GB. Also make a daemon with no catalog able to create one. A few days'
+  work; it helps A as much as B, since the same 930 MB is held for each
+  15-minute window.
+- **D — C, plus drop query-side state after N minutes without a query.** Saves
+  about another 130 MB at 5.4M entries. The next query reloads it, bounded by
+  the 0.4–0.5 s in-process figure above (unmeasured inside the daemon).
 
 Recommendation: **C**, and make "stay up" the default once C's idle figure is
 measured. The watcher fix is needed whichever lifecycle wins. Separately, the
-poll interval past the watch cap should grow with the last rewalk's duration
-so that it cannot run back to back. That is a bug fix, not a choice.
+poll interval past the watch cap should grow with the last rewalk's duration so
+that it cannot run back to back. That is a bug fix, not a choice.
 
 What would change it: if C measures above about 300 MB idle on a home-sized
 tree, add D. If you want the daemon off when you are not using ferret at all,
@@ -6729,29 +6715,29 @@ Done, 2026-10-23 (7acaf31, 033ea6a, 07fc3dc, aeadcab, dd73ad9, 1c45275). The
 watcher keeps failures exactly for the first 1,024 directories per root and
 counts the rest. A daemon with no catalog creates one. A poll that outlasts its
 interval is spaced to four times its duration, and a polled root is walked like
-a backstop rather than as one whole-root selection. `malloc_trim` runs after
-any refresh of a second or more and after each command. Staying up is the
-default; `FERRET_DAEMON_IDLE_MS` still sets an exit.
+a backstop rather than as one whole-root selection. `malloc_trim` runs after any
+refresh of a second or more and after each command. Staying up is the default;
+`FERRET_DAEMON_IDLE_MS` still sets an exit.
 
 Measured on geekom's `/nix/store` (5.4M entries, past the watch cap), release
 build:
 
-| | Before C | After C |
-| --- | --- | --- |
-| Startup rewalk | ~60 s | ~60 s (33 s CPU) |
-| Peak RSS | 2.36 GB | 1.07 GB |
-| Idle, anonymous | 1.69–2.0 GB | ~640 MB, flat |
+|                    | Before C     | After C                |
+| ------------------ | ------------ | ---------------------- |
+| Startup rewalk     | ~60 s        | ~60 s (33 s CPU)       |
+| Peak RSS           | 2.36 GB      | 1.07 GB                |
+| Idle, anonymous    | 1.69–2.0 GB  | ~640 MB, flat          |
 | Polls past the cap | back to back | ~30 s CPU every ~5 min |
 
 `malloc_trim` accounts for about 78 MB of the idle figure (715 → 637 MB). Two
-defects turned up on the way and are fixed: polls re-walked the whole root as
-a selection, so they never finished and `watch_failed` grew; and with an
-overlay, `finish_observations` re-sorted a large directory's children for each
-small group, which made one startup rewalk take 16 minutes.
+defects turned up on the way and are fixed: polls re-walked the whole root as a
+selection, so they never finished and `watch_failed` grew; and with an overlay,
+`finish_observations` re-sorted a large directory's children for each small
+group, which made one startup rewalk take 16 minutes.
 
 D is not added. The 300 MB threshold was for a home-sized tree, which has not
-been measured; scaling B's home estimate (0.5 GB) by `/nix/store`'s fall (1.7
-GB → 0.64 GB) gives about 0.2 GB.
+been measured; scaling B's home estimate (0.5 GB) by `/nix/store`'s fall (1.7 GB
+→ 0.64 GB) gives about 0.2 GB.
 
 ## D117 — Should an answer from a possibly stale index say so?
 
@@ -6763,18 +6749,17 @@ Done, 2026-10-23 (7bc802a). Search, default find and indexed grep that answer
 in-process print `ferret: warning: no daemon answered; …` with the index's age
 when `current` is more than 60 s old. `FERRET_STALE_NOTICE=0` silences it.
 
-Question: when no daemon is reachable and a command answers in-process from
-the published catalog, should it print a one-line notice on stderr if that
-catalog is old?
+Question: when no daemon is reachable and a command answers in-process from the
+published catalog, should it print a one-line notice on stderr if that catalog
+is old?
 
 Evidence (**read-from-code**):
 
-- `search --help` says the daemon keeps names and content within about a
-  second of change. On the fallback path that is false, and nothing says so.
-  A file an agent wrote minutes ago can be missing from `grep`, `find` and
-  `search`.
-- The manifest carries no clock, but every publication renames `current`
-  into place, so its mtime is the publication time: one `stat`.
+- `search --help` says the daemon keeps names and content within about a second
+  of change. On the fallback path that is false, and nothing says so. A file an
+  agent wrote minutes ago can be missing from `grep`, `find` and `search`.
+- The manifest carries no clock, but every publication renames `current` into
+  place, so its mtime is the publication time: one `stat`.
 - `--quiet` already means "stop after a match" in grep, so a silencing switch
   would have to be new (for example `FERRET_STALE_NOTICE=0`, shaped like
   `FERRET_NO_DAEMON`).
@@ -6783,24 +6768,22 @@ Options:
 
 - **A — stay silent.** Nothing changes; stale answers stay unannounced.
 - **B — one stderr line when no ready daemon was reachable and the catalog is
-  older than 60 s.** Exit status is unchanged. 60 s sits above the 1 s
-  debounce and the 10 s startup deadline, so a fresh index stays quiet. A
-  harness that treats any stderr as failure would flag a stale but successful
-  grep.
-- **C — warn on every local answer from an old catalog**, daemon or not.
-  Covers paths that never try the socket (find actions, `-I`), but warns while
-  an idle daemon is correctly keeping an unchanged tree.
+  older than 60 s.** Exit status is unchanged. 60 s sits above the 1 s debounce
+  and the 10 s startup deadline, so a fresh index stays quiet. A harness that
+  treats any stderr as failure would flag a stale but successful grep.
+- **C — warn on every local answer from an old catalog**, daemon or not. Covers
+  paths that never try the socket (find actions, `-I`), but warns while an idle
+  daemon is correctly keeping an unchanged tree.
 
 Recommendation: **B**, 60 s, on by default.
 
 What would change it: agent harnesses that fail a tool call when stderr is
-non-empty. Then default the notice off for grep and keep it for search and
-find.
+non-empty. Then default the notice off for grep and keep it for search and find.
 
 ## D118 — How agents' searches reach ferret (S4)
 
-**Question:** Should agents reach ferret through a skill they may choose to
-use, through a hook that refuses the built-in search tools, or through ferret
+**Question:** Should agents reach ferret through a skill they may choose to use,
+through a hook that refuses the built-in search tools, or through ferret
 answering as `rg` itself?
 
 Context:
@@ -6808,36 +6791,36 @@ Context:
 - Claude Code's Grep tool runs its bundled rg, and its system prompt prefers
   Grep and Glob over Bash. Codex, grok and Bash calls run whichever `rg` is
   first on PATH.
-- Measured on 2026-10-23 (ROADMAP § Timing against rg): through ferret,
-  sparse queries are 2–4× faster than rg and dense output is at parity; through
-  a pipe ferret is ahead. `--live`, for a path no index covers, is 1.5–2.7×
-  slower than rg.
-- The query log records only ferret calls, so it fills only as fast as
-  routing does.
+- Measured on 2026-10-23 (ROADMAP § Timing against rg): through ferret, sparse
+  queries are 2–4× faster than rg and dense output is at parity; through a pipe
+  ferret is ahead. `--live`, for a path no index covers, is 1.5–2.7× slower than
+  rg.
+- The query log records only ferret calls, so it fills only as fast as routing
+  does.
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Skill only: `contrib/claude/skills/ferret/SKILL.md`, symlinked into `~/.claude/skills` | Advisory. The model reaches for Grep and Glob first, so most searches never touch ferret and the query log stays thin. | No risk to any search. Agents learn `ferret search` for what rg cannot do: name, content and age in one query, and indexed find. |
-| B. Skill, plus a PreToolUse hook that refuses Grep and Glob under an indexed root and names the ferret command | One refused call and a Bash retry for each search: an extra turn (several seconds, plus tokens) until the model adapts, again in every new session. Needs `Bash(ferret:*)` allowed. The model translates Glob to `ferret search` or find, and a wrong translation costs a further turn. | Every search under a root goes through ferret; a full query log. |
-| C. Skill, plus an `rg` shim: a script named `rg` early on agents' PATH. It runs `ferret grep` for paths under a root and execs the real rg otherwise, or on a usage error (exit 2). Claude Code is pointed at PATH's rg with `USE_BUILTIN_RIPGREP=0`. | ferret grep must accept every flag the Grep tool passes, or fall back. A ferret bug silently degrades every agent's search until someone notices. One more file to install. Glob is not routed. The variable exists in the Claude Code 2.1.296 binary; its exact effect is unverified. | Transparent for every agent (Claude, codex, grok) with no extra turns. It tests the drop-in thesis on real traffic. The query log fills with real rg-shaped queries. Uncovered paths keep rg's speed. |
+| Option                                                                                                                                                                                                                                                | Costs                                                                                                                                                                                                                                                                                   | Buys                                                                                                                                                                                                  |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Skill only: `contrib/claude/skills/ferret/SKILL.md`, symlinked into `~/.claude/skills`                                                                                                                                                             | Advisory. The model reaches for Grep and Glob first, so most searches never touch ferret and the query log stays thin.                                                                                                                                                                  | No risk to any search. Agents learn `ferret search` for what rg cannot do: name, content and age in one query, and indexed find.                                                                      |
+| B. Skill, plus a PreToolUse hook that refuses Grep and Glob under an indexed root and names the ferret command                                                                                                                                        | One refused call and a Bash retry for each search: an extra turn (several seconds, plus tokens) until the model adapts, again in every new session. Needs `Bash(ferret:*)` allowed. The model translates Glob to `ferret search` or find, and a wrong translation costs a further turn. | Every search under a root goes through ferret; a full query log.                                                                                                                                      |
+| C. Skill, plus an `rg` shim: a script named `rg` early on agents' PATH. It runs `ferret grep` for paths under a root and execs the real rg otherwise, or on a usage error (exit 2). Claude Code is pointed at PATH's rg with `USE_BUILTIN_RIPGREP=0`. | ferret grep must accept every flag the Grep tool passes, or fall back. A ferret bug silently degrades every agent's search until someone notices. One more file to install. Glob is not routed. The variable exists in the Claude Code 2.1.296 binary; its exact effect is unverified.  | Transparent for every agent (Claude, codex, grok) with no extra turns. It tests the drop-in thesis on real traffic. The query log fills with real rg-shaped queries. Uncovered paths keep rg's speed. |
 
 **Recommendation: C, in two steps.**
 
-1. The shim only logs: it records each argv it sees and then execs the real
-   rg. Run it for a day of normal agent work.
+1. The shim only logs: it records each argv it sees and then execs the real rg.
+   Run it for a day of normal agent work.
 2. Replay the captured invocations through the grep differential against rg.
    Only when they agree does the shim switch to ferret.
 
 The skill ships first under any option; it documents `ferret search` and
 `ferret find`, which no rg route reaches.
 
-**Fact that would change it:** if the captured invocations rely on flags
-ferret grep rejects often enough that the shim mostly falls back, then B for
-Grep alone, since a refusal at least tells the model what to do instead.
+**Fact that would change it:** if the captured invocations rely on flags ferret
+grep rejects often enough that the shim mostly falls back, then B for Grep
+alone, since a refusal at least tells the model what to do instead.
 
-> Dave (2026-10-24, in chat): Agree with the recommendation. Asked whether
-> the shim should also run the equivalent rg or find in the background to
-> verify ferret's answers, rather than only recording queries for later.
+> Dave (2026-10-24, in chat): Agree with the recommendation. Asked whether the
+> shim should also run the equivalent rg or find in the background to verify
+> ferret's answers, rather than only recording queries for later.
 
 Checked on 2026-10-24, before any logging day:
 
@@ -6848,23 +6831,24 @@ Checked on 2026-10-24, before any logging day:
   "Glob is not routed" above was wrong. Its `--no-ignore` asks for files the
   index leaves out, so Glob stays with the real rg either way.
 - Every Grep call passes `--hidden`, six `--glob !.VCS` excludes and
-  `--max-columns 500`, then `-l --null`, `--json -n`, or similar. Today
-  ferret grep rejects `--max-columns` (exit 2), so the shim would fall back on
-  every Grep call until ferret supports it.
+  `--max-columns 500`, then `-l --null`, `--json -n`, or similar. Today ferret
+  grep rejects `--max-columns` (exit 2), so the shim would fall back on every
+  Grep call until ferret supports it.
 
-Proposed in reply: step 1 becomes a shadow rather than a log. The shim serves the real rg's
-answer, then runs `ferret grep` with the same argv in the background at idle
-priority and records whether the two agree. The agent never waits for or sees
-ferret's answer. A mismatch is re-run once after a pause; one that then
-agrees is index lag, not a wrong answer. Commands with side effects (`--pre`
-for rg; `-exec`, `-delete`, `-ok`, `-fprint` for find) are never shadowed.
-After the switch the roles reverse, with rg shadowing ferret on a sample.
+Proposed in reply: step 1 becomes a shadow rather than a log. The shim serves
+the real rg's answer, then runs `ferret grep` with the same argv in the
+background at idle priority and records whether the two agree. The agent never
+waits for or sees ferret's answer. A mismatch is re-run once after a pause; one
+that then agrees is index lag, not a wrong answer. Commands with side effects
+(`--pre` for rg; `-exec`, `-delete`, `-ok`, `-fprint` for find) are never
+shadowed. After the switch the roles reverse, with rg shadowing ferret on a
+sample.
 
 ## D119 — One unreadable root blocks a first index of healthy roots
 
-**Question:** When the first `ferret index A B` finds a coverage fault under
-B that has no anchor, should the whole command publish nothing (today), or
-should it publish A and report B as failed?
+**Question:** When the first `ferret index A B` finds a coverage fault under B
+that has no anchor, should the whole command publish nothing (today), or should
+it publish A and report B as failed?
 
 Context:
 
@@ -6874,103 +6858,101 @@ Context:
   alone succeeds.
 - This is D26's S1+ amendment working as written: a fault with no anchor in a
   previous generation blocks publication (`ferret-crawl/src/index.rs` ~1021,
-  ~701; `coverage.rs` ~425). Once an index exists, faults under an existing
-  root are retained and the rest publishes; only the first index and newly
-  added roots have no anchor.
+  ~701; `coverage.rs` ~425). Once an index exists, faults under an existing root
+  are retained and the rest publishes; only the first index and newly added
+  roots have no anchor.
 - It bit in practice: p16s has no index tonight because stale worktrees under
-  `~/w/tfa` faulted (fixed separately as ef5dced, which makes a missing gitdir
-  a known state). B's rules here are genuinely unknown, so treating them as
-  empty would be wrong; the question is only what happens to A.
+  `~/w/tfa` faulted (fixed separately as ef5dced, which makes a missing gitdir a
+  known state). B's rules here are genuinely unknown, so treating them as empty
+  would be wrong; the question is only what happens to A.
 - Raised by Sol's architecture review of 184cca3.
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Keep invocation-wide atomicity | A first index of many roots fails on any one bad root; the user must find and drop it, then rerun. Every nonzero `index` still guarantees nothing was published. | No change. Simple contract for scripts. |
+| Option                                                                                                | Costs                                                                                                                                                                                                                                                                                                                                            | Buys                                                                                                                                          |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Keep invocation-wide atomicity                                                                     | A first index of many roots fails on any one bad root; the user must find and drop it, then rerun. Every nonzero `index` still guarantees nothing was published.                                                                                                                                                                                 | No change. Simple contract for scripts.                                                                                                       |
 | B. Publish the fully observed disjoint roots; report each failed root; exit nonzero (partial success) | A failed `index` can now have published something, and the configured roots become the healthy subset, so the failed roots must be named for the user to retry. Overlapping roots and global-policy failures stay atomic. About 4–8 h: group observations by root through coverage classification, build one checkpoint from the healthy groups. | `ferret index ~/w` style first runs work despite one bad corner. Matches what an existing index already does for faults under existing roots. |
-| C. B, but only behind an explicit flag (`--partial`) | Same build as B plus a flag; the default stays surprising on first use. | Scripts keep A's guarantee; humans and agents opt in. |
+| C. B, but only behind an explicit flag (`--partial`)                                                  | Same build as B plus a flag; the default stays surprising on first use.                                                                                                                                                                                                                                                                          | Scripts keep A's guarantee; humans and agents opt in.                                                                                         |
 
-**Recommendation: B**, scoped to explicitly supplied disjoint roots (first
-index and newly added roots), with a distinct exit status for partial
-success and an all-failed run still publishing nothing. On-disk format
-unchanged.
+**Recommendation: B**, scoped to explicitly supplied disjoint roots (first index
+and newly added roots), with a distinct exit status for partial success and an
+all-failed run still publishing nothing. On-disk format unchanged.
 
-**Fact that would change it:** a caller that relies on "nonzero `index`
-means nothing was published" — then C.
+**Fact that would change it:** a caller that relies on "nonzero `index` means
+nothing was published" — then C.
 
 > Dave (2026-10-25, in chat): B.
 
-**Implemented (2026-10-25, wt/partial-publish).** A refreshed root is
-withdrawn when the previous generation lacks it, it is disjoint from every
-other configured root, and its own faults cannot be resolved alone: any fault
-but directory EACCES on the initial checkpoint, or `coverage::resolve`
-returning none on the log path and the full-rewalk fallback. Its batches and
-faults leave the run and it leaves the plan's roots, so no generation records
-it; the report lists it in `failed_roots`. Shared hard-linked content
-publishes through the healthy name, since an alias records the stored
-observation in its own batch; content only the withdrawn root names publishes
-nowhere. Everything else stays atomic, as before: a run whose refreshed roots
-were all withdrawn, a nested or enclosing root, an old generation that moved,
-a policy or sniffer change with protection, and an unreadable global ignore
-file (read before the walk).
+**Implemented (2026-10-25, wt/partial-publish).** A refreshed root is withdrawn
+when the previous generation lacks it, it is disjoint from every other
+configured root, and its own faults cannot be resolved alone: any fault but
+directory EACCES on the initial checkpoint, or `coverage::resolve` returning
+none on the log path and the full-rewalk fallback. Its batches and faults leave
+the run and it leaves the plan's roots, so no generation records it; the report
+lists it in `failed_roots`. Shared hard-linked content publishes through the
+healthy name, since an alias records the stored observation in its own batch;
+content only the withdrawn root names publishes nowhere. Everything else stays
+atomic, as before: a run whose refreshed roots were all withdrawn, a nested or
+enclosing root, an old generation that moved, a policy or sniffer change with
+protection, and an unreadable global ignore file (read before the walk).
 
-Exit status 4 is new (`Exit::Partial`). 0–3 are taken (3 already means
-"nothing published", which stays true), grep keeps rg's 0–2, find GNU's 0–1,
-ferretd exits 3; nothing returns 4. stderr gives each withdrawn root as
+Exit status 4 is new (`Exit::Partial`). 0–3 are taken (3 already means "nothing
+published", which stays true), grep keeps rg's 0–2, find GNU's 0–1, ferretd
+exits 3; nothing returns 4. stderr gives each withdrawn root as
 `ferret: not indexed: ROOT: …; retry with ferret index ROOT` followed by its
-faults; stdout adds a `failed  ROOT` line; the query log adds outcome
-`partial` and a `failed_roots` count. `index` has no `--json`. The daemon
-renders the same way and the client maps 4. The report's walk counts still
-include the withdrawn roots' walks. A publication that becomes visible and
-then fails to be made durable (`IndexError::Undurable`) keeps its report, so
-a withdrawn root still exits 4 with its retry line, beside the durability
-warning; with nothing withdrawn it exits 0 with the warning, as before.
+faults; stdout adds a `failed  ROOT` line; the query log adds outcome `partial`
+and a `failed_roots` count. `index` has no `--json`. The daemon renders the same
+way and the client maps 4. The report's walk counts still include the withdrawn
+roots' walks. A publication that becomes visible and then fails to be made
+durable (`IndexError::Undurable`) keeps its report, so a withdrawn root still
+exits 4 with its retry line, beside the durability warning; with nothing
+withdrawn it exits 0 with the warning, as before.
 
-Building the daemon test found a separate crash: a self-linked
-`.ferretignore` in an added root sent the watch's policy-input registration
-into unbounded recursion and aborted ferretd. It now follows at most 40 links
-(MAXSYMLINKS) and records the input as a failure.
+Building the daemon test found a separate crash: a self-linked `.ferretignore`
+in an added root sent the watch's policy-input registration into unbounded
+recursion and aborted ferretd. It now follows at most 40 links (MAXSYMLINKS) and
+records the input as a failure.
 
 ## D120 — A file edited through a hard link outside every root
 
 **Question:** When a file inside a watched root gains a hard link outside every
-root and is then rewritten in place through that outside name, should the
-daemon catch the change within minutes, or is the hourly full backstop the
-accepted bound?
+root and is then rewritten in place through that outside name, should the daemon
+catch the change within minutes, or is the hourly full backstop the accepted
+bound?
 
 Context:
 
 - Reproduced by Sol's round-2 review (2026-10-25) on a debug build: a
-  single-link file under a watched root, then `ln` to a name outside all
-  roots, then an in-place rewrite through that name. Linux reports the write
-  to the outside name's parent directory, which nothing watches. Several
-  poll intervals passed with no refresh; status showed `polling_roots=[]`,
+  single-link file under a watched root, then `ln` to a name outside all roots,
+  then an in-place rewrite through that name. Linux reports the write to the
+  outside name's parent directory, which nothing watches. Several poll intervals
+  passed with no refresh; status showed `polling_roots=[]`,
   `watch_uncovered=false`; the new term was not found, the old one was.
-- The watcher already polls roots holding files *last seen* with more than
-  one link (`watch/aliases.rs` ~25). A file seen with one link has no record,
-  so a later outside link is invisible until the hourly full backstop
-  (`writer.rs` ~297).
-- Editors that save by writing a new file and renaming it break the link, so
-  the rewrite lands on a new inode outside the root and the indexed file is
+- The watcher already polls roots holding files _last seen_ with more than one
+  link (`watch/aliases.rs` ~25). A file seen with one link has no record, so a
+  later outside link is invisible until the hourly full backstop (`writer.rs`
+  ~297).
+- Editors that save by writing a new file and renaming it break the link, so the
+  rewrite lands on a new inode outside the root and the indexed file is
   unchanged. Only in-place writers (`>>`, `dd conv=notrunc`, some IDEs,
   databases) hit this.
 - Not a publication or D73 snapshot violation: results are stale, not wrong
   about what the index holds.
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Accept the hourly backstop; document the bound; say that `watch_uncovered=false` cannot rule out a later outside link | Up to an hour stale in this rare case. A doc change only (~30 min). | No added background I/O. |
-| B. Re-walk every fully watched root on the 5-minute poll, with the existing adaptive spacing | Background crawl duty rises for every root: ~/w is 1.8 s per walk (negligible), a `/nix/store`-sized root is ~60 s per walk, so spacing must stretch it. Changes the D116 resource tradeoff. 3–5 h plus measurement. | This case is bounded at ~5 min wherever the walk is cheap. |
-| C. Scale the full backstop by each root's measured walk cost (e.g. keep background walking under ~1% of wall-clock) | Same build as B plus a per-root cost record and a cap; still an hour or more for huge roots. 4–6 h. | Cheap roots (most of `~/w`) refresh every few minutes; expensive ones keep today's cost. One knob instead of two intervals. |
+| Option                                                                                                                   | Costs                                                                                                                                                                                                                | Buys                                                                                                                        |
+| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| A. Accept the hourly backstop; document the bound; say that `watch_uncovered=false` cannot rule out a later outside link | Up to an hour stale in this rare case. A doc change only (~30 min).                                                                                                                                                  | No added background I/O.                                                                                                    |
+| B. Re-walk every fully watched root on the 5-minute poll, with the existing adaptive spacing                             | Background crawl duty rises for every root: ~/w is 1.8 s per walk (negligible), a `/nix/store`-sized root is ~60 s per walk, so spacing must stretch it. Changes the D116 resource tradeoff. 3–5 h plus measurement. | This case is bounded at ~5 min wherever the walk is cheap.                                                                  |
+| C. Scale the full backstop by each root's measured walk cost (e.g. keep background walking under ~1% of wall-clock)      | Same build as B plus a per-root cost record and a cap; still an hour or more for huge roots. 4–6 h.                                                                                                                  | Cheap roots (most of `~/w`) refresh every few minutes; expensive ones keep today's cost. One knob instead of two intervals. |
 
-**Recommendation: A** now, because the trigger is a rare combination (an
-outside hard link *and* an in-place writer), and the fix costs background
-I/O on every root to catch it. C is the shape to build if it ever matters.
+**Recommendation: A** now, because the trigger is a rare combination (an outside
+hard link _and_ an in-place writer), and the fix costs background I/O on every
+root to catch it. C is the shape to build if it ever matters.
 
-**Fact that would change it:** a real workflow of yours that edits files
-under `~/w` in place through links outside it — then C.
+**Fact that would change it:** a real workflow of yours that edits files under
+`~/w` in place through links outside it — then C.
 
-> Dave: A. Exceedingly rare; waiting for a full walk is fine. (2026-10-26)
-> The interval of that full walk is D121.
+> Dave: A. Exceedingly rare; waiting for a full walk is fine. (2026-10-26) The
+> interval of that full walk is D121.
 
 ## D121 — How often should the full backstop walk run?
 
@@ -6981,22 +6963,22 @@ measurement of what one walk costs?
 Context:
 
 - The walk stats every entry and compares `(size, mtime, ctime)` with the
-  catalog; unchanged files are not opened. It runs at nice 19 through the
-  paced writer.
-- DESIGN's re-run figures: about 2 GiB peak at 10M entries (old generation
-  plus new batches, ~120 B per entry). Nothing measures a backstop on a real
-  machine: the daemon does not log its own refreshes.
+  catalog; unchanged files are not opened. It runs at nice 19 through the paced
+  writer.
+- DESIGN's re-run figures: about 2 GiB peak at 10M entries (old generation plus
+  new batches, ~120 B per entry). Nothing measures a backstop on a real machine:
+  the daemon does not log its own refreshes.
 - The same walk is the only bound for other changes inotify never reports:
   D120's outside hard link, permission changes without an event (LSM, group
   membership, FUSE), a mount appearing, EACCES-opaque directories. Lengthening
   it delays all of them.
 - The interval is an environment variable only, not a config value.
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Keep 1 h | Up to 24 walks a day, each with its memory peak | Unreported changes appear within the hour |
-| B. Default to daily, as a config value | Those changes wait up to a day | ~1/24 of the walk cost; tunable per machine |
-| C. Measure first (wall-clock, peak RSS, bytes read on each machine), then pick | One measured walk per machine | The interval rests on a number |
+| Option                                                                         | Costs                                           | Buys                                        |
+| ------------------------------------------------------------------------------ | ----------------------------------------------- | ------------------------------------------- |
+| A. Keep 1 h                                                                    | Up to 24 walks a day, each with its memory peak | Unreported changes appear within the hour   |
+| B. Default to daily, as a config value                                         | Those changes wait up to a day                  | ~1/24 of the walk cost; tunable per machine |
+| C. Measure first (wall-clock, peak RSS, bytes read on each machine), then pick | One measured walk per machine                   | The interval rests on a number              |
 
 **Recommendation: C, then B** unless the walk is cheap.
 
@@ -7010,229 +6992,219 @@ Measured 2026-10-26 with the deployed build (184cca3) on a scratch index of
 `~/w` (`FERRET_NO_DAEMON=1`, private `FERRET_INDEX`/`XDG_STATE_HOME`), warm
 cache, GNU time for wall-clock and peak RSS:
 
-| Host | Entries | First index | Re-walk | Re-walk at nice 19 on one CPU |
-| --- | --- | --- | --- | --- |
-| msa2 (32 CPUs) | 7,693 dirs, 56,941 files | 6.13 s, 112 MiB, 889 MiB read | 0.08 s, 18 MiB, 0 read | 0.25 s, 14 MiB |
-| geekom (22 CPUs) | 6,377 dirs, 33,159 files | 3.44 s, 101 MiB, 531 MiB read | 0.05 s, 17 MiB, 0 read | 0.10 s, 12 MiB |
-| p16s (16 CPUs) | 36,193 dirs, 189,730 files | 89.4 s, 250 MiB, 3.6 GiB read | 0.24 s, 74 MiB, 0 read | 1.16 s, 59 MiB |
+| Host             | Entries                    | First index                   | Re-walk                | Re-walk at nice 19 on one CPU |
+| ---------------- | -------------------------- | ----------------------------- | ---------------------- | ----------------------------- |
+| msa2 (32 CPUs)   | 7,693 dirs, 56,941 files   | 6.13 s, 112 MiB, 889 MiB read | 0.08 s, 18 MiB, 0 read | 0.25 s, 14 MiB                |
+| geekom (22 CPUs) | 6,377 dirs, 33,159 files   | 3.44 s, 101 MiB, 531 MiB read | 0.05 s, 17 MiB, 0 read | 0.10 s, 12 MiB                |
+| p16s (16 CPUs)   | 36,193 dirs, 189,730 files | 89.4 s, 250 MiB, 3.6 GiB read | 0.24 s, 74 MiB, 0 read | 1.16 s, 59 MiB                |
 
-p16s was measured later the same day with the build at 61411b0, once ef5dced
-had unblocked its first index; its `~/w` is three times msa2's.
+p16s was measured later the same day with the build at 61411b0, once ef5dced had
+unblocked its first index; its `~/w` is three times msa2's.
 
 A re-walk of `~/w` costs at most a quarter of a second, and at most 74 MiB on
 the largest tree; throttled to one CPU at nice 19 it is still under 1.2 s. By
-the fact above the hourly walk is free here: **outcome A, keep 1 h.**
-Cold-cache cost is not measured.
+the fact above the hourly walk is free here: **outcome A, keep 1 h.** Cold-cache
+cost is not measured.
 
 ## D122 — When the index writer panics: exit, or contain it?
 
 **Question:** When the daemon's index writer panics, should the daemon keep
-exiting so the next client starts a fresh one (today, since 7fce850), or
-contain the panic and keep serving?
+exiting so the next client starts a fresh one (today, since 7fce850), or contain
+the panic and keep serving?
 
 Context, from a read of the code on 2026-10-26:
 
 - The writer mutex is held through `refresh` (walk, hash, commit, `select`),
   `index_change`, `compact` and the content `attach`/`follow` paths, all in
-  `engine.rs`. A panic there lands in the writer thread's `catch_unwind`, or
-  is re-raised from a command thread, and the host drains and exits with
-  status 3. The 2026-10-25 "dead name" panic (fixed in 61411b0) is the one
-  seen in the field; before 7fce850 it left msa2's daemon serving a 10-hour
-  stale view.
+  `engine.rs`. A panic there lands in the writer thread's `catch_unwind`, or is
+  re-raised from a command thread, and the host drains and exits with status 3.
+  The 2026-10-25 "dead name" panic (fixed in 61411b0) is the one seen in the
+  field; before 7fce850 it left msa2's daemon serving a 10-hour stale view.
 - What a user sees today: a client waiting on `index` or `roots remove` gets
-  exit 3, "writer failed; retry". Queries already running finish. The next
-  query answers in-process (tens of ms at `$HOME`, about 1 s at 10M) and
-  spawns a fresh daemon, whose startup backstop re-walks everything (0.1-1.2 s
-  for `~/w`, D121; minutes past the watch cap).
-- A deterministic panic re-fires in each new daemon's startup backstop: a
-  crash and respawn loop paced by queries, each paying an in-process load.
+  exit 3, "writer failed; retry". Queries already running finish. The next query
+  answers in-process (tens of ms at `$HOME`, about 1 s at 10M) and spawns a
+  fresh daemon, whose startup backstop re-walks everything (0.1-1.2 s for `~/w`,
+  D121; minutes past the watch cap).
+- A deterministic panic re-fires in each new daemon's startup backstop: a crash
+  and respawn loop paced by queries, each paying an in-process load.
 - The "writer stopped" log line drops the panic message; the payload is
   available (`panic_message`).
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Keep exit-on-panic; put the panic message in the "writer stopped" line | One restart per panic, as above; a deterministic panic loops. About 15 min. | Simplest: a fresh process reloads exactly what is on disk. The log names the cause. |
-| B. Contain: `catch_unwind` in each writer method, rebuild the writer session from disk, clear the poison, re-select from the recovered view, retry with backoff, exit after a cap | 1-2 days plus review; a recovery path that runs only on bugs and is hard to test; while retrying, answers come from a frozen catalog, the state 7fce850 removed | No restart or reload cost; a transient panic is invisible to clients |
-| C. A, plus a crash-loop guard: a daemon whose writer panics again soon after a respawn stops respawning; clients answer in-process and `status` reports the panic | About half a day | Bounds the deterministic loop; keeps A's simplicity |
+| Option                                                                                                                                                                            | Costs                                                                                                                                                           | Buys                                                                                |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| A. Keep exit-on-panic; put the panic message in the "writer stopped" line                                                                                                         | One restart per panic, as above; a deterministic panic loops. About 15 min.                                                                                     | Simplest: a fresh process reloads exactly what is on disk. The log names the cause. |
+| B. Contain: `catch_unwind` in each writer method, rebuild the writer session from disk, clear the poison, re-select from the recovered view, retry with backoff, exit after a cap | 1-2 days plus review; a recovery path that runs only on bugs and is hard to test; while retrying, answers come from a frozen catalog, the state 7fce850 removed | No restart or reload cost; a transient panic is invisible to clients                |
+| C. A, plus a crash-loop guard: a daemon whose writer panics again soon after a respawn stops respawning; clients answer in-process and `status` reports the panic                 | About half a day                                                                                                                                                | Bounds the deterministic loop; keeps A's simplicity                                 |
 
-**Recommendation: A.** One panic has been seen, it was deterministic, and
-the restart cost on these machines is about a second.
+**Recommendation: A.** One panic has been seen, it was deterministic, and the
+restart cost on these machines is about a second.
 
-**Fact that would change it:** a crash loop actually observed, or a
-transient writer panic on a tree whose startup backstop takes minutes; then
-C, and B only if transient panics recur.
+**Fact that would change it:** a crash loop actually observed, or a transient
+writer panic on a tree whose startup backstop takes minutes; then C, and B only
+if transient panics recur.
 
 > Dave: Agree. (2026-10-26)
 
 ## D123 — Keep the changed-during-read check on rg-mode scans?
 
-**Question:** When `ferret grep` scans a directory no index covers, should
-each file read keep the changed-during-read check (an fstat after the read
-and a re-stat of the name, retrying on change), or skip it there to match
-rg?
+**Question:** When `ferret grep` scans a directory no index covers, should each
+file read keep the changed-during-read check (an fstat after the read and a
+re-stat of the name, retrying on change), or skip it there to match rg?
 
-Context, measured on 2026-10-26 (msa2, warm cache, the private 112k-file
-corpus) after ab49c3f:
+Context, measured on 2026-10-26 (msa2, warm cache, the private 112k-file corpus)
+after ab49c3f:
 
-- The uncovered-directory scan went from 3.6x slower than rg at 32 threads
-  to level (185 ms against 176) and from 1.4x to 1.12x at one thread (889 ms
+- The uncovered-directory scan went from 3.6x slower than rg at 32 threads to
+  level (185 ms against 176) and from 1.4x to 1.12x at one thread (889 ms
   against 794), with output identical to rg's on every row tested.
 - The check is three of the four remaining syscalls per file that rg does not
-  make, and most of the one-thread gap: an uncommitted build without it
-  measured 837 ms against rg's 789 in the same run.
-- rg has no such check: a file rewritten while it is read prints whatever
-  was read. ferret retries and prints a consistent version.
+  make, and most of the one-thread gap: an uncommitted build without it measured
+  837 ms against rg's 789 in the same run.
+- rg has no such check: a file rewritten while it is read prints whatever was
+  read. ferret retries and prints a consistent version.
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Keep it everywhere | About 85 ms per 112k files at one thread (~10%); nothing at 32 threads, where ferret is already level | A file rewritten mid-read is retried, never printed torn |
-| B. Skip it for uncovered rg-mode scans only; `--live` and indexed reads keep it | Torn output, silently, for a file rewritten mid-read, as rg does | One thread within ~6% of rg |
+| Option                                                                          | Costs                                                                                                 | Buys                                                     |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| A. Keep it everywhere                                                           | About 85 ms per 112k files at one thread (~10%); nothing at 32 threads, where ferret is already level | A file rewritten mid-read is retried, never printed torn |
+| B. Skip it for uncovered rg-mode scans only; `--live` and indexed reads keep it | Torn output, silently, for a file rewritten mid-read, as rg does                                      | One thread within ~6% of rg                              |
 
-**Recommendation: A.** The gap exists only at one thread, and agents run
-with every core.
+**Recommendation: A.** The gap exists only at one thread, and agents run with
+every core.
 
-**Fact that would change it:** a decision that uncovered scans should match
-rg's behaviour exactly rather than only its output; then B.
+**Fact that would change it:** a decision that uncovered scans should match rg's
+behaviour exactly rather than only its output; then B.
 
-> Dave: what is the benefit of re-reading? If it's constantly changing,
-> you'll end up re-reading forever. I think we should be erring to the truth
-> when the command was called rather than when we send the response.
-> (2026-10-26)
+> Dave: what is the benefit of re-reading? If it's constantly changing, you'll
+> end up re-reading forever. I think we should be erring to the truth when the
+> command was called rather than when we send the response. (2026-10-26)
 
-The retry is bounded: one re-read, then the file is reported as "changed
-during read" and its matches are dropped. A file that is appended to without
-pause, such as a live log, therefore prints an error instead of its matches,
-which is further from the truth at call time than a single read. Taken as
-B: uncovered rg-mode scans read each file once and print what was read.
-Indexed reads keep the check, because there it decides whether the bytes
-read are the catalogued version and may be cached against it; `--live` is
-unchanged for now.
+The retry is bounded: one re-read, then the file is reported as "changed during
+read" and its matches are dropped. A file that is appended to without pause,
+such as a live log, therefore prints an error instead of its matches, which is
+further from the truth at call time than a single read. Taken as B: uncovered
+rg-mode scans read each file once and print what was read. Indexed reads keep
+the check, because there it decides whether the bytes read are the catalogued
+version and may be cached against it; `--live` is unchanged for now.
 
-**Correction (Astra review of f1216a9..e384dab, 2026-10-26):** the
-paragraph above, and the brief's "never printed torn", overstate the check.
-Its closing fstat already accepted a file that grew or was overwritten at
-the same size, so an appended-to log never failed it, and a same-size
-overwrite could print torn before D123 too. What it rejected was a file
-that shrank, or whose name was unlinked or replaced, during the read: those
-were retried once, then reported as changed with their matches dropped.
-The outcome stands. Built in 9010608; `-L` walks were missed there and are
-covered in the follow-up.
+**Correction (Astra review of f1216a9..e384dab, 2026-10-26):** the paragraph
+above, and the brief's "never printed torn", overstate the check. Its closing
+fstat already accepted a file that grew or was overwritten at the same size, so
+an appended-to log never failed it, and a same-size overwrite could print torn
+before D123 too. What it rejected was a file that shrank, or whose name was
+unlinked or replaced, during the read: those were retried once, then reported as
+changed with their matches dropped. The outcome stands. Built in 9010608; `-L`
+walks were missed there and are covered in the follow-up.
 
-**Extended to `-u` walks (2026-10-27):** a `-uu` scan never consults the
-index, so it is uncovered by definition, and it already read with rg's
-binary probe and no size cap. It still took the checked read, because
-routing builds no coverage anchors for it, so the flag that selects one
-read was never set. It now reads once too; `--live` keeps the check. On
-the cargo registry at one thread, `-uu -c` went from 394 to 351 ms (rg
-324.5) and stat calls from 144k to 48k; at default threads, 53.7 to
-52.7 ms.
+**Extended to `-u` walks (2026-10-27):** a `-uu` scan never consults the index,
+so it is uncovered by definition, and it already read with rg's binary probe and
+no size cap. It still took the checked read, because routing builds no coverage
+anchors for it, so the flag that selects one read was never set. It now reads
+once too; `--live` keeps the check. On the cargo registry at one thread,
+`-uu -c` went from 394 to 351 ms (rg 324.5) and stat calls from 144k to 48k; at
+default threads, 53.7 to 52.7 ms.
 
 ## D124 — Committed `vendor/` trees: rg searches them, ferret's walks skip them
 
-**Question:** When a repository commits a directory that ferret's seeded
-global ignore excludes (`vendor/`, `build/`, `dist/`, …), should
-`ferret grep` still answer as rg does and search it?
+**Question:** When a repository commits a directory that ferret's seeded global
+ignore excludes (`vendor/`, `build/`, `dist/`, …), should `ferret grep` still
+answer as rg does and search it?
 
 Context, from the S4 shadow log on 2026-10-26 (msa2):
 
-- All three `differ` verdicts so far are one case: a private app
-  repository commits `vendor/` (5,393 tracked files, 56 MiB), which
-  `~/.config/ferret/ignore` excludes. rg searches 2,774 of those files
-  (14 MiB; its hidden and nested-ignore rules drop the rest) from the repo
-  root; ferret treats the directory as absent. Starting the search at `vendor/` itself works in
-  both, because an explicit start bypasses ignore rules.
-- Under `~/w`, that repository and its two worktrees are the only git repos
-  (3 of about 45) with tracked files under any seeded name; 99.9% of those
-  files are under `vendor/`. Elsewhere the names are already gitignored, so
-  rg skips them too.
-- A sweep later the same evening, counting the files `rg --files --hidden`
-  lists under any seeded name in each git repo under `~/w`, found one more
-  case of size: a second repository that does not gitignore its Rust
-  `target/` (7,913 files of build output) or `.direnv/` (2). The rest are
-  tiny: 31 files of another untracked `target/`, 16 under a nested
-  `vendor/`, one `__pycache__/`. Only the first repository's `vendor/` is
-  tracked. The shadow now logs a listing (`--files`, `-l`) that differs
-  only by such names as `known:policy` rather than `differ`; lines output
-  still reads `differ`.
-- GREP.md already lists "Git's user-global ignores differ from ferret's
-  global file" as a known difference, so this is policy, not a bug. Once
-  S4 step 2 switches agents to ferret, an agent searching that repository
-  gets no vendor hits and no hint that anything was skipped.
+- All three `differ` verdicts so far are one case: a private app repository
+  commits `vendor/` (5,393 tracked files, 56 MiB), which
+  `~/.config/ferret/ignore` excludes. rg searches 2,774 of those files (14 MiB;
+  its hidden and nested-ignore rules drop the rest) from the repo root; ferret
+  treats the directory as absent. Starting the search at `vendor/` itself works
+  in both, because an explicit start bypasses ignore rules.
+- Under `~/w`, that repository and its two worktrees are the only git repos (3
+  of about 45) with tracked files under any seeded name; 99.9% of those files
+  are under `vendor/`. Elsewhere the names are already gitignored, so rg skips
+  them too.
+- A sweep later the same evening, counting the files `rg --files --hidden` lists
+  under any seeded name in each git repo under `~/w`, found one more case of
+  size: a second repository that does not gitignore its Rust `target/` (7,913
+  files of build output) or `.direnv/` (2). The rest are tiny: 31 files of
+  another untracked `target/`, 16 under a nested `vendor/`, one `__pycache__/`.
+  Only the first repository's `vendor/` is tracked. The shadow now logs a
+  listing (`--files`, `-l`) that differs only by such names as `known:policy`
+  rather than `differ`; lines output still reads `differ`.
+- GREP.md already lists "Git's user-global ignores differ from ferret's global
+  file" as a known difference, so this is policy, not a bug. Once S4 step 2
+  switches agents to ferret, an agent searching that repository gets no vendor
+  hits and no hint that anything was skipped.
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Keep the policy; the shadow labels these `known:policy` | Agents silently miss committed vendor code in repos like that one | Nothing to build; a smaller index |
-| B. In rg mode, scan live any directory excluded only by the global ignore file (not by git or `.ferretignore`) | A second visibility rule in the walker and index planner; every search from such a repo root rescans the tree (here 2.8k files, 14 MiB, tens of ms) | rg's answer for these trees, with the index still small; other documented differences remain |
-| C. Drop `vendor/`, `build/` and `dist/` from the seed, and from your own file | Measured by indexing one checkout both ways: 1,061 → 6,160 indexed documents, 1.8 → 9.6 MB of index on disk. Three checkouts on msa2: about +15k documents and +24 MB. New setups only, unless you edit your file | rg's answer for these names with no new mechanism; gitignored build output stays excluded by `.gitignore` |
+| Option                                                                                                         | Costs                                                                                                                                                                                                             | Buys                                                                                                      |
+| -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| A. Keep the policy; the shadow labels these `known:policy`                                                     | Agents silently miss committed vendor code in repos like that one                                                                                                                                                 | Nothing to build; a smaller index                                                                         |
+| B. In rg mode, scan live any directory excluded only by the global ignore file (not by git or `.ferretignore`) | A second visibility rule in the walker and index planner; every search from such a repo root rescans the tree (here 2.8k files, 14 MiB, tens of ms)                                                               | rg's answer for these trees, with the index still small; other documented differences remain              |
+| C. Drop `vendor/`, `build/` and `dist/` from the seed, and from your own file                                  | Measured by indexing one checkout both ways: 1,061 → 6,160 indexed documents, 1.8 → 9.6 MB of index on disk. Three checkouts on msa2: about +15k documents and +24 MB. New setups only, unless you edit your file | rg's answer for these names with no new mechanism; gitignored build output stays excluded by `.gitignore` |
 
-**Recommendation: C.** Where these directories are build output they are
-nearly always gitignored, so the seed adds little; where they are committed
-they are source, which a search should see. B is more faithful for the
-names left in the seed (`node_modules/`, `target/`) but no repo here
-commits those. The untracked `target/` above stays a `known:policy`
-difference under C: there rg's answer is build output an agent would
-rather not see.
+**Recommendation: C.** Where these directories are build output they are nearly
+always gitignored, so the seed adds little; where they are committed they are
+source, which a search should see. B is more faithful for the names left in the
+seed (`node_modules/`, `target/`) but no repo here commits those. The untracked
+`target/` above stays a `known:policy` difference under C: there rg's answer is
+build output an agent would rather not see.
 
-**Fact that would change it:** a repo where a committed tree under one of
-these names is large enough to matter for index size (say over 1 GB); then
-B, or A with a per-repo `.ferretignore`.
+**Fact that would change it:** a repo where a committed tree under one of these
+names is large enough to matter for index size (say over 1 GB); then B, or A
+with a per-repo `.ferretignore`.
 
 > Dave: C (2026-10-27). The seed drops `vendor/`, `dist/` and `build/`, and
 > msa2's ignore file loses the same three lines.
 
 ## D125 — When the agents' `rg` starts answering from ferret
 
-**Question:** When should the stand-in `rg` switch to `FERRET_ANSWER=ferret`,
-so agents get ferret's answers with real rg taking the commands ferret
-refuses?
+**Question:** When should the stand-in `rg` switch to `FERRET_ANSWER=ferret`, so
+agents get ferret's answers with real rg taking the commands ferret refuses?
 
 Context: S4 step 2 is built and off (ROADMAP § S4). The shadow log's only
-`differ` verdicts so far are D124's committed `vendor/` tree; every
-`rejected` call is either fixed or a refusal that falls back to rg.
+`differ` verdicts so far are D124's committed `vendor/` tree; every `rejected`
+call is either fixed or a refusal that falls back to rg.
 
 Evidence (2026-10-27): with 2323dac deployed on msa2, which lists
-`--files --sort=modified` (the Glob tool's shape) instead of refusing it,
-three fresh agent runs logged 127 calls: 117 `agree`, 10 skipped (stdin,
-`--version`, special paths), no `differ` and no `rejected`. Each earlier run
-had 13 to 16 sort refusals.
+`--files --sort=modified` (the Glob tool's shape) instead of refusing it, three
+fresh agent runs logged 127 calls: 117 `agree`, 10 skipped (stdin, `--version`,
+special paths), no `differ` and no `rejected`. Each earlier run had 13 to 16
+sort refusals.
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Flip after D124 is settled and a fresh day's log has no unexplained `differ` | Waits on D124 and a day of shadow traffic | Agents meet no known wrong answer on the first day |
-| B. Flip now and accept the D124 gap | Agents miss committed `vendor/` code in one repository | Answer-mode traffic a day sooner |
+| Option                                                                          | Costs                                                  | Buys                                               |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------ | -------------------------------------------------- |
+| A. Flip after D124 is settled and a fresh day's log has no unexplained `differ` | Waits on D124 and a day of shadow traffic              | Agents meet no known wrong answer on the first day |
+| B. Flip now and accept the D124 gap                                             | Agents miss committed `vendor/` code in one repository | Answer-mode traffic a day sooner                   |
 
 **Recommendation: A.**
 
-**Fact that would change it:** the repository that commits `vendor/` is one
-you rarely search, which makes B's cost close to nothing.
+**Fact that would change it:** the repository that commits `vendor/` is one you
+rarely search, which makes B's cost close to nothing.
 
-> Dave: A (2026-10-27). Flip after C is deployed and a day's shadow log shows
-> no unexplained `differ`.
+> Dave: A (2026-10-27). Flip after C is deployed and a day's shadow log shows no
+> unexplained `differ`.
 
 ## D126 — A committed `vendor/` tree's `.ignore` file
 
-**Question:** Now that D124 indexes committed `vendor/` trees, should the
-index honour `.ignore` and `.rgignore`, which rg reads and ferret does not?
+**Question:** Now that D124 indexes committed `vendor/` trees, should the index
+honour `.ignore` and `.rgignore`, which rg reads and ferret does not?
 
-Context (2026-10-27): in the one repository that commits `vendor/`, a
-vendored project's `.ignore` excludes a 2,526-file source checkout. rg skips
-it; ferret's indexed answer lists it, so the shadow logs `differ` there and
-D125's clean day cannot happen. Under `~/w` this is the only `.ignore` or
-`.rgignore` outside test fixtures. The same tree also exposed a separate
-bug, fixed regardless of this answer: a gitignore `!.env.example` reveals
-that hidden file to rg and to ferret's live walk, but not to the indexed
-answer.
+Context (2026-10-27): in the one repository that commits `vendor/`, a vendored
+project's `.ignore` excludes a 2,526-file source checkout. rg skips it; ferret's
+indexed answer lists it, so the shadow logs `differ` there and D125's clean day
+cannot happen. Under `~/w` this is the only `.ignore` or `.rgignore` outside
+test fixtures. The same tree also exposed a separate bug, fixed regardless of
+this answer: a gitignore `!.env.example` reveals that hidden file to rg and to
+ferret's live walk, but not to the indexed answer.
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. One line in that repository's `.ferretignore` | Per-repo, by hand; the next such file differs again | No code; the shadow is clean tomorrow |
-| B. Crawl honours `.ignore`/`.rgignore` like `.gitignore` | A policy input, a full refresh, and a design line; `--no-ignore-dot` must then bypass the index | rg's answer for every such file |
-| C. Leave it; extra results are harmless | The shadow keeps logging `differ` there, so D125 needs a manual exception | Nothing to do |
+| Option                                                   | Costs                                                                                           | Buys                                  |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------- |
+| A. One line in that repository's `.ferretignore`         | Per-repo, by hand; the next such file differs again                                             | No code; the shadow is clean tomorrow |
+| B. Crawl honours `.ignore`/`.rgignore` like `.gitignore` | A policy input, a full refresh, and a design line; `--no-ignore-dot` must then bypass the index | rg's answer for every such file       |
+| C. Leave it; extra results are harmless                  | The shadow keeps logging `differ` there, so D125 needs a manual exception                       | Nothing to do                         |
 
 **Recommendation: A** now, B if a second repository needs it.
 
-**Fact that would change it:** agents working in repositories you don't
-own, where `.ignore` files are common (B).
+**Fact that would change it:** agents working in repositories you don't own,
+where `.ignore` files are common (B).
 
 > Dave: B (2026-10-27). "This tool isn't just for me."
 
@@ -7241,270 +7213,262 @@ own, where `.ignore` files are common (B).
 **Question:** How should indexed grep learn that an ignore file's `!` line
 reveals a hidden name, as it does for rg and for ferret's live walk?
 
-Context (2026-10-27): rg lists a hidden file or directory when the last
-matching ignore rule whitelists it (`!.env.example`, `!/.claude/skills/`).
-The live walk asks `DirRules` and agrees. The indexed path has no rules at
-query time and the catalog keeps no flag, so it hides them. Under `~/w`, 7 of
-54,932 files rg lists are revealed this way: four under `.claude/`, three
-`.env.example`. Agents do Glob for `.claude/` skill files. A failing rg differential
-(`-l` and `--files`) is written and waits on this answer.
+Context (2026-10-27): rg lists a hidden file or directory when the last matching
+ignore rule whitelists it (`!.env.example`, `!/.claude/skills/`). The live walk
+asks `DirRules` and agrees. The indexed path has no rules at query time and the
+catalog keeps no flag, so it hides them. Under `~/w`, 7 of 54,932 files rg lists
+are revealed this way: four under `.claude/`, three `.env.example`. Agents do
+Glob for `.claude/` skill files. A failing rg differential (`-l` and `--files`)
+is written and waits on this answer.
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. The crawler records a revealed-name set in the catalog | A catalog section kept through incremental refreshes, and a rebuild; the crawl asks the rules once per hidden name | Exact answers with no query cost; the set is tiny (7 entries here) |
-| B. At query time, load the rules for each hidden candidate's directory | Reads ignore files on every query that meets a hidden name (most `--files` listings), so today's 2-4 ms answers slow down | No format change |
-| C. Document it; the shadow labels it `known:policy` | Agents miss whitelisted dotfiles, `.claude/skills/` included | Nothing to build |
+| Option                                                                 | Costs                                                                                                                     | Buys                                                               |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| A. The crawler records a revealed-name set in the catalog              | A catalog section kept through incremental refreshes, and a rebuild; the crawl asks the rules once per hidden name        | Exact answers with no query cost; the set is tiny (7 entries here) |
+| B. At query time, load the rules for each hidden candidate's directory | Reads ignore files on every query that meets a hidden name (most `--files` listings), so today's 2-4 ms answers slow down | No format change                                                   |
+| C. Document it; the shadow labels it `known:policy`                    | Agents miss whitelisted dotfiles, `.claude/skills/` included                                                              | Nothing to build                                                   |
 
-**Recommendation: A.** The crawler already decides each name with the
-rules in hand, so asking whether a hidden name's deciding rule was a `!`
-line costs one list lookup per hidden name at crawl time.
+**Recommendation: A.** The crawler already decides each name with the rules in
+hand, so asking whether a hidden name's deciding rule was a `!` line costs one
+list lookup per hidden name at crawl time.
 
-**Fact that would change it:** D65's catalog rework landing soon, which
-would make A's format change cheaper to fold in there (A after D65).
+**Fact that would change it:** D65's catalog rework landing soon, which would
+make A's format change cheaper to fold in there (A after D65).
 
 > Dave: A (2026-10-27). Needed only under D128's `--rg`.
 
 **Implemented (2026-10-27, d127-revealed).** Catalog format 5 adds a revealed
 section and a NamePut flag, kept through refresh and compaction. Only the
 repository bands count: a `!` line in `.ferretignore` or in ferret's global
-ignore file reveals nothing, because rg reads neither. Git's global excludes
-are still not read by the crawl, so a `!` line there reveals nothing indexed
+ignore file reveals nothing, because rg reads neither. Git's global excludes are
+still not read by the crawl, so a `!` line there reveals nothing indexed
 (GREP.md § Ignore rules and visibility).
 
 ## D128 — Whose visibility rules `ferret grep` follows by default
 
 **Question:** Should `ferret grep` follow ferret's own visibility rules by
-default, with rg's exact rules only behind a flag, and which should the
-agents' `rg` stand-in use?
+default, with rg's exact rules only behind a flag, and which should the agents'
+`rg` stand-in use?
 
-Context (2026-10-27): Dave, on D127: "I don't think we should be trying so
-hard to match rg's inclusion rules unless --live is passed." Today indexed
-grep applies rg's hidden-file rule over the index: the index holds dot
-files, and grep hides them unless `--hidden`, a positive glob or an explicit
-start reveals them; D127 is the last gap in that. `--live` already exists
-and means something else: a live walk with ferret's policy (D73). Under
-`~/w`, ferret's own rules would show 938 more files than rg's (51,280 to
-52,218): mostly `.ai/` notes (396), `.gitignore` files (134), `.github/`
-(100) and `.claude/` (53).
+Context (2026-10-27): Dave, on D127: "I don't think we should be trying so hard
+to match rg's inclusion rules unless --live is passed." Today indexed grep
+applies rg's hidden-file rule over the index: the index holds dot files, and
+grep hides them unless `--hidden`, a positive glob or an explicit start reveals
+them; D127 is the last gap in that. `--live` already exists and means something
+else: a live walk with ferret's policy (D73). Under `~/w`, ferret's own rules
+would show 938 more files than rg's (51,280 to 52,218): mostly `.ai/` notes
+(396), `.gitignore` files (134), `.github/` (100) and `.claude/` (53).
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Ferret's rules by default; a new `--rg` flag for exact rg visibility, which the stand-in passes | Two visibility modes stay; D127 is still needed for the stand-in | People get ferret's model; agents keep rg's answers and the shadow stays a parity test |
-| B. Ferret's rules everywhere, the stand-in included | Agents see dot files rg hides (about 1.8% more files here); the shadow must classify hidden-path differences as policy | One visibility mode; the held-hidden and whitelist machinery goes; D127 is moot |
-| C. Keep rg's rules as the default (today) and do D127 A | The catalog change in D127 | No behaviour change |
+| Option                                                                                             | Costs                                                                                                                  | Buys                                                                                   |
+| -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| A. Ferret's rules by default; a new `--rg` flag for exact rg visibility, which the stand-in passes | Two visibility modes stay; D127 is still needed for the stand-in                                                       | People get ferret's model; agents keep rg's answers and the shadow stays a parity test |
+| B. Ferret's rules everywhere, the stand-in included                                                | Agents see dot files rg hides (about 1.8% more files here); the shadow must classify hidden-path differences as policy | One visibility mode; the held-hidden and whitelist machinery goes; D127 is moot        |
+| C. Keep rg's rules as the default (today) and do D127 A                                            | The catalog change in D127                                                                                             | No behaviour change                                                                    |
 
-**Recommendation: A.** Agents are the main client of the stand-in, and they
-are written against rg; the flag keeps the hard parity work where it pays.
+**Recommendation: A.** Agents are the main client of the stand-in, and they are
+written against rg; the flag keeps the hard parity work where it pays.
 
-**Fact that would change it:** you're content for agents to see dot files
-that rg hides. Then B is simpler and deletes code.
+**Fact that would change it:** you're content for agents to see dot files that
+rg hides. Then B is simpler and deletes code.
 
 > Dave: A (2026-10-27).
 
 ## D129 — What opening the index costs a grep without the daemon
 
-**Question:** Which of the index-open costs should a one-shot `ferret grep`
-stop paying, and in what order?
+**Question:** Which of the index-open costs should a one-shot `ferret grep` stop
+paying, and in what order?
 
-Context (2026-10-27, measured at 4324ce4; ROADMAP S3 "In-process setup"):
-on the 112k-document corpus, `grep -q -F the` without the daemon takes
-67-70 ms at one thread, 35.5 ms at the default 16. `parse_index` is 34.2 ms
-of it (term half 17.0, trigram half 16.3) and 49 of the 66 MB heap peak;
-`ResidentNames` 6.2 ms; BLAKE3 4.3 ms; section reads 3.1 ms. Grep looks up
-only trigram segments (20 lookups in a logged run, none in term segments),
-but `View::open` reads, hashes and parses both halves of every pair. Every
-query without the daemon pays this, and so does every daemon start.
+Context (2026-10-27, measured at 4324ce4; ROADMAP S3 "In-process setup"): on the
+112k-document corpus, `grep -q -F the` without the daemon takes 67-70 ms at one
+thread, 35.5 ms at the default 16. `parse_index` is 34.2 ms of it (term half
+17.0, trigram half 16.3) and 49 of the 66 MB heap peak; `ResidentNames` 6.2 ms;
+BLAKE3 4.3 ms; section reads 3.1 ms. Grep looks up only trigram segments (20
+lookups in a logged run, none in term segments), but `View::open` reads, hashes
+and parses both halves of every pair. Every query without the daemon pays this,
+and so does every daemon start.
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Keep as is | Nothing | Nothing; 70 ms per one-shot grep on a 112k-document index |
-| B. Open each segment kind (term, trigram) the first time a query needs it | A lazy cell per kind in `View`; no format change | Measured with a temporary switch, output byte-identical: 70 → 45 ms at one thread, 35.8 → 30.5 ms at 16; heap 63.0 → 38.7 MiB |
+| Option                                                                                                                     | Costs                                                           | Buys                                                                                                                                                        |
+| -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Keep as is                                                                                                              | Nothing                                                         | Nothing; 70 ms per one-shot grep on a 112k-document index                                                                                                   |
+| B. Open each segment kind (term, trigram) the first time a query needs it                                                  | A lazy cell per kind in `View`; no format change                | Measured with a temporary switch, output byte-identical: 70 → 45 ms at one thread, 35.8 → 30.5 ms at 16; heap 63.0 → 38.7 MiB                               |
 | C. B, then a lighter resident index: keep the verified Index bytes and one sample per 16 blocks instead of parsed `Block`s | A lookup decodes a block on demand; more code in `ferret-index` | Building it measured 12.0 against 34.2 ms; heap estimated 15 against 49 MB (not measured end to end). The only option that helps the trigram half grep uses |
 
-Separately, and with no tradeoff: drop the per-section re-hash of Sums
-(0.56 ms), which the whole-Sums and head checksums already cover, and have
-one-shot CLI opens skip the `ResidentNames` build as `find` already does
-(estimated −6 ms, needs a raw-heap path in `NameIndex`). Verifying only
-once, or only in the daemon, would save about 4 ms more and stop detecting
-silent media corruption of the Index or catalog until the next rebuild;
-not recommended.
+Separately, and with no tradeoff: drop the per-section re-hash of Sums (0.56
+ms), which the whole-Sums and head checksums already cover, and have one-shot
+CLI opens skip the `ResidentNames` build as `find` already does (estimated −6
+ms, needs a raw-heap path in `NameIndex`). Verifying only once, or only in the
+daemon, would save about 4 ms more and stop detecting silent media corruption of
+the Index or catalog until the next rebuild; not recommended.
 
-**Recommendation: C, built as B first.** B is small and measured; C is where
-the remaining parse time is, and D65's static dictionary (decided, not
-built) only replaces the term half.
+**Recommendation: C, built as B first.** B is small and measured; C is where the
+remaining parse time is, and D65's static dictionary (decided, not built) only
+replaces the term half.
 
 **Fact that would change it:** query logs showing most no-daemon queries are
-`text:` searches, which need both halves. Then B buys nothing and C goes
-first.
+`text:` searches, which need both halves. Then B buys nothing and C goes first.
 
-Built (2026-10-27). The two no-tradeoff items are on main: no Sums
-re-hash, and `Engine::open_one_shot`, which grep uses so that it skips the
-`ResidentNames` build and the name planner. On the corpus at one thread
-`grep -q` went from 605M to 394M instructions, and from about 68 to 65 ms.
-B is built on branch `perf-d129-open` (9c38677) and waits on this decision:
-65 → 42 ms at one thread, 34 → 28 ms at 16, heap 61.5 → 37.2 MiB, output
-identical. The behaviour B changes, which Astra's review made wider than
-first stated: a damaged section of a segment kind the query never opens
-is no longer reported. That means the term half for every grep, and the
-trigram half for `grep -v` and for patterns with no usable trigram; those
-answer correctly from the files and exit 0 instead of 2. A query that
-reads a damaged half still fails with the same message. If that matters,
-B can open the trigram half eagerly in indexed grep setup: that keeps
-grep's diagnostics, and saves only the term half (about half of B's gain).
-At 9c38677 the trigram half's `parse_index` is 38% of what remains, which
-is C's target.
+Built (2026-10-27). The two no-tradeoff items are on main: no Sums re-hash, and
+`Engine::open_one_shot`, which grep uses so that it skips the `ResidentNames`
+build and the name planner. On the corpus at one thread `grep -q` went from 605M
+to 394M instructions, and from about 68 to 65 ms. B is built on branch
+`perf-d129-open` (9c38677) and waits on this decision: 65 → 42 ms at one thread,
+34 → 28 ms at 16, heap 61.5 → 37.2 MiB, output identical. The behaviour B
+changes, which Astra's review made wider than first stated: a damaged section of
+a segment kind the query never opens is no longer reported. That means the term
+half for every grep, and the trigram half for `grep -v` and for patterns with no
+usable trigram; those answer correctly from the files and exit 0 instead of 2. A
+query that reads a damaged half still fails with the same message. If that
+matters, B can open the trigram half eagerly in indexed grep setup: that keeps
+grep's diagnostics, and saves only the term half (about half of B's gain). At
+9c38677 the trigram half's `parse_index` is 38% of what remains, which is C's
+target.
 
-C built (2026-10-27, branch `perf-d129c`, from main without B, so both
-halves still open; no format change). Two steps, measured on the corpus
-with `grep -q -F the`:
+C built (2026-10-27, branch `perf-d129c`, from main without B, so both halves
+still open; no format change). Two steps, measured on the corpus with
+`grep -q -F the`:
 
-| | instructions, 1 thread | ms, 1 thread | ms, 16 | max RSS |
-| --- | --- | --- | --- | --- |
-| main | 394M | 64 | 34 | 70 MB |
-| C′: first terms read in place, inline order check, one- and two-byte varint fast paths | 309M | 51 | 29 | 65 MB |
-| C: the Index bytes and every 16th block's place stay resident, the rest decoded on demand | 295M | 42 | 26 | 38 MB |
+|                                                                                           | instructions, 1 thread | ms, 1 thread | ms, 16 | max RSS |
+| ----------------------------------------------------------------------------------------- | ---------------------- | ------------ | ------ | ------- |
+| main                                                                                      | 394M                   | 64           | 34     | 70 MB   |
+| C′: first terms read in place, inline order check, one- and two-byte varint fast paths    | 309M                   | 51           | 29     | 65 MB   |
+| C: the Index bytes and every 16th block's place stay resident, the rest decoded on demand | 295M                   | 42           | 26     | 38 MB   |
 
 The block offsets could not shrink to `u32`: the writer caps only the
-fingerprint section, so blocks, postings, index and term lengths are
-unbounded, and `Block` was not the instruction cost in any case. That was
-per-block call overhead: a `memcpy` of each first term into a growing buffer
-and a `memcmp` against the last. A lookup now decodes up to 15 index entries;
-on a 40-trigram literal that cost under 1M of 532M instructions. Output is
-identical on 12 queries at 1 and 16 threads.
+fingerprint section, so blocks, postings, index and term lengths are unbounded,
+and `Block` was not the instruction cost in any case. That was per-block call
+overhead: a `memcpy` of each first term into a growing buffer and a `memcmp`
+against the last. A lookup now decodes up to 15 index entries; on a 40-trigram
+literal that cost under 1M of 532M instructions. Output is identical on 12
+queries at 1 and 16 threads.
 
-**Question (C follow-up):** Should a segment still check its block index's
-term order when it opens, now that most of what remains of `parse_index` is
-that check plus the walk the samples need?
+**Question (C follow-up):** Should a segment still check its block index's term
+order when it opens, now that most of what remains of `parse_index` is that
+check plus the walk the samples need?
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Check at open, as now | 33M instructions per corpus open (10% of grep `-q`) | A checksum-valid but misordered Index (writer bug, crafted file) fails at open with `Corrupt(Index)` |
-| B. Check samples at open and each run as a lookup walks it | That Index can make a lookup miss a present term and return no rows instead of an error, because the walk stops at the first greater term | About 33M instructions (342 → 309M under callgrind); the walk itself, 76M, stays |
+| Option                                                     | Costs                                                                                                                                     | Buys                                                                                                 |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| A. Check at open, as now                                   | 33M instructions per corpus open (10% of grep `-q`)                                                                                       | A checksum-valid but misordered Index (writer bug, crafted file) fails at open with `Corrupt(Index)` |
+| B. Check samples at open and each run as a lookup walks it | That Index can make a lookup miss a present term and return no rows instead of an error, because the walk stops at the first greater term | About 33M instructions (342 → 309M under callgrind); the walk itself, 76M, stays                     |
 
-**Recommendation: A.** Only a writer bug can produce the case B stops
-catching, but B turns it into silently wrong results, and 10% does not buy
-that. The remaining walk could go only with a format change that stores the
-samples, which D65's static dictionary will revisit for the term half.
+**Recommendation: A.** Only a writer bug can produce the case B stops catching,
+but B turns it into silently wrong results, and 10% does not buy that. The
+remaining walk could go only with a format change that stores the samples, which
+D65's static dictionary will revisit for the term half.
 
-**Fact that would change it:** a decision that checksum-valid crafted files
-are outside the read contract, as `segment/mod.rs` already says for a list
-that panics inside intpack. The writer already refuses out-of-order terms
-(`WriteError::TermOrder`), so B's only remaining exposure would be a bug in
-how the writer encodes the index.
+**Fact that would change it:** a decision that checksum-valid crafted files are
+outside the read contract, as `segment/mod.rs` already says for a list that
+panics inside intpack. The writer already refuses out-of-order terms
+(`WriteError::TermOrder`), so B's only remaining exposure would be a bug in how
+the writer encodes the index.
 
-**Answered (Dave, 2026-10-27): C kept, B dropped.** The daemon has to run
-for indexing, and without it a search should just be live; the indexed
-no-daemon path stays only because it is already built. The first time it
-needs a bug fix or a design read, remove it in favour of live search
-rather than fixing it. B is archived as tag `archive/perf-d129-open`. The
-C follow-up was not put to Dave; main keeps its option A, so a segment
-still checks term order when it opens.
+**Answered (Dave, 2026-10-27): C kept, B dropped.** The daemon has to run for
+indexing, and without it a search should just be live; the indexed no-daemon
+path stays only because it is already built. The first time it needs a bug fix
+or a design read, remove it in favour of live search rather than fixing it. B is
+archived as tag `archive/perf-d129-open`. The C follow-up was not put to Dave;
+main keeps its option A, so a segment still checks term order when it opens.
 
-**Reopened (Dave, 2026-10-27, on the decisions page):** "If B has benefits
-when the daemon _is_ running, I'll reconsider. That does change how I feel
-about C."
+**Reopened (Dave, 2026-10-27, on the decisions page):** "If B has benefits when
+the daemon _is_ running, I'll reconsider. That does change how I feel about C."
 
 Checked 2026-10-28 at 544424b. The daemon opens segments through the same
 `ferret-index` code as one-shot grep (`Engine::attach_content` calls
-`IndexWriter::open_with_threads`), so C already cuts daemon memory and is
-not no-daemon debt. B as built does not reach the daemon: only a reader's
-`View` opens its halves lazily, and every view the daemon publishes comes
-from its writer, which opens both halves. Measured per half, single-threaded
-open, best of 7, warm:
+`IndexWriter::open_with_threads`), so C already cuts daemon memory and is not
+no-daemon debt. B as built does not reach the daemon: only a reader's `View`
+opens its halves lazily, and every view the daemon publishes comes from its
+writer, which opens both halves. Measured per half, single-threaded open, best
+of 7, warm:
 
-| Index | Term half resident | Trigram half resident | Term half open |
-| --- | --- | --- | --- |
-| `~/w` (12k documents, live daemon index) | 0.39 MB | 0.12 MB | 0.33 ms |
-| corpus (112k documents) | 9.6 MB | 7.2 MB | 8.5 ms |
+| Index                                    | Term half resident | Trigram half resident | Term half open |
+| ---------------------------------------- | ------------------ | --------------------- | -------------- |
+| `~/w` (12k documents, live daemon index) | 0.39 MB            | 0.12 MB               | 0.33 ms        |
+| corpus (112k documents)                  | 9.6 MB             | 7.2 MB                | 8.5 ms         |
 
 The live msa2 daemon's RSS is 24 MB, so the term half is 1.6% of it.
 
 **Question:** Should B be extended so the daemon's writer opens the term half
 only when a query needs it?
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Leave B dropped | The daemon keeps the term half resident: 0.39 MB on `~/w`, 9.6 MB on the 112k corpus (32-85 bytes a document) | Nothing to build; diagnostics stay eager |
+| Option                                   | Costs                                                                                                                                                      | Buys                                                                                                                                               |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Leave B dropped                       | The daemon keeps the term half resident: 0.39 MB on `~/w`, 9.6 MB on the 112k corpus (32-85 bytes a document)                                              | Nothing to build; diagnostics stay eager                                                                                                           |
 | B. Lazy halves in the writer's views too | A lazy half that survives each view swap, opened by any merge or follow that reads term segments; B's narrower damage reporting (above) for the daemon too | The term half's memory and open time until the first `text:` query or term merge. Merges run after follows, so the saving erodes on an active tree |
 
-**Recommendation: A.** The saving is under half a megabyte on the real index
-and lasts only until the next term merge.
+**Recommendation: A.** The saving is under half a megabyte on the real index and
+lasts only until the next term merge.
 
-**Fact that would change it:** an index around 1M documents or more (up to
-85 MB of term half) where `text:` queries are rare. D65's static dictionary
-replaces the term half's index in any case and should be judged first.
+**Fact that would change it:** an index around 1M documents or more (up to 85 MB
+of term half) where `text:` queries are rare. D65's static dictionary replaces
+the term half's index in any case and should be judged first.
 
-**Answered (Dave, 2026-10-29): A.** B stays dropped; the daemon keeps
-both halves resident.
+**Answered (Dave, 2026-10-29): A.** B stays dropped; the daemon keeps both
+halves resident.
 
 ## D130 — Whether `ferret grep --files` walks in parallel
 
 **Question:** Should an uncovered `--files` walk run on several threads, as
 content search already does, at the cost of a fixed output order?
 
-Context (2026-10-27): after 90cb8bc the default uncovered walk matches
-`--rg`'s speed at one thread, but `--files` is still a serial walk. On deep
-trees it is about 6× behind `rg -j32` (154 against ~25 ms), and ahead of
-`rg -j1`.
+Context (2026-10-27): after 90cb8bc the default uncovered walk matches `--rg`'s
+speed at one thread, but `--files` is still a serial walk. On deep trees it is
+about 6× behind `rg -j32` (154 against ~25 ms), and ahead of `rg -j1`.
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Keep it serial | 6× behind rg on deep trees | Deterministic order at any thread count |
-| B. Parallel when threads > 1 | Order becomes nondeterministic, as rg's `--files` and ferret's own content output already are; a second walker integration in `names.rs` | Probably close to rg (unmeasured) |
-| C. Parallel, reordered to serial order before printing | Holds every name (2.6 MB for 112k names) or needs an ordered merge; first output waits for the walk | Today's output, faster |
+| Option                                                 | Costs                                                                                                                                    | Buys                                    |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| A. Keep it serial                                      | 6× behind rg on deep trees                                                                                                               | Deterministic order at any thread count |
+| B. Parallel when threads > 1                           | Order becomes nondeterministic, as rg's `--files` and ferret's own content output already are; a second walker integration in `names.rs` | Probably close to rg (unmeasured)       |
+| C. Parallel, reordered to serial order before printing | Holds every name (2.6 MB for 112k names) or needs an ordered merge; first output waits for the walk                                      | Today's output, faster                  |
 
-**Recommendation: B**, matching content search and rg; `--sort path` stays
-the way to get a fixed order.
+**Recommendation: B**, matching content search and rg; `--sort path` stays the
+way to get a fixed order.
 
 **Fact that would change it:** any consumer (test, skill, script) relying on
 `--files` order without `--sort`.
 
 Measured (2026-10-27, branch `d130-b`, built as B): cargo registry, 8,533
 directories. Changes that do not depend on this decision are on main: an
-idle-offer backoff in the scheduler, a depth-indexed live policy, and
-reserving the descriptor table at process start, which removed a 20 ms RCU
-wait. With all of those:
+idle-offer backoff in the scheduler, a depth-indexed live policy, and reserving
+the descriptor table at process start, which removed a 20 ms RCU wait. With all
+of those:
 
-| `--files` | serial (main) | B | rg |
-| --- | --- | --- | --- |
-| 1 thread | 106 ms | 107 ms | 182 ms |
-| 8 threads | 106 ms | 22 ms | 33 ms |
-| default threads | 106 ms | 19 ms | 30 ms |
+| `--files`       | serial (main) | B      | rg     |
+| --------------- | ------------- | ------ | ------ |
+| 1 thread        | 106 ms        | 107 ms | 182 ms |
+| 8 threads       | 106 ms        | 22 ms  | 33 ms  |
+| default threads | 106 ms        | 19 ms  | 30 ms  |
 
-One test read walk order from `--files`; it now pins one thread. The
-shadow and differential tests already sort. Astra reviewed B and its two
-findings are fixed: a missed operand-boundary flush, and a scheduler
-backoff that could delay a loan.
+One test read walk order from `--files`; it now pins one thread. The shadow and
+differential tests already sort. Astra reviewed B and its two findings are
+fixed: a missed operand-boundary flush, and a scheduler backoff that could delay
+a loan.
 
-Re-measured (2026-10-27, branch `d130-b2`: B rebased onto D132 and the
-cg-futex merge, gates green). The same names at 1, 8 and 32 threads:
+Re-measured (2026-10-27, branch `d130-b2`: B rebased onto D132 and the cg-futex
+merge, gates green). The same names at 1, 8 and 32 threads:
 
-| `--files` | serial (main) | B | rg |
-| --- | --- | --- | --- |
-| 1 thread | 77.9 ms | 77.8 ms | 169.3 ms |
-| 8 threads | 77.7 ms | 20.1 ms | 28.7 ms |
-| 32 threads | 79.3 ms | 25.5 ms | 20.8 ms |
-| default threads | 77.8 ms | 17.8 ms | 24.7 ms |
+| `--files`       | serial (main) | B       | rg       |
+| --------------- | ------------- | ------- | -------- |
+| 1 thread        | 77.9 ms       | 77.8 ms | 169.3 ms |
+| 8 threads       | 77.7 ms       | 20.1 ms | 28.7 ms  |
+| 32 threads      | 79.3 ms       | 25.5 ms | 20.8 ms  |
+| default threads | 77.8 ms       | 17.8 ms | 24.7 ms  |
 
-**Answered (Dave, 2026-10-27): B.** Merged from `d130-b2`. `--files`
-order without `--sort` is now unspecified above one thread, as rg's is.
+**Answered (Dave, 2026-10-27): B.** Merged from `d130-b2`. `--files` order
+without `--sort` is now unspecified above one thread, as rg's is.
 
 ## D131 — Whether a crawl hands file bytes to the content index
 
-**Question:** Should the crawl hand the bytes it read for hashing straight
-to the content indexer, instead of the follow pass reading each document
-again?
+**Question:** Should the crawl hand the bytes it read for hashing straight to
+the content indexer, instead of the follow pass reading each document again?
 
-Context (2026-10-27, branch perf-t2-crawl): the crawl reads every file to
-hash it (53,816 under `~/w`), and the content follow then reopens and
-rereads the 11,912 documents. It is the largest remaining full-crawl cost
-after t2 cut the syscalls per directory from 43.2 to 34.2.
+Context (2026-10-27, branch perf-t2-crawl): the crawl reads every file to hash
+it (53,816 under `~/w`), and the content follow then reopens and rereads the
+11,912 documents. It is the largest remaining full-crawl cost after t2 cut the
+syscalls per directory from 43.2 to 34.2.
 
-| Option | Costs | Buys |
-| --- | --- | --- |
-| A. Keep the second read | 11,912 extra opens and reads per full crawl, mostly from page cache | The crawl and the content index stay independent; memory stays bounded by one file |
-| B. Hand bytes over for documents under a size bound (say 256 KiB), reread above it | Buffered bytes in flight between two stages; the handoff joins `ferret-crawl` to the indexer's pipeline | Most of the second read on a cold cache, where it is a disk read |
-| C. Index content inside the crawl's read | One pass; the crawl crate learns about tokens, against the crate graph | The whole second read |
+| Option                                                                             | Costs                                                                                                   | Buys                                                                               |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| A. Keep the second read                                                            | 11,912 extra opens and reads per full crawl, mostly from page cache                                     | The crawl and the content index stay independent; memory stays bounded by one file |
+| B. Hand bytes over for documents under a size bound (say 256 KiB), reread above it | Buffered bytes in flight between two stages; the handoff joins `ferret-crawl` to the indexer's pipeline | Most of the second read on a cold cache, where it is a disk read                   |
+| C. Index content inside the crawl's read                                           | One pass; the crawl crate learns about tokens, against the crate graph                                  | The whole second read                                                              |
 
 **Recommendation: A for now.** On a warm cache the reread is cheap and the
 wall-clock gain was inconclusive; B is worth it only if cold-cache crawls
@@ -7513,65 +7477,65 @@ matter.
 **Fact that would change it:** a cold-cache full crawl (first index, or after
 reboot) where the reread shows as a measurable share of wall time.
 
-**Answered (Dave, 2026-10-28): A.** He asked whether a pipeline could
-replace the reread: the crawl reads files into memory up to a bound, a
-hasher keeps only bytes with a new hash and queues them for the indexer,
-and hashing never runs far ahead of indexing. Today "new hash" and DocIds
-are decided only when the catalog commits, and the index follows
-afterwards, so the pipeline needs a per-file hash lookup before commit and
-DocIds the indexer can use before the catalog publishes them. The shape that
-keeps D63's single path is a bounded byte cache in front of the follow
-pass's read, keyed by hash and evicting rather than blocking. A blocking
-queue would wait on a follow that cannot start before the commit. Not
-built; it is worth building only if a cold-cache first build shows the
-reread matters.
+**Answered (Dave, 2026-10-28): A.** He asked whether a pipeline could replace
+the reread: the crawl reads files into memory up to a bound, a hasher keeps only
+bytes with a new hash and queues them for the indexer, and hashing never runs
+far ahead of indexing. Today "new hash" and DocIds are decided only when the
+catalog commits, and the index follows afterwards, so the pipeline needs a
+per-file hash lookup before commit and DocIds the indexer can use before the
+catalog publishes them. The shape that keeps D63's single path is a bounded byte
+cache in front of the follow pass's read, keyed by hash and evicting rather than
+blocking. A blocking queue would wait on a follow that cannot start before the
+commit. Not built; it is worth building only if a cold-cache first build shows
+the reread matters.
 
-**Measured (2026-10-29, msa2, deployed 8b0eda6):** a first build of `~/w`
-into an empty scratch index, straight after
+**Measured (2026-10-29, msa2, deployed 8b0eda6):** a first build of `~/w` into
+an empty scratch index, straight after
 `sync; echo 3 > /proc/sys/vm/drop_caches`, then again warm as the control.
 51,600 files and 682 MB read; 11,995 documents.
 
-| Run | Total | Walk | Hash (summed over workers) | Commit |
-| --- | --- | --- | --- | --- |
-| cold | 6.99 s | 1.49 s | 18.9 s | 0.07 s |
-| warm | 5.51 s | 0.06 s | 0.41 s | 0.06 s |
+| Run  | Total  | Walk   | Hash (summed over workers) | Commit |
+| ---- | ------ | ------ | -------------------------- | ------ |
+| cold | 6.99 s | 1.49 s | 18.9 s                     | 0.07 s |
+| warm | 5.51 s | 0.06 s | 0.41 s                     | 0.06 s |
 
-The cold run is 1.48 s slower, and the walk alone accounts for 1.43 s of
-that, so the follow pass's cold penalty is within about 50 ms: under 1% of
-the cold build, against the 10% bar. The crawl has just read every document
-into the page cache, and 682 MB stays cached on any machine with memory to
-spare, so the reread is a cache hit even on a cold build. Most of the warm
-build is the follow pass's tokenising and indexing, not its reads. **A
-stands; the byte cache is not built.** It would matter only where the
-documents a crawl reads do not fit in the page cache.
+The cold run is 1.48 s slower, and the walk alone accounts for 1.43 s of that,
+so the follow pass's cold penalty is within about 50 ms: under 1% of the cold
+build, against the 10% bar. The crawl has just read every document into the page
+cache, and 682 MB stays cached on any machine with memory to spare, so the
+reread is a cache hit even on a cold build. Most of the warm build is the follow
+pass's tokenising and indexing, not its reads. **A stands; the byte cache is not
+built.** It would matter only where the documents a crawl reads do not fit in
+the page cache.
 
 ## D132 — A walked directory's rules load at its first entry
 
 **Decided (2026-10-27, branch perf-policy-listing):** grep's live walk loads a
-directory's ignore rules when the walk yields that directory's first entry,
-not when its parent accepts it. By then the walk has listed the directory and
-holds it open. Each ignore input is read through that handle, and only the
-inputs its listing held are opened. Before this, every walked directory cost
-an open of its path plus a probe per input name: four `newfstatat` calls, and
-five inside a work tree.
+directory's ignore rules when the walk yields that directory's first entry, not
+when its parent accepts it. By then the walk has listed the directory and holds
+it open. Each ignore input is read through that handle, and only the inputs its
+listing held are opened. Before this, every walked directory cost an open of its
+path plus a probe per input name: four `newfstatat` calls, and five inside a
+work tree.
 
 **Measured** on `~/.cargo/registry/src` (8,533 directories), hyperfine medians
 in ms:
 
-| Row | Before | After |
-| --- | --- | --- |
-| `--files`, one thread | 107.3 | 81.8 |
-| `-c xylophone`, one thread | 427.1 | 399.2 |
-| `-c xylophone`, 8 threads | 83.6 | 76.8 |
-| `-c xylophone`, default threads | 63.6 | 58.6 |
+| Row                             | Before | After |
+| ------------------------------- | ------ | ----- |
+| `--files`, one thread           | 107.3  | 81.8  |
+| `-c xylophone`, one thread      | 427.1  | 399.2 |
+| `-c xylophone`, 8 threads       | 83.6   | 76.8  |
+| `-c xylophone`, default threads | 63.6   | 58.6  |
 
 On content grep, syscalls fall from 283k to 232k, and the 34k `newfstatat`
-probes go entirely. `--files` now retains parent handles while a live policy
-is in force.
+probes go entirely. `--files` now retains parent handles while a live policy is
+in force.
 
 **What stays as it was:**
-- A fault loading a directory's rules still names that directory and skips
-  its entries.
+
+- A fault loading a directory's rules still names that directory and skips its
+  entries.
 - A bad pattern still warns once, even when no entry of the directory is
   selected.
 - The load is guarded so workers that split a directory's listing would share
@@ -7581,61 +7545,58 @@ is in force.
 Start operands and their ancestors are still probed by name, because grep may
 search an ancestor it cannot list.
 
-**What changed:** a directory the walk cannot list (mode `0311`, say) yields
-no entries, so its rules never load. A bad ignore pattern in it used to warn
-beside the listing fault; now only the fault is reported, as rg reports it.
+**What changed:** a directory the walk cannot list (mode `0311`, say) yields no
+entries, so its rules never load. A bad ignore pattern in it used to warn beside
+the listing fault; now only the fault is reported, as rg reports it.
 
 ## D133 — Grep's collector keeps its wakeups
 
-**Decided (2026-10-27):** content grep's completion protocol is unchanged.
-A study (branch `perf-cg-futex`) asked whether collector wakeups explain why
+**Decided (2026-10-27):** content grep's completion protocol is unchanged. A
+study (branch `perf-cg-futex`) asked whether collector wakeups explain why
 `grep -c` trails `rg -j32` (about 70 against 44 ms on the cargo registry).
 
-They explain the futex calls: 57,372 per run at eight threads, almost all
-from the publisher's channel waits and the workers' wakes. Dropping empty
-plain completions and futile walk loans cut that to 892, and voluntary
-context switches from about 11,000 to 560. Wall time at 32 threads did not
-move, and system time rose, so none of the runtime candidates was kept.
-Removing the per-file `fstat` made no consistent difference either.
+They explain the futex calls: 57,372 per run at eight threads, almost all from
+the publisher's channel waits and the workers' wakes. Dropping empty plain
+completions and futile walk loans cut that to 892, and voluntary context
+switches from about 11,000 to 560. Wall time at 32 threads did not move, and
+system time rose, so none of the runtime candidates was kept. Removing the
+per-file `fstat` made no consistent difference either.
 
-**What was kept:** a test through the real group engine that a completed
-count, whose capture weight is zero, still publishes while its worker reads
-a slow file. Gating the idle handoff on captured bytes strands it.
+**What was kept:** a test through the real group engine that a completed count,
+whose capture weight is zero, still publishes while its worker reads a slow
+file. Gating the idle handoff on captured bytes strands it.
 
-**Where the gap is:** at 32 threads ferret spends about 1,070 ms of system
-time to rg's 820, with fewer syscalls (294k against 274k under strace,
-mostly the same opens, reads and closes). User time and wakeups are not
-it: a reused probe buffer, which removed the allocator's consolidation pass
-from the profile, changed wall time by under 2%. Kernel profiling needs
-`perf_event_paranoid` at 1 or lower; at the default thread count the gap is
-58.6 against 53 ms.
+**Where the gap is:** at 32 threads ferret spends about 1,070 ms of system time
+to rg's 820, with fewer syscalls (294k against 274k under strace, mostly the
+same opens, reads and closes). User time and wakeups are not it: a reused probe
+buffer, which removed the allocator's consolidation pass from the profile,
+changed wall time by under 2%. Kernel profiling needs `perf_event_paranoid` at 1
+or lower; at the default thread count the gap is 58.6 against 53 ms.
 
 ## D134 — Live lookups resolve beneath retained handles, never through /proc
 
-**Decided (2026-10-27):** every per-entry lookup in the live walk is an
-`*at` call on the retained parent directory (or the cwd handle): `openat`
-to descend, `statx` for metadata, `readlinkat`, `faccessat`, and `openat`
-plus a listing for `-empty`. Before, each one rebuilt a
-`/proc/self/fd/N/name` path for std's path APIs, which costs a full path
-resolution through procfs per call.
+**Decided (2026-10-27):** every per-entry lookup in the live walk is an `*at`
+call on the retained parent directory (or the cwd handle): `openat` to descend,
+`statx` for metadata, `readlinkat`, `faccessat`, and `openat` plus a listing for
+`-empty`. Before, each one rebuilt a `/proc/self/fd/N/name` path for std's path
+APIs, which costs a full path resolution through procfs per call.
 
-| `find -I` on the cargo registry (48k files) | before | after | GNU |
-| ------------------------------------------- | -----: | ----: | --: |
+| `find -I` on the cargo registry (48k files) | before | after |   GNU |
+| ------------------------------------------- | -----: | ----: | ----: |
 | `-type f -size +100k`                       |  100.9 |  16.5 | 115.3 |
 | `-empty`                                    |  115.7 |  24.1 | 145.9 |
-| `-readable`                                 |   90.3 |  17.9 |   — |
+| `-readable`                                 |   90.3 |  17.9 |     — |
 
-Times are ms. `grep --files` at one thread went from 77.0 to 67.3 ms.
-Indexed `find` with an action (which checks each catalogued child is
-still there) went from 88.3 to 30.8 ms on `~/w`.
+Times are ms. `grep --files` at one thread went from 77.0 to 67.3 ms. Indexed
+`find` with an action (which checks each catalogued child is still there) went
+from 88.3 to 30.8 ms on `~/w`.
 
-`walk::Metadata` is now ferret's own struct, filled from `statx` or, where
-the kernel or a seccomp filter refuses `statx` with ENOSYS, from `fstatat`,
-as std did. `statx` carries `AT_NO_AUTOMOUNT`, matching GNU's `fstatat`.
-The procfs hop also used up one of Linux's 40 symlink expansions; a start
-at that limit now resolves as GNU's does. Astra's two review rounds found
-the missing fallback and a listing that needed search permission; both are
-fixed and tested.
+`walk::Metadata` is now ferret's own struct, filled from `statx` or, where the
+kernel or a seccomp filter refuses `statx` with ENOSYS, from `fstatat`, as std
+did. `statx` carries `AT_NO_AUTOMOUNT`, matching GNU's `fstatat`. The procfs hop
+also used up one of Linux's 40 symlink expansions; a start at that limit now
+resolves as GNU's does. Astra's two review rounds found the missing fallback and
+a listing that needed search permission; both are fixed and tested.
 
 **Still through /proc:** `-printf %F` (statfs, per printed entry) and the
 `-newer` family's reference operands (once per operand).
@@ -7643,132 +7604,129 @@ fixed and tested.
 ## D135 — How often a held directory is checked again
 
 **Status: built C, 2026-11-07 (Dave answered C).** A held directory is checked
-when it is opened and not again while its descriptor stays held; one closed
-and reopened (a branch switch, descriptor pressure) is checked again. Files are
-still opened through the held handle, so a rename or a swapped-in symlink
-cannot redirect a read; a directory moved or removed mid-query is reported as
-it was when opened, under its old path, like a one-pass walk. Same speed as B,
-less code.
+when it is opened and not again while its descriptor stays held; one closed and
+reopened (a branch switch, descriptor pressure) is checked again. Files are
+still opened through the held handle, so a rename or a swapped-in symlink cannot
+redirect a read; a directory moved or removed mid-query is reported as it was
+when opened, under its old path, like a one-pass walk. Same speed as B, less
+code.
 
-> Dave (2026-11-07, in chat): why not C? I don't know why we'd try so hard
-> to support updates to our results based on changes made while we were
-> running the search.
+> Dave (2026-11-07, in chat): why not C? I don't know why we'd try so hard to
+> support updates to our results based on changes made while we were running the
+> search.
 
 **Question:** Should a grep worker check its held directories again for every
 file it opens through them, level by level, or more cheaply: one path lookup of
 the deepest level per file, or at most once every 100 µs?
 
-Today each catalogued file a worker opens re-checks its whole held chain:
-a `stat` of the root's path, then a no-follow `fstatat` per level, each
-against the catalog's `(dev, ino)` (`ferret-crawl/src/content.rs`,
-`hold_directory`). That is what makes a directory renamed or replaced
-mid-query fail the next path through it, as a fresh walk from the root
-would. It is also the largest kernel cost in a search. Under `strace`, a
-`-l fn` over `~/w` makes about 480k `newfstatat` calls, 6.6 per file
-searched. The daemon then spends 376 ms of kernel time per query against
-232 ms in user space, at 4 search threads.
+Today each catalogued file a worker opens re-checks its whole held chain: a
+`stat` of the root's path, then a no-follow `fstatat` per level, each against
+the catalog's `(dev, ino)` (`ferret-crawl/src/content.rs`, `hold_directory`).
+That is what makes a directory renamed or replaced mid-query fail the next path
+through it, as a fresh walk from the root would. It is also the largest kernel
+cost in a search. Under `strace`, a `-l fn` over `~/w` makes about 480k
+`newfstatat` calls, 6.6 per file searched. The daemon then spends 376 ms of
+kernel time per query against 232 ms in user space, at 4 search threads.
 
-Measured through the daemon on `~/w` at 4 search threads (median of 15,
-two runs each, ms). The windowed and once-per-query rows are uncommitted
-prototypes:
+Measured through the daemon on `~/w` at 4 search threads (median of 15, two runs
+each, ms). The windowed and once-per-query rows are uncommitted prototypes:
 
-| Re-check a held chain            | `-l fn`    | `-c e`     |
-| -------------------------------- | ---------- | ---------- |
-| A. For every file (today)        | 143, 137   | 181, 178   |
-| B. At most once per 100 µs       | 88, 93     | 136, 140   |
-| B. At most once per 1 ms         | 96, 98     | 132, 143   |
-| C. Never (checked only on open)  | 97, 94     | 142, 136   |
+| Re-check a held chain           | `-l fn`  | `-c e`   |
+| ------------------------------- | -------- | -------- |
+| A. For every file (today)       | 143, 137 | 181, 178 |
+| B. At most once per 100 µs      | 88, 93   | 136, 140 |
+| B. At most once per 1 ms        | 96, 98   | 132, 143 |
+| C. Never (checked only on open) | 97, 94   | 142, 136 |
 
-At 16 threads the search is producer-bound and none of the three differ
-(`-l fn` 64–67 ms). So this matters on machines with 8 cores or fewer, or
-when a daemon caps its search threads.
+At 16 threads the search is producer-bound and none of the three differ (`-l fn`
+64–67 ms). So this matters on machines with 8 cores or fewer, or when a daemon
+caps its search threads.
 
-| Option | Costs | Buys |
-| ------ | ----- | ---- |
-| A. Keep: every file re-checks the chain | 6.6 stat calls per file; a third of the 4-thread search time. | The guarantee as written: each directory read through was at its path at a moment between the file's own walk starting and its open. |
-| B. Re-check at most once per 100 µs per reader | An `Instant` per reader and a clock read per file. The guarantee loosens to: at its path within 100 µs before the open. `a_held_directory_is_checked_again_for_each_path` must wait out the window or inject a clock. | About a third off the 4-thread search (A to B above). A directory moved mid-query still fails, within 100 µs. |
-| C. Check a held directory only when opened | Nothing to maintain. A directory moved mid-query keeps serving the old path's files until the reader is dropped, which is the end of the query. | The same speed as B. |
+| Option                                                                                              | Costs                                                                                                                                                                                                                                                                                                                                                              | Buys                                                                                                                                                            |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Keep: every file re-checks the chain                                                             | 6.6 stat calls per file; a third of the 4-thread search time.                                                                                                                                                                                                                                                                                                      | The guarantee as written: each directory read through was at its path at a moment between the file's own walk starting and its open.                            |
+| B. Re-check at most once per 100 µs per reader                                                      | An `Instant` per reader and a clock read per file. The guarantee loosens to: at its path within 100 µs before the open. `a_held_directory_is_checked_again_for_each_path` must wait out the window or inject a clock.                                                                                                                                              | About a third off the 4-thread search (A to B above). A directory moved mid-query still fails, within 100 µs.                                                   |
+| C. Check a held directory only when opened                                                          | Nothing to maintain. A directory moved mid-query keeps serving the old path's files until the reader is dropped, which is the end of the query.                                                                                                                                                                                                                    | The same speed as B.                                                                                                                                            |
 | D. Per file, one no-follow stat of the deepest held level's full path, checked against its identity | One path lookup per file instead of one stat per level. Intermediate levels are checked only by resolving through them: a symlink put in an ancestor's place is followed, and an ancestor replaced by another directory passes if the deepest level was moved beneath it (Astra, p10), where A refuses both. The file read is still the one at its displayed path. | About 20% off the 4-thread search, most of B's gain. Every file is still checked after the previous one's open, which keeps the duplicate cache's replay exact. |
 
-Measured again at 0153f70 (4 search threads, median of 15, two runs each,
-ms; both prototypes uncommitted):
+Measured again at 0153f70 (4 search threads, median of 15, two runs each, ms;
+both prototypes uncommitted):
 
-| Re-check a held chain               | `-l fn`    | `-c e`     |
-| ----------------------------------- | ---------- | ---------- |
-| A. Every level, every file (today)  | 125, 123   | 161, 164   |
-| B. At most once per 100 µs          | 100, 86    | 128, 127   |
-| D. One path stat per file           | 97, 96     | 133, 133   |
+| Re-check a held chain              | `-l fn`  | `-c e`   |
+| ---------------------------------- | -------- | -------- |
+| A. Every level, every file (today) | 125, 123 | 161, 164 |
+| B. At most once per 100 µs         | 100, 86  | 128, 127 |
+| D. One path stat per file          | 97, 96   | 133, 133 |
 
-**Recommendation:** D (revised 2026-10-31, after Astra's note below). It keeps
-a check per file, so nothing that relies on the check following the previous
+**Recommendation:** D (revised 2026-10-31, after Astra's note below). It keeps a
+check per file, so nothing that relies on the check following the previous
 file's open changes, and takes most of B's gain. The fact that would change it:
 needing to refuse a symlink swapped into an ancestor mid-query (then A), or the
 last 10% at 4 threads mattering more than the cache's exactness (then B).
 
-Earlier recommendation: B. It keeps the property that matters, that a rename
-or replacement during a query is noticed and the file read through it fails,
-and bounds the staleness to 100 µs, well under the time a rename takes to
-reach a user's attention. Its measured speed is C's. The fact that would
-change it: a consumer that needs the check to fall strictly after the
-previous file's open. Nothing in the code relies on that today beyond the
-test above, which models a rename between two reads.
+Earlier recommendation: B. It keeps the property that matters, that a rename or
+replacement during a query is noticed and the file read through it fails, and
+bounds the staleness to 100 µs, well under the time a rename takes to reach a
+user's attention. Its measured speed is C's. The fact that would change it: a
+consumer that needs the check to fall strictly after the previous file's open.
+Nothing in the code relies on that today beyond the test above, which models a
+rename between two reads.
 
-Astra (round p9) names what B relaxes beyond the test: everything read
-through a held directory within the window after it is renamed. That
-includes the duplicate cache, which replays a hard-linked file's matches
-after a `Stat` of its name. If `dir` is renamed and its old path replaced
-inside the window, `dir/b` is stat'd or read through the detached
-directory and reported under the old path. Option A notices; B and C
-report what the directory held when last checked, for up to 100 µs (B)
-or the rest of the query (C).
+Astra (round p9) names what B relaxes beyond the test: everything read through a
+held directory within the window after it is renamed. That includes the
+duplicate cache, which replays a hard-linked file's matches after a `Stat` of
+its name. If `dir` is renamed and its old path replaced inside the window,
+`dir/b` is stat'd or read through the detached directory and reported under the
+old path. Option A notices; B and C report what the directory held when last
+checked, for up to 100 µs (B) or the rest of the query (C).
 
-**Built (C, 2026-11-07).** Removed the per-file chain re-check and the
-metadata retained only for it; every open-time identity and no-follow check
-remains. Release measurements in the `d135` worktree, base `001089c` versus
-C (`8e4732d`), through separately started isolated daemons on `~/w` only
-(85,293 files, about 1 GiB), four search threads, median of 15 after three
-warmups per command, milliseconds:
+**Built (C, 2026-11-07).** Removed the per-file chain re-check and the metadata
+retained only for it; every open-time identity and no-follow check remains.
+Release measurements in the `d135` worktree, base `001089c` versus C
+(`8e4732d`), through separately started isolated daemons on `~/w` only (85,293
+files, about 1 GiB), four search threads, median of 15 after three warmups per
+command, milliseconds:
 
 | Held-directory policy       | `grep -l fn` | `grep -c e` |
 | --------------------------- | ------------ | ----------- |
 | A. Every level, every file  | 143.54       | 185.59      |
 | C. Checked only when opened | 96.35        | 134.18      |
 
-C reduced these medians by 32.9% and 27.7%. Commands ran one at a time,
-with stdout discarded and stdin from `/dev/null`; no builds or tests from
-this task ran alongside them. Each daemon was stopped by its own PID after
-measurement. The index and runtime directory were private paths in `/tmp`.
+C reduced these medians by 32.9% and 27.7%. Commands ran one at a time, with
+stdout discarded and stdin from `/dev/null`; no builds or tests from this task
+ran alongside them. Each daemon was stopped by its own PID after measurement.
+The index and runtime directory were private paths in `/tmp`.
 
-**Implementation audit (C, 2026-11-07).** Duplicate replay's
-`ReadRequest::Stat` goes through `engine/reader::checked`,
-`Documents::stat_name` and `in_directory`: its no-follow `statat` uses the
-held directory descriptor, not the displayed full path. Under C a moved held
-directory therefore serves replay stats under its old path, just as it serves
-bytes. Every alias still needs the full catalog-version key before replay;
-changed versions read their own bytes. Replay remains exact on unchanged trees.
+**Implementation audit (C, 2026-11-07).** Duplicate replay's `ReadRequest::Stat`
+goes through `engine/reader::checked`, `Documents::stat_name` and
+`in_directory`: its no-follow `statat` uses the held directory descriptor, not
+the displayed full path. Under C a moved held directory therefore serves replay
+stats under its old path, just as it serves bytes. Every alias still needs the
+full catalog-version key before replay; changed versions read their own bytes.
+Replay remains exact on unchanged trees.
 
-`Held` belongs only to the content reader. `ferret find` and the crawl's
-walker have separate directory handles and do not change. The engine's content
-follow does opt into `holding_directories`, so its held descriptors get the
-same rule for that pass. Unheld readers still open and check every directory
-for every path. Descriptor budgets, pressure relief, no-follow opens below the
-root, open-time identity checks and file read/stat brackets are unchanged.
-The reader regressions cover renamed roots and ancestors, a new branch beneath
-a held ancestor, and replacement before first open. Removing either the root's
-or the children's open-time identity checks makes the latter regression fail.
-The content-query callback regression also expects the second old-path result,
-with a replacement symlink pointing at different bytes to detect redirection.
+`Held` belongs only to the content reader. `ferret find` and the crawl's walker
+have separate directory handles and do not change. The engine's content follow
+does opt into `holding_directories`, so its held descriptors get the same rule
+for that pass. Unheld readers still open and check every directory for every
+path. Descriptor budgets, pressure relief, no-follow opens below the root,
+open-time identity checks and file read/stat brackets are unchanged. The reader
+regressions cover renamed roots and ancestors, a new branch beneath a held
+ancestor, and replacement before first open. Removing either the root's or the
+children's open-time identity checks makes the latter regression fail. The
+content-query callback regression also expects the second old-path result, with
+a replacement symlink pointing at different bytes to detect redirection.
 
 ## D136 — Whether `ferret index` holds a second buffer to overlap its drains
 
-**Status: answered A, 2026-11-07.** Keep a966936: overlap the file writes
-only. Nothing to build. B helps only the no-daemon `ferret index`; C would
-also speed a first index through the daemon, but costs the daemon about
-100 MB while indexing and delays what queries see during a large index.
+**Status: answered A, 2026-11-07.** Keep a966936: overlap the file writes only.
+Nothing to build. B helps only the no-daemon `ferret index`; C would also speed
+a first index through the daemon, but costs the daemon about 100 MB while
+indexing and delays what queries see during a large index.
 
 > Dave (2026-11-07, in chat): if A is the best option for keeping the code
-> simple and the other options only improve no-daemon ferret, then I agree
-> with A. … A for D136.
+> simple and the other options only improve no-daemon ferret, then I agree with
+> A. … A for D136.
 
 **Question:** Should the no-daemon `ferret index` drain each full buffer on a
 second thread while it fills a fresh pair of buffers, which saves another tenth
@@ -7783,38 +7741,37 @@ half of the flush time.
 Fresh index of the tree corpus (48,206 files, 988 MB, 17 segments), index on
 tmpfs, mean of four runs:
 
-| Flush                                       | Wall   | Max RSS |
-| ------------------------------------------- | ------ | ------- |
-| One segment per pass (before a966936)       | 4.38 s | 360 MB  |
-| Files written while reading (a966936)       | 3.97 s | 360 MB  |
-| Drains and files while reading (prototype)  | 3.52 s | 490 MB  |
-| Same, both buffers halved (32 MiB)          | 4.55 s | 400 MB  |
+| Flush                                      | Wall   | Max RSS |
+| ------------------------------------------ | ------ | ------- |
+| One segment per pass (before a966936)      | 4.38 s | 360 MB  |
+| Files written while reading (a966936)      | 3.97 s | 360 MB  |
+| Drains and files while reading (prototype) | 3.52 s | 490 MB  |
+| Same, both buffers halved (32 MiB)         | 4.55 s | 400 MB  |
 
 Halving the buffers to keep memory level loses: twice the segments, and the
 merges that follow cost more than the overlap saves.
 
 **Revised (f29075c).** The figures above understate B. Until f29075c a pass
-ended, rather than handing off, when the next document's trigrams overflowed
-the buffer, and that overflow ended nine of every ten segments; only the rest
-overlapped anything. Now every segment hands off. Re-measured on f29075c,
-mean of four, same corpus and setup (prototype saved as `d136b.patch`):
+ended, rather than handing off, when the next document's trigrams overflowed the
+buffer, and that overflow ended nine of every ten segments; only the rest
+overlapped anything. Now every segment hands off. Re-measured on f29075c, mean
+of four, same corpus and setup (prototype saved as `d136b.patch`):
 
-| Flush                                       | Wall   | Max RSS |
-| ------------------------------------------- | ------ | ------- |
-| Files written while reading (f29075c)       | 3.81 s | 336 MB  |
-| Drains and files while reading (prototype)  | 2.94 s | 458 MB  |
+| Flush                                      | Wall   | Max RSS |
+| ------------------------------------------ | ------ | ------- |
+| Files written while reading (f29075c)      | 3.81 s | 336 MB  |
+| Drains and files while reading (prototype) | 2.94 s | 458 MB  |
 
 B now buys 23% for 122 MB (36% more peak), where it bought 11% for 130 MB.
-Moving only the trigram drain to the second thread, with a second trigram
-buffer but not a second term buffer, measured 3.60 s for 40 MB more: less
-time per megabyte than B, so it is not offered. The term drain is the longer
-of the two.
+Moving only the trigram drain to the second thread, with a second trigram buffer
+but not a second term buffer, measured 3.60 s for 40 MB more: less time per
+megabyte than B, so it is not offered. The term drain is the longer of the two.
 
-| Option | Costs | Buys |
-| ------ | ----- | ---- |
-| A. Keep a966936: overlap the file writes only | Nothing more. | 9% off the index; peak memory unchanged. |
-| B. Also drain on the second thread, with a second buffer pair | About 120 MB more peak memory while indexing: a second 64 MiB term buffer and a second 48 MB trigram reservation. D70's fixed reservation would count it for this command. | A further 23% (3.81 to 2.94 s, revised). |
-| C. B for the daemon's explicit follow too | B's memory inside the daemon, against D70's budget. Daemon passes publish to queries only at a pass's end, so a pass of many segments delays what queries see while a large tree indexes. | The same speed for `ferret index` run through the daemon. |
+| Option                                                        | Costs                                                                                                                                                                                     | Buys                                                      |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| A. Keep a966936: overlap the file writes only                 | Nothing more.                                                                                                                                                                             | 9% off the index; peak memory unchanged.                  |
+| B. Also drain on the second thread, with a second buffer pair | About 120 MB more peak memory while indexing: a second 64 MiB term buffer and a second 48 MB trigram reservation. D70's fixed reservation would count it for this command.                | A further 23% (3.81 to 2.94 s, revised).                  |
+| C. B for the daemon's explicit follow too                     | B's memory inside the daemon, against D70's budget. Daemon passes publish to queries only at a pass's end, so a pass of many segments delays what queries see while a large tree indexes. | The same speed for `ferret index` run through the daemon. |
 
 **Recommendation:** A. The memory is held only while an index is built, but I
 read the standing density-over-speed rule as covering peak memory, and a 36%
@@ -7826,126 +7783,125 @@ Revised: still A, narrowly. A quarter off the build for a third more peak is
 close to even; if the density rule is about the index and not a build's peak,
 take B.
 
-**Re-measured (c6cea11).** Since f29075c the readers run further ahead and
-both drains got faster: the trigram sort takes two passes, not three, and a
-large term drain sorts on up to eight threads. The same prototype on
-c6cea11, mean of three, same corpus and setup:
+**Re-measured (c6cea11).** Since f29075c the readers run further ahead and both
+drains got faster: the trigram sort takes two passes, not three, and a large
+term drain sorts on up to eight threads. The same prototype on c6cea11, mean of
+three, same corpus and setup:
 
-| Flush                                       | Wall   | Max RSS |
-| ------------------------------------------- | ------ | ------- |
-| Files written while reading (c6cea11)       | 2.64 s | 337 MB  |
-| Drains and files while reading (prototype)  | 2.22 s | 435 MB  |
+| Flush                                      | Wall   | Max RSS |
+| ------------------------------------------ | ------ | ------- |
+| Files written while reading (c6cea11)      | 2.64 s | 337 MB  |
+| Drains and files while reading (prototype) | 2.22 s | 435 MB  |
 
-B now buys 16% (0.42 s) for 98 MB (29% more peak). Recommendation unchanged:
-A, by a wider margin than at f29075c.
+B now buys 16% (0.42 s) for 98 MB (29% more peak). Recommendation unchanged: A,
+by a wider margin than at f29075c.
 
 ## D137 — Whether a build's closing merges run side by side
 
-**Status: answered B, 2026-11-07.** After reading, merge disjoint runs at
-once and publish in order; follow stays the only writer.
+**Status: answered B, 2026-11-07.** After reading, merge disjoint runs at once
+and publish in order; follow stays the only writer.
 
 > Dave (2026-11-07, in chat): I agree on D137.
 
-**Question:** Should the merges that follow a large build run several at
-once, or overlap the reading itself, rather than one after another once
-reading has finished?
+**Question:** Should the merges that follow a large build run several at once,
+or overlap the reading itself, rather than one after another once reading has
+finished?
 
 `ferret index` reads every document, then calls `merge_if_needed` until the
-policy is satisfied. Each merge runs on two threads (term half and trigram
-half) and they run in sequence, so a build's tail grows with the tree while
-the machine sits nearly idle. Measured on 77313b4 with intpack 4d1a64c, the
-tree corpus copied four times with a line appended to each file so that no
-copy deduplicates (192,824 files, 3.9 GB), index on tmpfs, one profiled run:
+policy is satisfied. Each merge runs on two threads (term half and trigram half)
+and they run in sequence, so a build's tail grows with the tree while the
+machine sits nearly idle. Measured on 77313b4 with intpack 4d1a64c, the tree
+corpus copied four times with a line appended to each file so that no copy
+deduplicates (192,824 files, 3.9 GB), index on tmpfs, one profiled run:
 
-| Phase                         | Span          | Cores busy |
-| ----------------------------- | ------------- | ---------- |
-| Reading, drains, file writes  | 0.0 to 8.6 s  | about 8    |
-| Seven merges, in sequence     | 8.6 to 11.7 s | about 1.7  |
+| Phase                        | Span          | Cores busy |
+| ---------------------------- | ------------- | ---------- |
+| Reading, drains, file writes | 0.0 to 8.6 s  | about 8    |
+| Seven merges, in sequence    | 8.6 to 11.7 s | about 1.7  |
 
 The seven merges took 0.32, 0.58, 0.38, 0.35, 0.35, 0.40 and 0.28 s. On the
-single tree corpus the one closing merge is 0.3 of 2.36 s (13%); at four
-times the corpus it is 3.0 of 11.6 s (26%), and its share grows with the
-tree.
+single tree corpus the one closing merge is 0.3 of 2.36 s (13%); at four times
+the corpus it is 3.0 of 11.6 s (26%), and its share grows with the tree.
 
-| Option | Costs | Buys |
-| ------ | ----- | ---- |
-| A. Keep: merge after reading, one at a time | Nothing. | Simplest; one writer, one publisher. |
-| B. After reading, merge disjoint runs at once, publishing in order | Merge splits into a pure step (inputs to an unnamed output file) and a publish; the policy must name every disjoint run it would have picked in sequence, or accept a different but valid layout. Each merge's output buffers are held at once. | Estimated, not built: the seven merges become about one merge plus the last, roughly 3.0 to 0.9 s here, 18% of the build. Serves the daemon's post-pass merges too. |
-| C. Merge while reading: a background thread merges runs as they fill, and the writer publishes each at its next segment boundary | A concurrent publish beside follow's appends; crash cleanup must spare an in-flight merge's file; merges compete with readers for cores (about 24 of 32 idle here). | Most of the tail on any tree, as early merges finish under reading. |
+| Option                                                                                                                           | Costs                                                                                                                                                                                                                                           | Buys                                                                                                                                                                |
+| -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Keep: merge after reading, one at a time                                                                                      | Nothing.                                                                                                                                                                                                                                        | Simplest; one writer, one publisher.                                                                                                                                |
+| B. After reading, merge disjoint runs at once, publishing in order                                                               | Merge splits into a pure step (inputs to an unnamed output file) and a publish; the policy must name every disjoint run it would have picked in sequence, or accept a different but valid layout. Each merge's output buffers are held at once. | Estimated, not built: the seven merges become about one merge plus the last, roughly 3.0 to 0.9 s here, 18% of the build. Serves the daemon's post-pass merges too. |
+| C. Merge while reading: a background thread merges runs as they fill, and the writer publishes each at its next segment boundary | A concurrent publish beside follow's appends; crash cleanup must spare an in-flight merge's file; merges compete with readers for cores (about 24 of 32 idle here).                                                                             | Most of the tail on any tree, as early merges finish under reading.                                                                                                 |
 
 **Recommendation:** B. It keeps follow the only writer and the manifest
-publisher single-threaded, and takes most of the measured tail. The fact
-that would change it: if large first builds mostly run through the daemon
-and its pass-end publication is what users wait on, C, because only C
-moves merge work under the reading.
+publisher single-threaded, and takes most of the measured tail. The fact that
+would change it: if large first builds mostly run through the daemon and its
+pass-end publication is what users wait on, C, because only C moves merge work
+under the reading.
 
 ### Built (2026-11-07)
 
 B is built for in-process `ferret index` closing merges. The CLI and daemon
-share the engine's merge primitives, but have separate drivers: the CLI
-finishes follow then drains policy merges; the daemon admits one background
-merge against its resource estimate and advisory input identities. Commands
-routed to an existing daemon retain that serial driver. Daemon batches need
-aggregate memory/disk admission and whole-wave identity revalidation under
-writer then content before revocation; the single-run admission cannot safely
-be reused for a wave.
+share the engine's merge primitives, but have separate drivers: the CLI finishes
+follow then drains policy merges; the daemon admits one background merge against
+its resource estimate and advisory input identities. Commands routed to an
+existing daemon retain that serial driver. Daemon batches need aggregate
+memory/disk admission and whole-wave identity revalidation under writer then
+content before revocation; the single-run admission cannot safely be reused for
+a wave.
 
 Each CLI wave selects at most `min(4, max(1, available CPUs / 2))` disjoint
 runs, with two streaming threads per merge. Four caps simultaneous output
-buffers, decoded lists and dictionaries at four merge worksets; it is not an
-RSS limit or a new D70 reservation. Under writer then content, the host
-revokes each plan's dormant ranges durably, takes a fresh catalog pin after
-all revocations, and releases writer. Content remains held through streaming,
-ordered publication and retirement. Thus each merge filters against a pin
-taken after its own revocation, preserving D60 A′ even during refresh.
+buffers, decoded lists and dictionaries at four merge worksets; it is not an RSS
+limit or a new D70 reservation. Under writer then content, the host revokes each
+plan's dormant ranges durably, takes a fresh catalog pin after all revocations,
+and releases writer. Content remains held through streaming, ordered publication
+and retirement. Thus each merge filters against a pin taken after its own
+revocation, preserving D60 A′ even during refresh.
 
-Selection starts with the existing policy, removes planned inputs and
-selects again, stopping if the next run would cross an original-range gap.
-It does not predict merged sizes, which depend on dictionary coalescing and
-purging. The resulting layout may differ from serial selection because that
-would see each output's actual level before selecting again. Every merge
-still joins adjacent original ranges; subsequent waves run the same policy
-against actual published sizes until neither its size nor dead-fraction rule
-selects work. Follow remains the only segment-appending writer.
+Selection starts with the existing policy, removes planned inputs and selects
+again, stopping if the next run would cross an original-range gap. It does not
+predict merged sizes, which depend on dictionary coalescing and purging. The
+resulting layout may differ from serial selection because that would see each
+output's actual level before selecting again. Every merge still joins adjacent
+original ranges; subsequent waves run the same policy against actual published
+sizes until neither its size nor dead-fraction rule selects work. Follow remains
+the only segment-appending writer.
 
-Workers only stream and validate temporary pairs. All workers join before
-any final names are installed or manifests published, and results publish in
-plan order on the calling thread. A failed stream publishes none of its wave;
-a later publication failure or cancellation retains a complete published
-prefix. Cleanup cannot race a sibling stream. Tests use the real transfer,
-MergeMidway, PairRenamed, ManifestRenamed and Retired seams, check recovery
-and exact orphan cleanup, and check overlap, all-dead outputs, old pins,
-retry and durable revocation while refresh proceeds.
+Workers only stream and validate temporary pairs. All workers join before any
+final names are installed or manifests published, and results publish in plan
+order on the calling thread. A failed stream publishes none of its wave; a later
+publication failure or cancellation retains a complete published prefix. Cleanup
+cannot race a sibling stream. Tests use the real transfer, MergeMidway,
+PairRenamed, ManifestRenamed and Retired seams, check recovery and exact orphan
+cleanup, and check overlap, all-dead outputs, old pins, retry and durable
+revocation while refresh proceeds.
 
-Release measurements on the Ryzen 9 9955HX (32 logical CPUs), one benchmark
-at a time, warm source files on disk and index on tmpfs. The corpus was 377
-copies of `git archive df0e389`, each regular file suffixed with its copy
-number and relative path: 194,155 files, 3,911,978,854 bytes, 193,401 text
-documents and zero duplicate documents (the remaining 754 files are binary).
-All corpus and XDG scratch lived under this worktree's `target/`; index
-scratch alone used `/dev/shm`. Disk free space started at 237 GiB and stayed
-above 20 GiB. The generated corpus was deleted after measurement.
+Release measurements on the Ryzen 9 9955HX (32 logical CPUs), one benchmark at a
+time, warm source files on disk and index on tmpfs. The corpus was 377 copies of
+`git archive df0e389`, each regular file suffixed with its copy number and
+relative path: 194,155 files, 3,911,978,854 bytes, 193,401 text documents and
+zero duplicate documents (the remaining 754 files are binary). All corpus and
+XDG scratch lived under this worktree's `target/`; index scratch alone used
+`/dev/shm`. Disk free space started at 237 GiB and stayed above 20 GiB. The
+generated corpus was deleted after measurement.
 
 Mean of three fresh builds; RSS is the mean of each process's maximum RSS:
 
 | Version | Wall, s | Closing merge span, s | Max RSS, KiB |
 | ------- | ------- | --------------------- | ------------ |
-| df0e389 | 15.280 | 6.951 | 207515 |
-| B | 11.263 | 2.228 | 196007 |
+| df0e389 | 15.280  | 6.951                 | 207515       |
+| B       | 11.263  | 2.228                 | 196007       |
 
-The largest observed process peaks were 209800 and 210924 KiB,
-respectively. Whole-process peaks include reading and vary between runs;
-these numbers do not establish a memory saving. Closing merge time is
-67.9% lower and total wall time is 26.3% lower. This supports B's
-parallelism, though this corpus's absolute timings differ from the brief.
-The merge span is an Instant around the entire closing loop, including
-revocation, publication and the final policy check; both benchmark binaries
-had only that temporary timing print added, removed from shipped code.
+The largest observed process peaks were 209800 and 210924 KiB, respectively.
+Whole-process peaks include reading and vary between runs; these numbers do not
+establish a memory saving. Closing merge time is 67.9% lower and total wall time
+is 26.3% lower. This supports B's parallelism, though this corpus's absolute
+timings differ from the brief. The merge span is an Instant around the entire
+closing loop, including revocation, publication and the final policy check; both
+benchmark binaries had only that temporary timing print added, removed from
+shipped code.
 
 ## D138 — Whether stdin output waits for the capture limit
 
-**Status: answered C, 2026-11-07.** Stream stdin and stream operands from
-the first line always; binary suppression on stdin covers one read run.
+**Status: answered C, 2026-11-07.** Stream stdin and stream operands from the
+first line always; binary suppression on stdin covers one read run.
 
 **Built (2026-11-07).** Stdin and other stream operands bypass the 4 MiB
 rendered capture and flush every rendered line, with no tty check. A NUL
@@ -7975,12 +7931,12 @@ the recommendation's stop condition was found; no harness run applies.
 operands as it finds them, rather than capturing up to 4 MiB of output first?
 
 Stdin and stream operands use the same 4 MiB capture threshold as files
-(GREP.md, "Stdin and cached-record rendering use the same threshold"). A
-file's capture serves its version check, which stdin cannot have. So `tail -f
-log | ferret grep error` on a terminal prints nothing until 4 MiB of matching
-output or end of input. rg 15.2.0 printed the first line at once (p59 review,
-2026-11-01: `echo "hit EARLY"; sleep 3` showed it at 1.5 s; ferret showed it
-at EOF).
+(GREP.md, "Stdin and cached-record rendering use the same threshold"). A file's
+capture serves its version check, which stdin cannot have. So
+`tail -f log | ferret grep error` on a terminal prints nothing until 4 MiB of
+matching output or end of input. rg 15.2.0 printed the first line at once (p59
+review, 2026-11-01: `echo "hit EARLY"; sleep 3` showed it at 1.5 s; ferret
+showed it at EOF).
 
 What the capture buys on stdin is binary suppression: a NUL anywhere in the
 first 4 MiB of output hides every captured line. rg suppresses at its read
@@ -7988,20 +7944,20 @@ buffer instead: `printf 'hit a\nhit b\n\0hit c\n' | rg hit` prints only the
 binary notice, because the NUL is in the first buffer; a later NUL leaves the
 lines already printed.
 
-| Option | Costs | Buys |
-| ------ | ----- | ---- |
-| A. Keep: capture stdin up to 4 MiB | Slow pipelines show nothing on a terminal until 4 MiB or EOF; not a drop-in for `tail -f \| rg`. | No change; binary suppression covers the first 4 MiB. |
-| B. Stream stdin from the first line when stdout is a terminal | A tty check on the stream path, and two binary rules for stdin, by destination. | Interactive pipelines behave like rg; piped output is unchanged. |
+| Option                                                         | Costs                                                                                                                                                                                                                     | Buys                                                                                               |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| A. Keep: capture stdin up to 4 MiB                             | Slow pipelines show nothing on a terminal until 4 MiB or EOF; not a drop-in for `tail -f \| rg`.                                                                                                                          | No change; binary suppression covers the first 4 MiB.                                              |
+| B. Stream stdin from the first line when stdout is a terminal  | A tty check on the stream path, and two binary rules for stdin, by destination.                                                                                                                                           | Interactive pipelines behave like rg; piped output is unchanged.                                   |
 | C. Stream stdin and stream operands from the first line always | Binary suppression on stdin shrinks to one read run (64 KiB) everywhere, as rg's does to its buffer. The grep-compat fixtures feed rg through stdin, so any whose NUL falls past the first run would show the difference. | One rule, no tty check; first output as soon as a line matches; less memory for large piped stdin. |
 
 **Recommendation:** C. It is the simpler rule and the closest to rg. The fact
-that would change it: if grep-compat has stdin cases whose NUL lies past 64
-KiB and rg hides earlier lines there, B, which keeps piped output unchanged.
+that would change it: if grep-compat has stdin cases whose NUL lies past 64 KiB
+and rg hides earlier lines there, B, which keeps piped output unchanged.
 
 ## D139 — Whether `ferret find` reads and prints times in local time
 
-**Status: Built B, 2026-11-07.** Local time throughout, from a safe-Rust
-TZif reader, for parsing, `-daystart` and printing.
+**Status: Built B, 2026-11-07.** Local time throughout, from a safe-Rust TZif
+reader, for parsing, `-daystart` and printing.
 
 > Dave (2026-11-07, in chat): agree with everything up to D139.
 
@@ -8010,25 +7966,25 @@ for `-daystart`, date arguments (`-newermt`, `-newerXt`) and the times that
 `-printf` and `-ls` print?
 
 Today all of them are UTC. FIND.md lists the UTC formatting of `-printf` and
-`-ls` as a divergence, but `-daystart` and date arguments are UTC too, and on
-a host east or west of UTC they select different files from GNU. Measured on
-msa2 (`/etc/localtime` is Australia/Sydney, `TZ` unset), against GNU find
-4.11.0, with a file modified at 2024-01-01 05:00 UTC:
-`find . -newermt '2024-01-01 10:00'` lists it under GNU (10:00 Sydney is
-23:00 UTC the day before) and not under ferret. The p62 review found the same
-for `-daystart -mtime 1` at +11:00. The differential tests set `TZ=UTC`, so
-they never see it.
+`-ls` as a divergence, but `-daystart` and date arguments are UTC too, and on a
+host east or west of UTC they select different files from GNU. Measured on msa2
+(`/etc/localtime` is Australia/Sydney, `TZ` unset), against GNU find 4.11.0,
+with a file modified at 2024-01-01 05:00 UTC:
+`find . -newermt '2024-01-01 10:00'` lists it under GNU (10:00 Sydney is 23:00
+UTC the day before) and not under ferret. The p62 review found the same for
+`-daystart -mtime 1` at +11:00. The differential tests set `TZ=UTC`, so they
+never see it.
 
-| Option | Costs | Buys |
-| ------ | ----- | ---- |
-| A. Keep UTC; document `-daystart` and date arguments as UTC beside `-printf` and `-ls` | Pasted commands with dates or `-daystart` select different files from GNU on any host not on UTC, Dave's included, by up to a day at the boundaries. | No time-zone code; output is the same on every host. |
-| B. Local time throughout: a safe-Rust TZif reader (`TZ` as `:path` or `Area/City`, else `/etc/localtime`; the POSIX rule string for times past the table) used for parsing, `-daystart` and printing | About 300 lines plus tests run against GNU under several zones; a malformed or missing zone file falls back to UTC, as glibc does. | GNU's answers and output on every host; `-printf %TZ` (and `%AZ`, `%CZ`) would print the local zone's abbreviation rather than `UTC`. |
-| C. Local time for inputs only (`-daystart`, date arguments); keep printing UTC | Most of B's reader; output times still differ from GNU, and inputs and outputs disagree about the zone. | GNU's selections, with the smaller change to printing. |
+| Option                                                                                                                                                                                               | Costs                                                                                                                                                | Buys                                                                                                                                  |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Keep UTC; document `-daystart` and date arguments as UTC beside `-printf` and `-ls`                                                                                                               | Pasted commands with dates or `-daystart` select different files from GNU on any host not on UTC, Dave's included, by up to a day at the boundaries. | No time-zone code; output is the same on every host.                                                                                  |
+| B. Local time throughout: a safe-Rust TZif reader (`TZ` as `:path` or `Area/City`, else `/etc/localtime`; the POSIX rule string for times past the table) used for parsing, `-daystart` and printing | About 300 lines plus tests run against GNU under several zones; a malformed or missing zone file falls back to UTC, as glibc does.                   | GNU's answers and output on every host; `-printf %TZ` (and `%AZ`, `%CZ`) would print the local zone's abbreviation rather than `UTC`. |
+| C. Local time for inputs only (`-daystart`, date arguments); keep printing UTC                                                                                                                       | Most of B's reader; output times still differ from GNU, and inputs and outputs disagree about the zone.                                              | GNU's selections, with the smaller change to printing.                                                                                |
 
 **Recommendation:** B. `ferret find` is meant to be a drop-in for pasted GNU
 commands, and the selection difference in A is silent. The fact that would
-change it: if find is used mostly in scripts that already set `TZ=UTC`, A,
-with the documentation fix.
+change it: if find is used mostly in scripts that already set `TZ=UTC`, A, with
+the documentation fix.
 
 **Implementation (D139, 2026-11-07):** Built in `ferret-query/src/find/zone.rs`,
 with calendar and POSIX-rule submodules; no crate edge or dependency added. TZif
@@ -8117,20 +8073,20 @@ differential passed; new ordinary tests cover client/daemon zone isolation, Plan
 routing, extreme arithmetic and explicit leap-zone rejection.
 
 Initial validation: formatter, workspace Clippy with warnings denied, ordinary
-tests and private-item documentation all passed. Ordinary tests: 2,184 passed, 0 failed,
-11 ignored (base: 2,178/0/11). The extended gate ran once: all ten named tests
-passed, including the original UTC find corpus and 21 local-zone scenarios;
-117.237 seconds of serial test time, 325.426 seconds including the release build
-on this host. Production Rust adds 642 lines and removes 45; tests add 391 and
-remove 5, versus 27e8185.
+tests and private-item documentation all passed. Ordinary tests: 2,184 passed, 0
+failed, 11 ignored (base: 2,178/0/11). The extended gate ran once: all ten named
+tests passed, including the original UTC find corpus and 21 local-zone
+scenarios; 117.237 seconds of serial test time, 325.426 seconds including the
+release build on this host. Production Rust adds 642 lines and removes 45; tests
+add 391 and remove 5, versus 27e8185.
 
 ## D140 — Whether a local find checks catalog sections its plan does not read
 
-**Status: built A, 2026-11-07 (Dave answered A).** A local find, plain
-listing or action, loads and checks only the sections its plan reads
-(`find.rs` `open_catalog`; `cli.rs`
-`search_checks_every_section_and_find_checks_what_it_reads`). This narrows D46 for
-find without the daemon: damage in a section it skips is reported by the
+**Status: built A, 2026-11-07 (Dave answered A).** A local find, plain listing
+or action, loads and checks only the sections its plan reads (`find.rs`
+`open_catalog`; `cli.rs`
+`search_checks_every_section_and_find_checks_what_it_reads`). This narrows D46
+for find without the daemon: damage in a section it skips is reported by the
 daemon's open, `ferret search`, or a future `ferret healthcheck`, not by the
 find.
 
@@ -8139,123 +8095,120 @@ find.
 
 **Question:** When `ferret find` answers a plain listing in process (no daemon,
 or `FERRET_NO_DAEMON`), should it check only the catalog sections its plan
-reads, or every section, as search and the daemon do? An action plan loads
-only its own sections either way.
+reads, or every section, as search and the daemon do? An action plan loads only
+its own sections either way.
 
 A local find now walks the catalog without building the name planner. bb8d16a
-loaded and checked only the sections the plan reads; the p64 review pointed
-out that a damaged section the plan skips (sizes, say, for `-name '*.rs'`)
-then failed `ferret search` but not `ferret find`, which D46 does not allow.
-44c2c67 restored the full check for plain listings. Measured on msa2 against
-a 227k-entry tree, `find -name '*.rs'` takes 22.6 ms with the full check and
-19.1 ms without; it was 31.6 ms before this stretch.
+loaded and checked only the sections the plan reads; the p64 review pointed out
+that a damaged section the plan skips (sizes, say, for `-name '*.rs'`) then
+failed `ferret search` but not `ferret find`, which D46 does not allow. 44c2c67
+restored the full check for plain listings. Measured on msa2 against a
+227k-entry tree, `find -name '*.rs'` takes 22.6 ms with the full check and 19.1
+ms without; it was 31.6 ms before this stretch.
 
-| Option | Costs | Buys |
-| ------ | ----- | ---- |
-| A. Check only the sections the plan reads | A damaged index answers `find` and fails `search`; corruption a find never touches goes unreported until another command trips on it. Diverges from D46. | About 3.5 ms (15%) per local find on 227k entries, growing with the index. |
-| B. Check every section (built, 44c2c67) | 3.5 ms per local find. | One rule for search and every plain listing: any damaged section fails the query and says so (D46). An action plan still loads only the sections it reads, as before. |
+| Option                                    | Costs                                                                                                                                                    | Buys                                                                                                                                                                  |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Check only the sections the plan reads | A damaged index answers `find` and fails `search`; corruption a find never touches goes unreported until another command trips on it. Diverges from D46. | About 3.5 ms (15%) per local find on 227k entries, growing with the index.                                                                                            |
+| B. Check every section (built, 44c2c67)   | 3.5 ms per local find.                                                                                                                                   | One rule for search and every plain listing: any damaged section fails the query and says so (D46). An action plan still loads only the sections it reads, as before. |
 
-**Recommendation:** B. The saving is small against the time of the walk, and
-a find that succeeds on a damaged index hides the damage from the command
-people run most. The fact that would change it: if nobody relies on `find` to
-surface index damage, because the daemon's open or `ferret status` checks it
-anyway, A.
+**Recommendation:** B. The saving is small against the time of the walk, and a
+find that succeeds on a damaged index hides the damage from the command people
+run most. The fact that would change it: if nobody relies on `find` to surface
+index damage, because the daemon's open or `ferret status` checks it anyway, A.
 
 ## D141 — What `ferret healthcheck` checks, and where it runs
 
 **Status: built, 2026-11-07, every recommendation (scope B, cost B, host B,
-repairs A, output B, periodic A).** `ferret healthcheck [--full] [--json]`.
-Text output lists warnings and errors only; `--json` lists every check. On a
-release build with a 50k-file, 20 MB fixture index: fast under 10 ms, full
-0.59 s, both under 9 MB RSS. After the round-1 review fixes, which run both
-policy loaders and cross-check every list's skip table with a cursor, a 50k-file, 16 MB fixture in 501 directories: fast under
-10 ms, full 0.94 s (0.73 s before the cursor cross-check), both under
-9.3 MB RSS. Every one of a segment's 2,379 bytes, flipped
-singly, fails `--full`; the fast tier catches the head, block index and sums
-and leaves the chunked payload to `--full`. `Segment::verify` is the one new
-sweep: every chunk against its sum, then every term, list and record decoded.
-It checks each list's df and relative ids before rebasing, and reports as
-corruption a checksummed list that intpack's decoder would panic on. The
+repairs A, output B, periodic A).** `ferret healthcheck [--full] [--json]`. Text
+output lists warnings and errors only; `--json` lists every check. On a release
+build with a 50k-file, 20 MB fixture index: fast under 10 ms, full 0.59 s, both
+under 9 MB RSS. After the round-1 review fixes, which run both policy loaders
+and cross-check every list's skip table with a cursor, a 50k-file, 16 MB fixture
+in 501 directories: fast under 10 ms, full 0.94 s (0.73 s before the cursor
+cross-check), both under 9.3 MB RSS. Every one of a segment's 2,379 bytes,
+flipped singly, fails `--full`; the fast tier catches the head, block index and
+sums and leaves the chunked payload to `--full`. `Segment::verify` is the one
+new sweep: every chunk against its sum, then every term, list and record
+decoded. It checks each list's df and relative ids before rebasing, and reports
+as corruption a checksummed list that intpack's decoder would panic on. The
 scoped policy pass runs both the crawl and grep loaders (grep follows a
-symlinked `.git`), and a catalogued directory that no longer opens is an
-error (the requested check is incomplete) naming how many directories below
-it went uninspected. The log is
-read one line at a time; lines over 1 MiB are counted, not parsed. A missing
-root is an error. No running daemon is info, not a warning, since the idle
-timeout makes it the usual healthy state; an unreachable one still warns.
-Each live document the content index marked unreadable is named by path,
-with what opening it reports now (first 50).
+symlinked `.git`), and a catalogued directory that no longer opens is an error
+(the requested check is incomplete) naming how many directories below it went
+uninspected. The log is read one line at a time; lines over 1 MiB are counted,
+not parsed. A missing root is an error. No running daemon is info, not a
+warning, since the idle timeout makes it the usual healthy state; an unreachable
+one still warns. Each live document the content index marked unreadable is named
+by path, with what opening it reports now (first 50).
 
 > Dave (2026-11-07, in chat): Accept D141 as recommended, go ahead.
 
 > Dave (2026-11-12, in chat): an absent daemon counts as healthy (exit 0).
 
-**Question:** Should one read-only command check the whole installation,
-with every catalog section checked by default and a separate full pass over
-stored content, now that D140 A leaves unrelated sections unchecked by a
-local find?
+**Question:** Should one read-only command check the whole installation, with
+every catalog section checked by default and a separate full pass over stored
+content, now that D140 A leaves unrelated sections unchecked by a local find?
 
-Dave asked for the installation alongside the index (ROADMAP, Later).
-The code already supplies most checks. `Catalog::load_all` checks all 28
-sections, all committed log families and the effective overlay. Search and
-the daemon's open use that validation; local find loads its plan's sections.
-Content is different: `View::open_unpaired` and `Segment::open` check the
-manifest, both segment heads, indexes and checksum tables; queries verify
-only the chunks they touch. A successful search is not a full content check.
-A resident catalog's cached validation is not a new read of disk either.
+Dave asked for the installation alongside the index (ROADMAP, Later). The code
+already supplies most checks. `Catalog::load_all` checks all 28 sections, all
+committed log families and the effective overlay. Search and the daemon's open
+use that validation; local find loads its plan's sections. Content is different:
+`View::open_unpaired` and `Segment::open` check the manifest, both segment
+heads, indexes and checksum tables; queries verify only the chunks they touch. A
+successful search is not a full content check. A resident catalog's cached
+validation is not a new read of disk either.
 
-Costs below are estimates from code and recorded measurements, not probes
-of Dave's index or daemon. Assume msa2's supplied 93k entries and 3.8 MiB
-catalog. Reading 3.8 MiB at an assumed 1 GiB/s warm or 100 MiB/s cold takes
-about 4 or 38 ms before decoding and syscall costs. D140 measured 3.5 ms
-extra validation on 227k entries; linear scaling gives about 1.4 ms here,
-only for that incremental work. No total latency promise follows. The log,
-segment sizes, root count and filesystem latency are unknown. Their costs
-must be reported as bytes and operations, not guessed from entry count.
+Costs below are estimates from code and recorded measurements, not probes of
+Dave's index or daemon. Assume msa2's supplied 93k entries and 3.8 MiB catalog.
+Reading 3.8 MiB at an assumed 1 GiB/s warm or 100 MiB/s cold takes about 4 or 38
+ms before decoding and syscall costs. D140 measured 3.5 ms extra validation on
+227k entries; linear scaling gives about 1.4 ms here, only for that incremental
+work. No total latency promise follows. The log, segment sizes, root count and
+filesystem latency are unknown. Their costs must be reported as bytes and
+operations, not guessed from entry count.
 
 ### Scope
 
 - **A. Index only.** Check catalog, committed log and content store. Smallest
   surface; misses missing roots, a broken daemon, config and logging faults.
-- **B. Installation summary.** A plus root open/list probes, retained and
-  opaque coverage, content coverage, daemon identity/freshness, config and
-  global ignores, query-log metadata, disk headroom and find's local zone.
-  Costs one probe per root plus small file reads and a socket exchange.
-  Root probes do not certify descendants. Scoped ignore parsing and log
-  history are explicitly deferred to the full pass below. Slow mounts and
-  uncapped global config/log sizes prevent a hard latency bound.
+- **B. Installation summary.** A plus root open/list probes, retained and opaque
+  coverage, content coverage, daemon identity/freshness, config and global
+  ignores, query-log metadata, disk headroom and find's local zone. Costs one
+  probe per root plus small file reads and a socket exchange. Root probes do not
+  certify descendants. Scoped ignore parsing and log history are explicitly
+  deferred to the full pass below. Slow mounts and uncapped global config/log
+  sizes prevent a hard latency bound.
 - **C. Audit the current tree too.** B plus every source file's version and
   hash. Up to roughly 93k entry probes and all source bytes here; permission
   faults and ordinary edits need separating from corruption. This largely
   duplicates crawl/hash and cannot promise a coherent live-tree snapshot.
 
-**Recommendation: B.** It answers Dave's request without making a health
-check a refresh. Change to C if the complaint is silent divergence between
-indexed and current source bytes, rather than storage or installation faults.
+**Recommendation: B.** It answers Dave's request without making a health check a
+refresh. Change to C if the complaint is silent divergence between indexed and
+current source bytes, rather than storage or installation faults.
 
 ### Cost tiers
 
-- **A. One fast mode.** All catalog sections and committed log payloads,
-  content metadata only. Cheapest implementation; untouched bad postings
-  can still escape. Its success must say that content payloads were skipped.
-- **B. Fast default, `--full` for stored bytes and policy.** A by default;
-  full also streams both term and trigram dictionaries, postings and
-  fingerprint records through existing checked readers, covers every stored
-  chunk, scans complete query-log lines up to a captured length, and checks
-  scoped ignore inputs in catalogued directories using crawl's loaders.
-  Cost is O(segment bytes + log bytes + catalogued directories and policy
-  bytes); new, unindexed directories remain outside this policy check.
-  At an assumed 100 MiB/s, each GiB adds about 10 s of raw reading, before
-  decode and path probes. Neither mode rehashes source content.
+- **A. One fast mode.** All catalog sections and committed log payloads, content
+  metadata only. Cheapest implementation; untouched bad postings can still
+  escape. Its success must say that content payloads were skipped.
+- **B. Fast default, `--full` for stored bytes and policy.** A by default; full
+  also streams both term and trigram dictionaries, postings and fingerprint
+  records through existing checked readers, covers every stored chunk, scans
+  complete query-log lines up to a captured length, and checks scoped ignore
+  inputs in catalogued directories using crawl's loaders. Cost is O(segment
+  bytes + log bytes + catalogued directories and policy bytes); new, unindexed
+  directories remain outside this policy check. At an assumed 100 MiB/s, each
+  GiB adds about 10 s of raw reading, before decode and path probes. Neither
+  mode rehashes source content.
 - **C. One full mode.** B's full checks every time. One guarantee and no flag,
   but seconds or minutes as stored bytes grow, including an unbounded log.
 
-**Recommendation: B.** Both modes check every catalog section. Full means
-all stored content-index bytes, not all source-file bytes; print that scope.
-Use chunk verification and existing stream decoders, with an explicit check
-for any bytes their iteration leaves untouched. A checksum sweep alone does
-not prove index semantics. Do not add another format parser. Change to C if
-measured full checks remain comfortably interactive at the intended scale.
+**Recommendation: B.** Both modes check every catalog section. Full means all
+stored content-index bytes, not all source-file bytes; print that scope. Use
+chunk verification and existing stream decoders, with an explicit check for any
+bytes their iteration leaves untouched. A checksum sweep alone does not prove
+index semantics. Do not add another format parser. Change to C if measured full
+checks remain comfortably interactive at the intended scale.
 
 ### Host and concurrent writers
 
@@ -8264,10 +8217,10 @@ measured full checks remain comfortably interactive at the intended scale.
 - **B. Client only, inspecting disk afresh.** Works with a stopped or broken
   daemon and does not need writer ownership. Reuse the engine's content-first,
   catalog-second pin order and compatibility test (D60 A′). Probe an existing
-  daemon for hello/status, with a bounded wait and no spawn or drain. Report
-  its build, index device/inode identity, incarnation and generation beside
-  the checked disk pin, allowing ordinary sequence lag. New plumbing must
-  preserve mismatch details instead of collapsing them to absent coverage.
+  daemon for hello/status, with a bounded wait and no spawn or drain. Report its
+  build, index device/inode identity, incarnation and generation beside the
+  checked disk pin, allowing ordinary sequence lag. New plumbing must preserve
+  mismatch details instead of collapsing them to absent coverage.
 - **C. Either host.** Shared checker plus RPC, scheduling and cancellation in
   two hosts. Useful for remote consumers; extra first-version work without
   improving local disk validation.
@@ -8276,51 +8229,51 @@ measured full checks remain comfortably interactive at the intended scale.
 files survive unlink; opening already retries publication races. Exhausted
 retries are an incomplete check, not corruption. Report the generations and
 check time; this certifies a selected publication, not every later write.
-Directory inventories can race an active output: report candidates, never
-call an unnamed file an orphan solely because the manifest does not name it.
-Change to C if long full passes need daemon resource admission or remote use.
+Directory inventories can race an active output: report candidates, never call
+an unnamed file an orphan solely because the manifest does not name it. Change
+to C if long full passes need daemon resource admission or remote use.
 
 ### Repairs
 
 - **A. Diagnose only.** Read-only opens; no query-log append, setup, restart,
   truncation, deletion or lock-file removal. Give the affected path and a
-  specific next action: fix access/config, retry `ferret index DIR`, or
-  inspect `ferret status --json`. Indexing is not a universal repair for a
-  corrupt catalog; preserve it and explain recovery instead of promising it.
+  specific next action: fix access/config, retry `ferret index DIR`, or inspect
+  `ferret status --json`. Indexing is not a universal repair for a corrupt
+  catalog; preserve it and explain recovery instead of promising it.
 - **B. `--fix`.** Convenient cleanup and rebuild, but needs writer ownership,
   explicit repair semantics and crash tests. `IndexWriter::open` can reset
-  incompatible derived state and remove unnamed files; catalog writer open
-  can truncate an unpublished log suffix. Neither is a diagnostic open.
+  incompatible derived state and remove unnamed files; catalog writer open can
+  truncate an unpublished log suffix. Neither is a diagnostic open.
 
 **Recommendation: A.** A persistent `lock` file is normal advisory-lock
-infrastructure, not evidence of a stale owner. Reuse writer recovery only
-when a later, separately chosen repair actually requests it. Change to B if
-repeated, well-defined recoverable faults justify that additional command.
+infrastructure, not evidence of a stale owner. Reuse writer recovery only when a
+later, separately chosen repair actually requests it. Change to B if repeated,
+well-defined recoverable faults justify that additional command.
 
 ### Output and exits
 
-- **A. Text and one failure status.** Smallest CLI, but scripts must parse
-  prose to distinguish degraded coverage from damaged storage.
-- **B. Text plus `--json`, with severity exits.** A versioned JSON-lines
-  finding stream and final summary: stable check id, severity, outcome,
-  scope/path, evidence, suggested action; summary includes tier, generations,
-  bytes checked and skipped/incomplete checks. Reuse JSON writers and the
-  exact-byte path convention in DESIGN. Never include query text or log
-  lines. Exit 0 healthy, 1 warnings only, 2 usage, 3 error or incomplete
-  required checks; the highest applicable severity wins. These are command
-  meanings: preserve the existing numeric usage/error convention in `Exit`.
+- **A. Text and one failure status.** Smallest CLI, but scripts must parse prose
+  to distinguish degraded coverage from damaged storage.
+- **B. Text plus `--json`, with severity exits.** A versioned JSON-lines finding
+  stream and final summary: stable check id, severity, outcome, scope/path,
+  evidence, suggested action; summary includes tier, generations, bytes checked
+  and skipped/incomplete checks. Reuse JSON writers and the exact-byte path
+  convention in DESIGN. Never include query text or log lines. Exit 0 healthy, 1
+  warnings only, 2 usage, 3 error or incomplete required checks; the highest
+  applicable severity wins. These are command meanings: preserve the existing
+  numeric usage/error convention in `Exit`.
 - **C. JSON only.** One renderer, but worse for a person diagnosing a broken
   installation at a terminal.
 
-**Recommendation: B.** Corruption, an unusable catalog/root or required
-check failure is an error; retained/opaque coverage, lag, content backlog,
-low headroom, optional daemon absence, zone fallback and log faults are
-warnings. An absent catalog is an error even if other checks finish.
-Continue independent checks after a failure; dependent checks say skipped,
-never passed. A malformed complete log line warns; an in-flight trailing
-fragment is not corruption. Explicit UTC and absent optional config are
-healthy. Unknown optional observations are labelled, never fabricated.
-Change to A if no script consumer needs the severity distinction.
+**Recommendation: B.** Corruption, an unusable catalog/root or required check
+failure is an error; retained/opaque coverage, lag, content backlog, low
+headroom, optional daemon absence, zone fallback and log faults are warnings. An
+absent catalog is an error even if other checks finish. Continue independent
+checks after a failure; dependent checks say skipped, never passed. A malformed
+complete log line warns; an in-flight trailing fragment is not corruption.
+Explicit UTC and absent optional config are healthy. Unknown optional
+observations are labelled, never fabricated. Change to A if no script consumer
+needs the severity distinction.
 
 ### Periodic execution
 
@@ -8329,31 +8282,30 @@ Change to A if no script consumer needs the severity distinction.
   deduplication of warnings and a policy for a full scan competing with
   indexing. Existing refresh/backstop coverage is not a content scrub.
 
-**Recommendation: A.** Change to B if corruption is being discovered too
-late despite manual checks; measure the full pass before choosing a period.
+**Recommendation: A.** Change to B if corruption is being discovered too late
+despite manual checks; measure the full pass before choosing a period.
 
 ### Reuse and later
 
 Reuse `Catalog::load_all`, the read-only engine pair ordering, segment checked
-streams, status coverage fields, `Settings::read`, find's config parser,
-crawl's policy loaders and `available_disk`. Expose diagnostics from the
-same zone loader rather than creating a second TZif parser: its current API
-silently falls back and loses the failure reason. Its plain open can block
-on a FIFO despite the 1 MiB read cap; use a regular-file-only read.
-Extract pure reading from global-ignore setup and read-only endpoint
-discovery from endpoint creation; reuse hello comparisons without the query
-client's spawn/drain behaviour.
-New code is orchestration, reporting, a complete segment sweep and query-log
-history validation. A second catalog, ignore, manifest or segment decoder
-would duplicate existing checks. Share disk admission arithmetic rather than
-inventing another low-space threshold: the default minimum is 16 MiB here,
-plus dormant/operation headroom, not a guarantee that every merge fits.
+streams, status coverage fields, `Settings::read`, find's config parser, crawl's
+policy loaders and `available_disk`. Expose diagnostics from the same zone
+loader rather than creating a second TZif parser: its current API silently falls
+back and loses the failure reason. Its plain open can block on a FIFO despite
+the 1 MiB read cap; use a regular-file-only read. Extract pure reading from
+global-ignore setup and read-only endpoint discovery from endpoint creation;
+reuse hello comparisons without the query client's spawn/drain behaviour. New
+code is orchestration, reporting, a complete segment sweep and query-log history
+validation. A second catalog, ignore, manifest or segment decoder would
+duplicate existing checks. Share disk admission arithmetic rather than inventing
+another low-space threshold: the default minimum is 16 MiB here, plus
+dormant/operation headroom, not a guarantee that every merge fits.
 
 Later: source-byte/hash audit, discovery of new policy files outside the
 catalog, repairs, daemon RPC/timers and persisted health history. V1 reports
-known watch failures, pending age and refresh errors through existing status;
-it does not verify systemd units, every installation on PATH, or every file
-under the user's home. These limits must appear in full as well as fast output.
+known watch failures, pending age and refresh errors through existing status; it
+does not verify systemd units, every installation on PATH, or every file under
+the user's home. These limits must appear in full as well as fast output.
 
 ## D142 — Retrying unreadable documents, and a command to rebuild the index
 
@@ -8362,168 +8314,220 @@ under the user's home. These limits must appear in full as well as fast output.
 > Dave (2026-11-14, in chat): 1A, 2A.
 
 **Status: built, 2026-11-14.** Full passes retry live unreadable ids once;
-recovery rewrites each owning segment pair at most once, preserving dead postings
-and manifest v3. Round 2 batches recovered ids through bounded temporary pairs
-and paces index I/O; backstops skip occupied content until the next full pass.
-A merge may have dropped a wholly unreadable range; recovery then inserts a
-pair in its gap. `ferret index --rebuild` resets content under the
-writer owner, preserving catalog, roots and settings. Directory operands are
-rejected. Resident queries retain old postings until the rebuild completes;
-disk readers use partial coverage and existing scan limits. Regression tests
-cover retries, publication crashes, local/daemon rebuild and queries during it.
-Round 2 gates: **2,221 passed / 0 failed / 11 ignored**, zero warnings.
-Round 1 extended: **10 passed / 0 failed**, 127.001 s test wall, 365.343 s total
+recovery rewrites each owning segment pair at most once, preserving dead
+postings and manifest v3. Round 2 batches recovered ids through bounded
+temporary pairs and paces index I/O; backstops skip occupied content until the
+next full pass. A merge may have dropped a wholly unreadable range; recovery
+then inserts a pair in its gap. `ferret index --rebuild` resets content under
+the writer owner, preserving catalog, roots and settings. Directory operands are
+rejected. Resident queries retain old postings until the rebuild completes; disk
+readers use partial coverage and existing scan limits. Regression tests cover
+retries, publication crashes, local/daemon rebuild and queries during it. Round
+2 gates: **2,221 passed / 0 failed / 11 ignored**, zero warnings. Round 1
+extended: **10 passed / 0 failed**, 127.001 s test wall, 365.343 s total
 (including the release build). Round 2 extended skipped: merge/follow scheduling
 is unchanged beyond the requested retry fixes.
 
-**Question:** How should a document the content index once failed to read
-get read again, and should one command rebuild an index from scratch?
+**Question:** How should a document the content index once failed to read get
+read again, and should one command rebuild an index from scratch?
 
 A content read that fails (a file that changed during the read, vanished, or
 refused access) puts its document in the manifest's unreadable set, and
-`store.rs` says it is "never retried". A document's id comes from its
-content hash, so an unchanged file keeps the same id, and `ferret index`
-carries its hash over: nothing reads it again until its bytes change. The
-manifest keeps no reason. Seen on geekom 2026-11-14: one 1,117-byte markdown
-file, written by a bulk copy at 13:01 on 2026-11-11, readable since, still
-unindexed. Healthcheck now names such files (b664897).
+`store.rs` says it is "never retried". A document's id comes from its content
+hash, so an unchanged file keeps the same id, and `ferret index` carries its
+hash over: nothing reads it again until its bytes change. The manifest keeps no
+reason. Seen on geekom 2026-11-14: one 1,117-byte markdown file, written by a
+bulk copy at 13:01 on 2026-11-11, readable since, still unindexed. Healthcheck
+now names such files (b664897).
 
-Today's only remedy is manual. Measured on a scratch index: stopping the
-daemon, deleting `<index>/index` and running `ferret index` rebuilds content
-from the catalog with roots kept, and a search then finds the file. Deleting
-the whole index directory also loses the roots, which live in the catalog.
+Today's only remedy is manual. Measured on a scratch index: stopping the daemon,
+deleting `<index>/index` and running `ferret index` rebuilds content from the
+catalog with roots kept, and a search then finds the file. Deleting the whole
+index directory also loses the roots, which live in the catalog.
 
 ### Retry
 
 - **A. Retry the unreadable set on each full pass** (`ferret index`, the
-  daemon's backstop). Cost: one open per unreadable document per pass,
-  normally zero to a few. An unreadable id sits inside a segment's range
-  with no postings, so a document that now reads must land in a segment
-  without breaking the "each id is in its range's segment or unreadable"
-  rule: a rewrite of that segment, or a merge rule that admits it. This is
-  index-format work and wants review.
-- **B. Retry only when the catalog sees the inode's stat change.** Cheaper
-  and narrower, but it would not have recovered the geekom file: its stat
-  has not moved since the read that failed.
-- **C. Never retry; rely on a rebuild command.** No format work; a person
-  must notice (healthcheck now shows it) and act.
+  daemon's backstop). Cost: one open per unreadable document per pass, normally
+  zero to a few. An unreadable id sits inside a segment's range with no
+  postings, so a document that now reads must land in a segment without breaking
+  the "each id is in its range's segment or unreadable" rule: a rewrite of that
+  segment, or a merge rule that admits it. This is index-format work and wants
+  review.
+- **B. Retry only when the catalog sees the inode's stat change.** Cheaper and
+  narrower, but it would not have recovered the geekom file: its stat has not
+  moved since the read that failed.
+- **C. Never retry; rely on a rebuild command.** No format work; a person must
+  notice (healthcheck now shows it) and act.
 
-**Recommendation: A.** A transient fault should not be permanent, and the
-cost is bounded by the set's size. Change to C if a rebuild command lands
-first and unreadable documents stay rare.
+**Recommendation: A.** A transient fault should not be permanent, and the cost
+is bounded by the set's size. Change to C if a rebuild command lands first and
+unreadable documents stay rare.
 
 ### Rebuild command
 
 - **A. `ferret index --rebuild`:** rebuild the content index from scratch,
-  keeping catalog, roots and settings. With a running daemon, ask it to do
-  the rebuild rather than deleting files under it. Small: the rebuild path
-  already exists as "no content index yet".
-- **B. `--rebuild` also re-walks and rehashes the catalog.** Covers a
-  catalog fault too, but healthcheck already says to preserve a corrupt
-  catalog for recovery, and a rehash reads every file.
-- **C. Document the manual steps only.** Nothing to build; each step must
-  be right, including stopping the daemon first.
+  keeping catalog, roots and settings. With a running daemon, ask it to do the
+  rebuild rather than deleting files under it. Small: the rebuild path already
+  exists as "no content index yet".
+- **B. `--rebuild` also re-walks and rehashes the catalog.** Covers a catalog
+  fault too, but healthcheck already says to preserve a corrupt catalog for
+  recovery, and a rehash reads every file.
+- **C. Document the manual steps only.** Nothing to build; each step must be
+  right, including stopping the daemon first.
 
-**Recommendation: A.** One step for agents (no daemon handling), and it is
-the measured remedy above. Change to B if a catalog needs a from-scratch
-rebuild in practice.
-
+**Recommendation: A.** One step for agents (no daemon handling), and it is the
+measured remedy above. Change to B if a catalog needs a from-scratch rebuild in
+practice.
 
 ## D143 — Whether the content index and the packed columns leave this repository
 
-**Status: open.** Raised 2026-11-14 with [IMPROVEMENTS.md](IMPROVEMENTS.md)
-items 5 and 6.
+**Status: answered, 2026-11-14: nothing leaves.** `packed` stays in the
+catalog and the index stays here, to keep momentum; improvements worth
+sharing are ported into intpack. Raised with
+[IMPROVEMENTS.md](IMPROVEMENTS.md) items 5 and 6.
 
 **Question:** Should `ferret-index` (with `ferret-text`) become its own
-repository now, and should the catalog's bit-packed columns move into
-intpack?
+repository now, and should the catalog's bit-packed columns move into intpack?
 
 Facts, measured at `76c9a6fc`: `ferret-index` plus `ferret-text` are 7,200
-product and 7,400 test lines, depending only on intpack and blake3; the
-product uses about twenty of their public items. `ferret-index` took 75
-commits in the last month; intpack needed two rev bumps here in the same
-period. The catalog's `packed` module is 851 lines with tests and knows
-nothing about the catalog.
+product and 7,400 test lines, depending only on intpack and blake3; the product
+uses about twenty of their public items. `ferret-index` took 75 commits in the
+last month; intpack needed two rev bumps here in the same period. The catalog's
+`packed` module is 851 lines with tests and knows nothing about the catalog.
 
-- **A. Extract both now.** About 15,000 lines leave this repository. Every
-  index change then costs a commit there, a rev bump here and two gate
-  runs; at last month's rate that is two or three bumps a day.
-- **B. Move `packed` into intpack now; prepare the index and extract it
-  when it settles.** Preparation is IMPROVEMENTS items 2 and 3 plus
-  renaming `CatalogView`. Extract once a month passes with under ten index
-  commits. 850 lines leave now, 14,000 later, and no churn tax meanwhile.
-- **C. Extract neither.** One repository, one gate. The index stays
-  reusable in principle only.
+- **A. Extract both now.** About 15,000 lines leave this repository. Every index
+  change then costs a commit there, a rev bump here and two gate runs; at last
+  month's rate that is two or three bumps a day.
+- **B. Move `packed` into intpack now; prepare the index and extract it when it
+  settles.** Preparation is IMPROVEMENTS items 2 and 3 plus renaming
+  `CatalogView`. Extract once a month passes with under ten index commits. 850
+  lines leave now, 14,000 later, and no churn tax meanwhile.
+- **C. Extract neither.** One repository, one gate. The index stays reusable in
+  principle only.
 
-**Recommendation: B.** `packed` is stable and intpack is where integer
-packing lives; the index is still the most-changed library crate we have.
-Change to A if you want the index usable by another project now, or if
-D60-style index work is finished.
+**Recommendation: B.** `packed` is stable and intpack is where integer packing
+lives; the index is still the most-changed library crate we have. Change to A if
+you want the index usable by another project now, or if D60-style index work is
+finished.
 
-> Dave (2026-11-14, in chat): I don't feel strongly about pulling anything
-> out, but I'm planning to do a Victoria logs like service in Rust so some
-> of that might be worth extracting.
+> Dave (2026-11-14, in chat): I don't feel strongly about pulling anything out,
+> but I'm planning to do a Victoria logs like service in Rust so some of that
+> might be worth extracting.
 
-What a VictoriaLogs-like service would plausibly reuse, by how directly
-(my reading, not measured against a design for that service):
+What a VictoriaLogs-like service would plausibly reuse, by how directly (my
+reading, not measured against a design for that service):
 
 - **Directly:** intpack, and the catalog's `packed` columns (a log store is
-  columnar: timestamps, stream ids and field dictionaries are packed
-  integer columns). This strengthens moving `packed` into intpack.
-- **Probably:** `ferret-text`'s tokenizer, and from `ferret-index` the
-  container parts: checksummed immutable segments, the manifest and its
-  crash-safe publication, level merges and pacing.
-- **Probably not as is:** the trigram and term postings. VictoriaLogs
-  screens blocks with per-block Bloom filters over word tokens and has no
-  postings; D68 found no filter layout worth building for desktop search,
-  so no Bloom filter exists here to extract.
+  columnar: timestamps, stream ids and field dictionaries are packed integer
+  columns). This strengthens moving `packed` into intpack.
+- **Probably:** `ferret-text`'s tokenizer, and from `ferret-index` the container
+  parts: checksummed immutable segments, the manifest and its crash-safe
+  publication, level merges and pacing.
+- **Probably not as is:** the trigram and term postings. VictoriaLogs screens
+  blocks with per-block Bloom filters over word tokens and has no postings; D68
+  found no filter layout worth building for desktop search, so no Bloom filter
+  exists here to extract.
 
-So the second consumer is the right trigger for extracting the index: its
-needs decide where the cut goes (whole crate, or only the segment
-container), which cannot be judged before that service has a design.
-B's recommendation stands, with "extract when the log service starts"
-replacing "when churn falls".
+So the second consumer is the right trigger for extracting the index: its needs
+decide where the cut goes (whole crate, or only the segment container), which
+cannot be judged before that service has a design. B's recommendation stands,
+with "extract when the log service starts" replacing "when churn falls".
+
+> Dave: Do I understand correctly that the current pack module doesn't use
+> intpack at all? If that's correct, let's keep pack, but import improvements to
+> intpack. So keep everything self contained here to keep momentum.
+
+Answer to Dave's question (checked 2026-11-14): correct. `packed.rs` and
+`packed/blocked.rs` use nothing from intpack. The catalog's only intpack
+use is `resident_names.rs` (`intpack::bits` and `pfor128`).
 
 ## D144 — Whether the batch host and the example binaries stay
 
-**Status: open.** Raised 2026-11-14 with [IMPROVEMENTS.md](IMPROVEMENTS.md)
-item 9.
+**Status: answered, A (Dave, 2026-11-14, in chat): delete both.** No entry
+in msa2's 3,015-line query log mentions batch, and nothing under `contrib/`
+calls it. Raised with [IMPROVEMENTS.md](IMPROVEMENTS.md) item 9.
 
-**Question:** Now that `ferretd` serves the JSON protocol over a socket,
-should `ferret batch` and the seven example binaries be deleted?
+**Question:** Now that `ferretd` serves the JSON protocol over a socket, should
+`ferret batch` and the seven example binaries be deleted?
 
-- **A. Delete both.** Removes 577 product and 853 test lines for batch and
-  2,214 lines of examples. An agent wanting many queries on one engine uses
-  the daemon. Forecloses a resident engine with no socket and no daemon,
-  which `FERRET_NO_DAEMON` setups would otherwise use.
-- **B. Delete the examples, keep batch.** Removes 2,214 lines. Batch stays
-  as the daemon-free resident host.
+- **A. Delete both.** Removes 577 product and 853 test lines for batch and 2,214
+  lines of examples. An agent wanting many queries on one engine uses the
+  daemon. Forecloses a resident engine with no socket and no daemon, which
+  `FERRET_NO_DAEMON` setups would otherwise use.
+- **B. Delete the examples, keep batch.** Removes 2,214 lines. Batch stays as
+  the daemon-free resident host.
 - **C. Keep both.**
 
-**Recommendation: B**, because I have not measured who calls `ferret
-batch`. Change to A if no agent skill or script of yours uses it; the query
-log will show whether it has run since the daemon shipped.
+**Recommendation: B**, because I have not measured who calls `ferret batch`.
+Change to A if no agent skill or script of yours uses it; the query log will
+show whether it has run since the daemon shipped.
 
 ## D145 — Whether closed docs and raw measurements leave the tree
 
-**Status: open.** Raised 2026-11-14 with [IMPROVEMENTS.md](IMPROVEMENTS.md)
-item 10.
+**Status: answered, A (Dave, 2026-11-14, in chat): archive to a companion
+repository.** Raised with [IMPROVEMENTS.md](IMPROVEMENTS.md) item 10.
 
-**Question:** Should closed milestone docs, research pages and raw result
-files move out of main?
+**Question:** Should closed milestone docs, research pages and raw result files
+move out of main?
 
-- **A. Move them to an `archive` branch or a docs repository.** About
-  30,000 lines leave main: `docs/measurements/**/results.json` (15,000),
-  `docs/research/` (11,000 of HTML), S1B, S1PLUS, S2 and S3 (5,800). Links
-  from DECISIONS.md and DESIGN.md must be rewritten to the archive, and
-  code comments citing `docs/S2.md §…` need a new target.
-- **B. Split DECISIONS.md only:** answered decisions to
-  `DECISIONS-ARCHIVE.md`, open briefs stay. Nothing leaves the tree, but
-  the file agents read most often shrinks from 8,430 lines to a few
-  hundred.
+- **A. Move them to an `archive` branch or a docs repository.** About 30,000
+  lines leave main: `docs/measurements/**/results.json` (15,000),
+  `docs/research/` (11,000 of HTML), S1B, S1PLUS, S2 and S3 (5,800). Links from
+  DECISIONS.md and DESIGN.md must be rewritten to the archive, and code comments
+  citing `docs/S2.md §…` need a new target.
+- **B. Split DECISIONS.md only:** answered decisions to `DECISIONS-ARCHIVE.md`,
+  open briefs stay. Nothing leaves the tree, but the file agents read most often
+  shrinks from 8,430 lines to a few hundred.
 - **C. Leave docs alone.**
 
-**Recommendation: B.** It is the cheap half of the benefit; code comments
-cite the milestone docs by section, so A breaks many references for no
-build-time gain. Change to A if repository size or grep noise bothers you
-in practice.
+**Recommendation: B.** It is the cheap half of the benefit; code comments cite
+the milestone docs by section, so A breaks many references for no build-time
+gain. Change to A if repository size or grep noise bothers you in practice.
+
+## D146 — Whether to replace or bypass the `regex` crate
+
+**Status: open.** Raised 2026-11-14 with [IMPROVEMENTS.md](IMPROVEMENTS.md)
+item 12.
+
+**Question:** At the scale ferret runs regexes (one pattern, many small
+documents already narrowed by the index, on several threads), is there
+room for a better engine than the `regex` crate, or is it good enough?
+
+What is already measured (regex-lab R0 to R8.1, private, 2026-10-16 to
+2026-10-18; SCAN.md):
+
+- A pure scan through `regex` already matches `rg`: 145 to 166 ms against
+  156 to 182 ms warm, and 3.5 to 3.9 s against 5.1 to 5.4 s cold.
+- Our own engine (6,900 lines in regex-lab: lazy DFA, literal prefilter,
+  verify-from-hit) passes the 400-pattern oracle. At 16 threads it trails
+  `regex` by 0.59 s summed over the population, each row within 3 to 6%.
+  At one thread it trails by 47.3 s, most of it in the literal search.
+- So two weeks of work reached parity at best, and never a win.
+
+What is not measured: how verification time on real queries splits between
+reading, the engine's per-document setup, and matching; and the per-worker
+memory of the engine's caches at 16 threads (raised in review, never
+measured).
+
+- **A. Keep `regex` as it is.** Nothing to build. Five crates stay in the
+  lock (`regex`, `regex-automata`, `regex-syntax`, `aho-corasick`,
+  `memchr`).
+- **B. Keep the crates, drive `regex-automata` directly.** Our workload is
+  what the general API serves least well: the same pattern over thousands
+  of small documents. A DFA compiled once and shared read-only across
+  workers has no per-search cache to fetch and no per-worker cache memory;
+  patterns too large for it fall back to `regex`. No new crate in the lock,
+  but a new direct dependency edge for `ferret-verify`, and about 300 lines
+  (estimate). Unmeasured: it may gain nothing if reads dominate.
+- **C. Ship our own engine.** Adds about 7,000 lines to remove three
+  crates (`regex-syntax` stays: the trigram derivation folds its HIR). It
+  is slower at one thread today. This works against the smaller-codebase
+  goal.
+
+**Recommendation: A, after one measurement.** Profile the real query log's
+regex queries on msa2 (perf with user callchains): the share of
+verification time inside the engine, and of that, setup against matching.
+Take B if engine setup is over about 15% of verification time or the
+caches cost more than about 100 MB at 16 threads. Nothing measured so far
+supports C.

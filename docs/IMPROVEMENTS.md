@@ -51,12 +51,14 @@ deletions that make every later item smaller.
 | 2   | Delete the unused fingerprint term codec           | 1,000 to 1,400 (estimate)    | low    | no         |
 | 3   | Delete legacy catalog formats                      | 450 plus tests (estimate)    | low    | no         |
 | 4   | Table-drive the tests                              | 10,000 to 20,000 (estimate)  | medium | no         |
-| 5   | Move the content index to its own repository       | 14,000 (measured, after 2)   | medium | D143       |
-| 6   | Move the catalog's bit-packed columns into intpack | 850 (measured)               | low    | D143       |
+| 5   | Deferred: content index stays here (D143)          | 0                            |        | answered   |
+| 6   | Port `packed` improvements into intpack; no change here| 0                            | low    | answered   |
 | 7   | One glob engine instead of four                    | 400 to 700 (estimate)        | medium | no         |
 | 8   | One worker-pool primitive instead of six           | 600 to 1,000 (estimate)      | high   | no         |
-| 9   | Feature cuts: batch host, example binaries         | 3,600 (measured)             | low    | D144       |
-| 10  | Archive closed docs and raw measurements           | 30,000 non-Rust (estimate)   | low    | D145       |
+| 9   | Delete the batch host and example binaries         | 3,600 (measured)             | low    | answered A |
+| 10  | Archive closed docs to a companion repository      | 30,000 non-Rust (estimate)   | low    | answered A |
+| 11  | Build the D66 phrase pair filter (adds code)       | adds about 1,500             | high   | no         |
+| 12  | Regex engine: measure before deciding              | 0 now                        |        | D146       |
 
 ### 1. Tag and delete concluded bench experiments
 
@@ -324,6 +326,76 @@ under `docs/measurements/`, 11,000 are research HTML, 5,800 are the closed
 milestone docs (S1B, S1PLUS, S2, S3), and DECISIONS.md is 8,430 lines of which
 only the open briefs are live. This costs nothing at build time but every agent
 that greps `docs/` pays for it.
+
+## Updates after Dave's answers (2026-11-14)
+
+These override the item text above where they differ.
+
+- **Item 5 is deferred** (D143). The index stays in this repository. Do
+  items 2 and 3 anyway. Revisit when the log service has a design.
+- **Item 6 changes direction** (D143). `packed` stays in the catalog and
+  its bytes do not change. The work is in the intpack repository: read
+  `packed.rs` and `packed/blocked.rs`, and port what intpack lacks (random
+  access by row into a fixed-width column with a padded unaligned load; a
+  frame of reference per block). Nothing here depends on that port.
+- **Item 9 is answered A** (D144): delete `batch.rs`, `tests/batch.rs`,
+  the `batch` arm in `cli.rs`, and every `examples/` directory. `find_json`
+  and `protocol` stay: the daemon uses them. Remove batch from DESIGN.md,
+  the help text and the agent skill under `contrib/claude/skills`.
+- **Item 10 is answered A** (D145): a companion repository, not a branch.
+  Move `docs/research/`, `docs/measurements/**/results.json`, and the closed
+  milestone and experiment pages (S1B, S1PLUS, S2, S3, D65C, SPARSE,
+  SCREENS, FMINDEX, SCAN, TOKENS). DESIGN, ROADMAP, DECISIONS, ENV, FIND,
+  GREP and GOALS stay. Before moving a page, grep the Rust sources for
+  citations of it (`docs/S2.md §` appears in module comments) and rewrite
+  each to the companion repository's URL. Dave creates the repository;
+  never push.
+
+### 11. Build the D66 phrase pair filter
+
+**Why.** D66 was answered on 2026-10-11: a per-document Bloom filter of
+adjacent-unit pairs, 8 bits per distinct pair, six probes. It was measured
+in the private `pair-fp-bench` repository and never built here: no crate
+contains a Bloom filter, and a phrase query still verifies every document
+in the terms' intersection. The measured p90 on real multi-word patterns
+falls from 0.9 to 2.5 s to 19 to 61 ms warm, for 236 MB on a 392 MB index.
+
+**This item adds code** (my estimate: 1,500 lines with tests). It is on the
+list because it is the largest decided, unbuilt latency win.
+
+**What D66 fixed already.** Units are the tokenizer's identifier parts,
+case-folded and capped. Pair keys are 64-bit, from a streaming fold that
+keeps only the previous unit's hash. Pairs only, no triples. Bloom 8, not
+binary fuse. Agent transcripts are outside the content index.
+
+**What the design must settle before code**, each of which can make the
+filter unsound (a miss, not a slowdown) if it is wrong:
+
+- **The unit and fold must be the verifier's.** A phrase the matcher in
+  `ferret-verify/src/text.rs` accepts must have every one of its pairs in
+  the filter. Capped tokens, non-ASCII units and a pair spanning a chunk
+  boundary in extraction are the cases to prove. Version the pair key like
+  `TERM_VERSION`.
+- **Where it lives.** A new section per segment pair, addressed by DocId,
+  under the existing section checksums. This is a segment format bump;
+  reindex on deploy is acceptable.
+- **Merge, retry and rebuild.** A merge copies filters without re-reading
+  documents. D142's retry rewrites an owning segment and must write the
+  recovered document's filter. A document with no filter (unreadable, or
+  over a size bound) must read as "maybe", never "no".
+- **Dormant revival (D60 A′).** A revived id's postings come back without
+  a read; its filter must too.
+- **Memory.** The measurement held filters in memory. Decide mapped or
+  read per query, and measure the evicted case.
+
+**Proof.** A differential test: for a generated corpus and phrase set, the
+filtered result equals the unfiltered one. The extended gate. Then the
+D66 workload against the real index: p90 before and after, warm and
+evicted, and index bytes.
+
+### 12. Regex engine: measure before deciding (D146)
+
+See DECISIONS.md D146. No code until it is answered.
 
 ## Not surveyed in depth
 
