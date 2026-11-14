@@ -707,6 +707,20 @@ Lowest value of the six; take it when item 16 touches the same options.
   already says "content" for the second. Renaming is not worth a slice on its
   own; prefer "content" and "crawl" in any code items 16 and 17 touch.
 
+- **Write-error text differs between daemon and in-process** (found
+  2026-11-15 in item 19's review; exit codes match). On a full disk the
+  daemon prints `ferret: search: writing stdout: …`, in-process search
+  prints `ferret: writing results: …` (`search.rs`, off limits by standing
+  instruction). Daemon find prints `ferret: find: writing stdout: …`;
+  in-process find reports it against the entry it was printing,
+  `ferret: find: .: …` (`ferret-query/src/find/parallel.rs`, printed in
+  `find.rs`), and the `.` label for `find src` looks wrong on its own.
+- **Test helpers connect to the daemon socket by full path**
+  (`tests/daemon.rs`, `tests/watch.rs`). The product goes through
+  `/proc/self/fd/N/…` and is unaffected, but a long `TMPDIR` (an agent's
+  worktree plus `nix develop`'s `nix-shell.XXXXXX`) passes the 108-byte
+  `sun_path` limit; the default `/tmp` leaves about 45 bytes.
+
 ## Not surveyed in depth
 
 Say so in the done-note if you find something larger than the items above:
