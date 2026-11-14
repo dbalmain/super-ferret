@@ -18,6 +18,51 @@ fn fixture(label: &str) -> Scratch {
     s
 }
 
+/// The full builder and the empty-overlay compactor describe one format.
+#[test]
+fn walk_build_and_empty_overlay_checkpoint_have_identical_bytes() {
+    for files in [0, 1, 7, 8, 31, 32] {
+        let s = Scratch::new(&format!("writer-contract-{files}"));
+        commit(&s.path, |txn| {
+            let mut b = txn.batch();
+            let root = b.root(b"/root", dir_stat(1));
+            let dir = b.revealing(true).dir(root, b".sub", dir_stat(2));
+            b.entry_count(root, files + 2);
+            b.entry_count(dir, 1);
+            b.symlink(dir, b"link", super::link_stat(3), b"../target");
+            for n in 0..files {
+                b.revealing(n % 2 == 0).file(
+                    root,
+                    format!("file-{n:02}").as_bytes(),
+                    file_stat(u64::from(n) + 4),
+                    Content::Hashed(hash((n % 3) as u8)),
+                );
+            }
+            b.work_tree(root, crate::WorkTreeKind::Main, b"/root/.git", (1, 2));
+            txn.add(b);
+        });
+        let view = reopen(&s.path);
+        view.load_all().unwrap();
+        let path = s.path.join("contract.catalog");
+        let out = fs::OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        crate::compact::write(&view, &out, view.generation()).unwrap();
+        let built = fs::read(snapshot(&s.path)).unwrap();
+        let compacted = fs::read(path).unwrap();
+        assert!(
+            built == compacted,
+            "{files} files: first difference {:?}, lengths {} / {}",
+            built.iter().zip(&compacted).position(|(a, b)| a != b),
+            built.len(),
+            compacted.len()
+        );
+    }
+}
+
 #[test]
 fn pinned_unloaded_readers_and_unchanged_sequence_handles_survive_dense_remapping() {
     let s = fixture("compact-pinned");

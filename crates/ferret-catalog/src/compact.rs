@@ -186,12 +186,12 @@ impl Plan {
 
     /// Sizes each directory's columns and the names under it.
     fn size_names(&self, view: &Catalog, sizes: &mut Sizes) -> io::Result<()> {
+        // Match the full builder's frame over all possible name ids.
+        let names = view.name_count();
+        sizes.ranges[Column::DirName as usize] =
+            Range((names > 0).then(|| (0, u64::from(names) - 1)));
         let mut offset = 0;
         for (parent, &dir) in self.order[..self.dirs].iter().enumerate() {
-            let c = Column::DirName as usize;
-            if self.dir_names[parent] != NONE {
-                sizes.ranges[c].add(u64::from(self.dir_names[parent]));
-            }
             for (column, value) in [
                 (Column::Entries, view.entry_count(dir).map(u64::from)),
                 (Column::RetainedAt, view.retained_at(dir)),
