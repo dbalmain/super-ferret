@@ -60,6 +60,17 @@ fn write(first: u32, last: u32, terms: &Terms) -> (Vec<u8>, Sizes) {
     (bytes, sizes)
 }
 
+#[test]
+fn unsupported_dictionary_codecs_are_rejected() {
+    let (mut bytes, _) = write(0, 0, &Terms::new());
+    for codec in [0u32, 2, u32::MAX] {
+        bytes[16..20].copy_from_slice(&codec.to_le_bytes());
+        assert!(
+            matches!(Segment::open(&bytes[..]), Err(ReadError::Codec { dictionary, postings: POSTINGS_CODEC }) if dictionary == codec)
+        );
+    }
+}
+
 fn documents(hit: Hit) -> Vec<u32> {
     match hit {
         Hit::Single(doc) => vec![doc],

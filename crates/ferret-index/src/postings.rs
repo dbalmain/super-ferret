@@ -19,7 +19,6 @@ pub struct Term {
     parts: Vec<Part>,
     docs: u64,
     bytes: u64,
-    records: u64,
 }
 
 /// The term's documents in one segment.
@@ -28,7 +27,6 @@ struct Part {
     /// The segment's last DocId, inclusive.
     last: u32,
     hit: Option<Hit>,
-    maybe: Vec<u32>,
 }
 
 impl Term {
@@ -53,7 +51,6 @@ impl Term {
             parts: Vec::new(),
             docs: 0,
             bytes: 0,
-            records: 0,
         };
         let mut floor = 0u64;
         for segment in segments {
@@ -70,9 +67,6 @@ impl Term {
                 return Err(ReadError::Cancelled);
             }
             let hit = entry.map(|entry| segment.read(&entry)).transpose()?;
-            let maybe = segment.fingerprint_docs_until(term, cancelled)?;
-            found.records += maybe.len() as u64;
-            found.docs += maybe.len() as u64;
             match &hit {
                 Some(Hit::Single(_)) => found.docs += 1,
                 Some(Hit::Postings(list)) => {
@@ -81,32 +75,20 @@ impl Term {
                 }
                 None => {}
             }
-            if hit.is_none() && maybe.is_empty() {
+            if hit.is_none() {
                 continue;
             }
             found.parts.push(Part {
                 last: info.last,
                 hit,
-                maybe,
             });
         }
         Ok(found)
     }
 
-    /// Candidate count upper bound, including dead documents and possible
-    /// overlap between dictionary and fingerprint occurrences.
+    /// Candidate count upper bound, including dead documents.
     pub fn docs(&self) -> u64 {
         self.docs
-    }
-
-    /// Fingerprint records found, before unioning dictionary documents.
-    pub fn records(&self) -> u64 {
-        self.records
-    }
-
-    /// Whether all candidates are known dictionary occurrences.
-    pub fn exact(&self) -> bool {
-        self.records == 0
     }
 
     /// Bytes of postings lists read for it; inlined singletons cost none.
@@ -173,17 +155,8 @@ impl Cursor<'_> {
                         .next_geq(target),
                     None => None,
                 };
-                let maybe = part
-                    .maybe
-                    .get(part.maybe.partition_point(|&doc| doc < target))
-                    .copied();
-                match (found, maybe) {
-                    (Some(yes), Some(maybe)) if maybe < yes => {
-                        return Some((maybe, Certainty::Maybe));
-                    }
-                    (Some(yes), _) => return Some((yes, Certainty::Yes)),
-                    (None, Some(maybe)) => return Some((maybe, Certainty::Maybe)),
-                    (None, None) => {}
+                if let Some(doc) = found {
+                    return Some((doc, Certainty::Yes));
                 }
             }
             self.at += 1;

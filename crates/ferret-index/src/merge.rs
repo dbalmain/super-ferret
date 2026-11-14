@@ -26,8 +26,6 @@
 //! 10 MiB boundary, so no run of ten shared a decade and steady state kept
 //! 31 segments.
 
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
 use std::ops::Range;
 
 use crate::live::DocSet;
@@ -106,11 +104,7 @@ pub fn stream<R: ReadAt>(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Sizes, Error> {
     merge_terms(inputs, Some(live), &mut writer, pace, cancelled)?;
-    let (carried, removed) = merge_records(inputs, Some(live), &mut writer, pace, cancelled)?;
-    let mut sizes = writer.finish_spilled(pace)?;
-    sizes.records_added = sizes.records.saturating_sub(carried);
-    sizes.records_removed = removed;
-    Ok(sizes)
+    Ok(writer.finish_spilled(pace)?)
 }
 
 /// Restores missing postings into an overlapping owning segment. Unlike a
@@ -122,7 +116,6 @@ pub(crate) fn restore<R: ReadAt>(
     pace: &dyn Fn(usize) -> std::io::Result<()>,
 ) -> Result<Sizes, Error> {
     merge_terms(inputs, None, &mut writer, pace, &|| false)?;
-    merge_records(inputs, None, &mut writer, pace, &|| false)?;
     Ok(writer.finish_spilled(pace)?)
 }
 
@@ -210,44 +203,6 @@ fn wholly_live<R: ReadAt>(inputs: &[Segment<R>], live: &DocSet) -> Vec<bool> {
                 == u64::from(last) - u64::from(first) + 1
         })
         .collect()
-}
-
-/// Writes the fingerprint records of `inputs` in order, once each, for live
-/// documents. How many it carried, and how many it dropped as dead.
-fn merge_records<R: ReadAt>(
-    inputs: &[Segment<R>],
-    live: Option<&DocSet>,
-    writer: &mut Writer,
-    pace: &dyn Fn(usize) -> std::io::Result<()>,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<(u64, u64), Error> {
-    let mut records: Vec<_> = inputs.iter().map(Segment::records).collect();
-    let mut heap = BinaryHeap::new();
-    for (i, cursor) in records.iter_mut().enumerate() {
-        if let Some(record) = cursor.next_record()? {
-            heap.push(Reverse((record, i)));
-        }
-    }
-    let mut previous = None;
-    let (mut carried, mut removed) = (0, 0);
-    while let Some(Reverse((record, i))) = heap.pop() {
-        if cancelled() {
-            return Err(Error::Cancelled);
-        }
-        if live.is_none_or(|live| live.contains(record.1)) && previous != Some(record) {
-            carried += 1;
-            writer.push_record(record.0, record.1)?;
-            writer.spill(pace)?;
-            previous = Some(record);
-        }
-        if live.is_some_and(|live| !live.contains(record.1)) {
-            removed += 1;
-        }
-        if let Some(record) = records[i].next_record()? {
-            heap.push(Reverse((record, i)));
-        }
-    }
-    Ok((carried, removed))
 }
 
 /// Steps `cursor`, copying its term into `term`; `None` once it is done.

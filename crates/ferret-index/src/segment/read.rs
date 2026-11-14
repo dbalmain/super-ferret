@@ -11,19 +11,17 @@ use std::os::unix::fs::FileExt;
 use intpack::Cursor as _;
 use intpack::pfor128skip::{self, SortedCursor};
 
-use super::fingerprint::{self, Index as FingerprintIndex};
 use super::{
-    ALL, BLOCK, CHUNK, DICTIONARY_CODEC, FIELDS, FORMAT_VERSION, HEAD, HEAD_MAX, MAGIC,
-    POSTINGS_CODEC, ReadError, Section, TABLE_ENTRY, checksum, chunks, head_len, sections, u32_at,
-    u64_at,
+    ALL, BLOCK, CHUNK, FIELDS, FORMAT_VERSION, HEAD, HEAD_MAX, MAGIC, POSTINGS_CODEC, ReadError,
+    Section, TABLE_ENTRY, checksum, chunks, head_len, sections, u32_at, u64_at,
 };
 
 mod block_index;
 mod streams;
 
 use block_index::{Place, index_term, next_place, parse_index};
+pub use streams::Terms;
 use streams::{Entries, Window};
-pub use streams::{Records, Terms};
 
 /// Bytes a [`Window`] reads ahead of the read that misses it.
 const AHEAD: u64 = 16 * CHUNK as u64;
@@ -90,11 +88,9 @@ pub struct Info {
     pub first: u32,
     /// Inclusive.
     pub last: u32,
-    /// Terms retained in the dictionary; fingerprint strings are not stored.
+    /// Terms in the dictionary.
     pub terms: u64,
-    /// Dictionary document occurrences plus unique fingerprint records.
-    /// Codec 2 can collapse colliding terms in the same document, so this
-    /// need not equal the original sum of term document frequencies.
+    /// Dictionary document occurrences.
     pub pairs: u64,
 }
 
@@ -208,9 +204,6 @@ pub struct Segment<R> {
     postings_at: (u64, u64),
     /// Each section's length, in [`Section`] order.
     lengths: [u64; ALL],
-    codec: u32,
-    fingerprints_at: (u64, u64),
-    fingerprints: FingerprintIndex,
     /// Chunk sums: the blocks section's, then the postings section's.
     sums: Vec<u8>,
     /// The Index section, verified and parsed at open; blocks' places are
@@ -229,7 +222,6 @@ type Table = [(u64, u64, [u8; 16]); ALL];
 struct Head {
     /// The head's bytes, ending in its digest.
     bytes: Vec<u8>,
-    dictionary: u32,
     sections: &'static [Section],
     info: Info,
 }
@@ -281,7 +273,6 @@ impl Head {
         }
         Ok(Self {
             bytes: head,
-            dictionary,
             sections,
             info,
         })
@@ -340,37 +331,21 @@ impl<R: ReadAt> Segment<R> {
         let index = read_whole(&source, &table, Section::Index)?;
         let sums = read_whole(&source, &table, Section::Sums)?;
         let (blocks_len, postings_len) = (table[0].1, table[1].1);
-        let fingerprint_len = table[Section::Fingerprints as usize].1;
-        // The table checksums of blocks, postings and fingerprints are each
+        // The table checksums of blocks and postings are each
         // the BLAKE3-128 of that section's run of chunk sums. They are not
         // re-hashed here: the head digest has just verified the table, and
         // `read_whole` the Sums section whole, so a re-hash could only catch
         // a writer that stored values inconsistent with its own sums, never
         // a damaged byte. The chunks themselves are verified when read.
-        if sums.len() as u64
-            != (chunks(blocks_len) + chunks(postings_len) + chunks(fingerprint_len)) * 16
-        {
+        if sums.len() as u64 != (chunks(blocks_len) + chunks(postings_len)) * 16 {
             return Err(ReadError::Corrupt(Section::Sums));
         }
-        let fingerprints = if head.dictionary == DICTIONARY_CODEC {
-            FingerprintIndex::default()
-        } else {
-            FingerprintIndex::parse(
-                &read_whole(&source, &table, Section::FingerprintIndex)?,
-                fingerprint_len,
-            )
-            .ok_or(ReadError::Corrupt(Section::FingerprintIndex))?
-        };
-
         let info = head.info;
         let samples = parse_index(&index, info.terms, blocks_len, postings_len)
             .ok_or(ReadError::Corrupt(Section::Index))?;
         Ok(Self {
             source,
             info,
-            codec: head.dictionary,
-            fingerprints_at: (table[4].0, fingerprint_len),
-            fingerprints,
             digest: head.digest(),
             blocks_at: (table[0].0, blocks_len),
             postings_at: (table[1].0, postings_len),
@@ -384,11 +359,10 @@ impl<R: ReadAt> Segment<R> {
 
     /// Bytes validated at open, excluding unread payload chunks.
     pub fn metadata_bytes(&self) -> u64 {
-        let section_count = sections(self.codec).map_or(0, <[Section]>::len);
+        let section_count = super::SECTIONS.len();
         head_len(section_count) as u64
             + self.lengths[Section::Index as usize]
             + self.lengths[Section::Sums as usize]
-            + self.lengths[Section::FingerprintIndex as usize]
     }
 
     /// Bytes of `section`.
@@ -416,132 +390,9 @@ impl<R: ReadAt> Segment<R> {
         self.index_bytes.capacity()
             + self.samples.capacity() * size_of::<Place>()
             + self.sums.capacity()
-            + self.fingerprints.allocated_bytes()
-    }
-
-    /// The dictionary codec stored in this segment.
-    pub fn codec(&self) -> u32 {
-        self.codec
-    }
-
-    /// Number of fingerprint records, including dead documents until purge.
-    pub fn fingerprint_records(&self) -> u64 {
-        self.fingerprints.records
-    }
-
-    /// Conservative record-count bound from the resident restart index.
-    /// Includes the predecessor block and every block starting with this
-    /// fingerprint: either boundary can contain unrelated records.
-    pub fn fingerprint_bound(&self, term: &[u8]) -> u64 {
-        if self.fingerprints.records == 0 {
-            return 0;
-        }
-        let range = self.fingerprint_blocks(fingerprint::fingerprint(term));
-        let before = range.start as u64 * fingerprint::RECORD_BLOCK as u64;
-        let after =
-            (range.end as u64 * fingerprint::RECORD_BLOCK as u64).min(self.fingerprints.records);
-        after.saturating_sub(before)
-    }
-
-    fn fingerprint_blocks(&self, fp: u32) -> std::ops::Range<usize> {
-        let firsts = &self.fingerprints.firsts;
-        if firsts.first().is_none_or(|&first| fp < first) {
-            return 0..0;
-        }
-        let lower = firsts.partition_point(|&first| first < fp);
-        let upper = firsts.partition_point(|&first| first <= fp);
-        lower.saturating_sub(1)..upper
-    }
-
-    /// All documents with the fingerprint of `term`. Every hit is Maybe.
-    pub fn fingerprint_docs(&self, term: &[u8]) -> Result<Vec<u32>, ReadError> {
-        self.fingerprint_docs_until(term, &|| false)
-    }
-
-    /// As `fingerprint_docs`, checking cancellation before each restart
-    /// block, including within a run spanning many blocks.
-    pub fn fingerprint_docs_until(
-        &self,
-        term: &[u8],
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<Vec<u32>, ReadError> {
-        if cancelled() {
-            return Err(ReadError::Cancelled);
-        }
-        if self.fingerprints.records == 0 {
-            return Ok(Vec::new());
-        }
-        let fp = fingerprint::fingerprint(term);
-        let mut docs = Vec::new();
-        for b in self.fingerprint_blocks(fp) {
-            if cancelled() {
-                return Err(ReadError::Cancelled);
-            }
-            let mut done = false;
-            self.record_block(b, None, |key, doc| {
-                if key == fp {
-                    docs.push(doc);
-                }
-                done = key > fp;
-                !done
-            })?;
-            if done {
-                break;
-            }
-        }
-        Ok(docs)
-    }
-
-    /// Decodes restart block `b`, read through `window` when a stream
-    /// holds one.
-    fn record_block(
-        &self,
-        b: usize,
-        window: Option<&mut Window>,
-        mut each: impl FnMut(u32, u32) -> bool,
-    ) -> Result<(), ReadError> {
-        let start = u64::from(self.fingerprints.starts[b]);
-        let end = self
-            .fingerprints
-            .starts
-            .get(b + 1)
-            .copied()
-            .map(u64::from)
-            .unwrap_or(self.fingerprints_at.1);
-        #[cfg(test)]
-        fingerprint::BLOCK_READS.with(|reads| reads.set(reads.get() + 1));
-        let checked;
-        let bytes = match window {
-            Some(window) => self.read_through(Section::Fingerprints, start, end, window)?,
-            None => {
-                checked = self.read_checked(Section::Fingerprints, start, end)?;
-                &checked.0[checked.1..checked.1 + (end - start) as usize]
-            }
-        };
-        fingerprint::decode_block(
-            bytes,
-            self.fingerprints.firsts[b],
-            self.fingerprints.count(b),
-            self.info.last - self.info.first,
-            |fp, doc| each(fp, self.info.first + doc),
-        )
-        .ok_or(ReadError::Corrupt(Section::Fingerprints))
-    }
-
-    /// Ordered fingerprint records for a streaming merge.
-    pub fn records(&self) -> Records<'_, R> {
-        Records {
-            segment: self,
-            window: Window::default(),
-            block: 0,
-            records: Vec::new(),
-            at: 0,
-        }
     }
 
     /// `term`'s dictionary documents, or `None` on a dictionary miss.
-    /// Codec 2 callers must also consult `fingerprint_docs`; the query
-    /// candidate path and `View::lookup` union both representations.
     pub fn lookup(&self, term: &[u8]) -> Result<Option<Hit>, ReadError> {
         self.entry(term)?.map(|entry| self.read(&entry)).transpose()
     }
@@ -610,14 +461,14 @@ impl<R: ReadAt> Segment<R> {
     }
 
     /// Checks every stored byte, for diagnostics (D141 full tier): each chunk
-    /// of the blocks, postings and fingerprint sections against its sum, then
-    /// every term, list and fingerprint record through the query decoders.
+    /// of the blocks and postings sections against its sum, then
+    /// every term and list through the query decoders.
     /// Queries verify only the chunks they touch. Returns the bytes swept.
     pub fn verify(&self) -> Result<u64, ReadError> {
         const RUN: usize = 64 * CHUNK;
         let mut swept = 0;
         let mut buffer = vec![0; RUN];
-        for section in [Section::Blocks, Section::Postings, Section::Fingerprints] {
+        for section in [Section::Blocks, Section::Postings] {
             let ((offset, len), sums) = self.extent(section)?;
             let mut from = 0;
             while from < len {
@@ -692,8 +543,6 @@ impl<R: ReadAt> Segment<R> {
                 return Err(corrupt());
             }
         }
-        let mut records = self.records();
-        while records.next_record()?.is_some() {}
         Ok(swept)
     }
 
@@ -805,10 +654,6 @@ impl<R: ReadAt> Segment<R> {
             Section::Postings => (
                 self.postings_at,
                 &self.sums[blocks_sums..blocks_sums + postings_sums],
-            ),
-            Section::Fingerprints => (
-                self.fingerprints_at,
-                &self.sums[blocks_sums + postings_sums..],
             ),
             _ => return Err(ReadError::Corrupt(section)),
         })

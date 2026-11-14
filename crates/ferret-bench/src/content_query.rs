@@ -110,7 +110,6 @@ struct Sample {
     read: Duration,
     /// Bytes the verification reader returned.
     read_bytes: u64,
-    records: u64,
 }
 
 /// `only`, when not empty, names the classes to run.
@@ -239,19 +238,8 @@ pub(crate) fn run(dir: &Path, index_dir: &Path, only: &[String]) -> crate::Resul
                     return Err("verified rows differ from control".into());
                 }
             }
-            let records = if matches!(class, "df1" | "df2-100" | "absent" | "mid" | "common") {
-                let term = args[0].strip_prefix("text:").ok_or("missing term prefix")?;
-                ferret_index::postings::Term::read(
-                    view.segments().iter().map(|s| &**s),
-                    term.as_bytes(),
-                )?
-                .records()
-            } else {
-                0
-            };
             samples.push(Sample {
                 evicted,
-                records,
                 warm: warm.wall,
                 rows: warm.rows,
                 report: warm.report,
@@ -285,14 +273,10 @@ pub(crate) fn run(dir: &Path, index_dir: &Path, only: &[String]) -> crate::Resul
             quantile(&mut evicted, 0.95),
             quantile(&mut rows, 0.5),
         );
-        let mut records: Vec<f64> = samples.iter().map(|s| s.records as f64).collect();
         let mut verified: Vec<f64> = samples.iter().map(|s| s.report.verified as f64).collect();
         let mut bytes: Vec<f64> = samples.iter().map(|s| s.read_bytes as f64).collect();
         println!(
-            "{class}_records_per_term: median {:.0} p90 {:.0} max {:.0}; verified_documents: median {:.0} p90 {:.0}; read_bytes: median {:.0} p90 {:.0}",
-            quantile(&mut records, 0.5),
-            quantile(&mut records, 0.9),
-            quantile(&mut records, 1.0),
+            "{class}_verified_documents: median {:.0} p90 {:.0}; read_bytes: median {:.0} p90 {:.0}",
             quantile(&mut verified, 0.5),
             quantile(&mut verified, 0.9),
             quantile(&mut bytes, 0.5),
@@ -565,9 +549,6 @@ fn pick_terms(view: &View) -> crate::Result<Classes> {
     let [segment] = view.segments() else {
         return Err("content-query wants a fully merged, single-segment index".into());
     };
-    if segment.codec() != ferret_index::segment::DICTIONARY_CODEC {
-        return Err("term classes require a codec-1 control; use --terms".into());
-    }
     let mut rng = Rng(0x5eed_0001);
     let mut singleton = Reservoir::new();
     let (mut rare, mut mid, mut million) = (Reservoir::new(), Reservoir::new(), Reservoir::new());

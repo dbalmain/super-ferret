@@ -158,7 +158,7 @@ impl IndexWriter {
             let writer = if tri {
                 Writer::keyed_spilling(first, last, TRIGRAM_VERSION, file.try_clone()?, postings)?
             } else {
-                Writer::spilling_with_codec(first, last, self.codec, file.try_clone()?, postings)?
+                Writer::spilling(first, last, file.try_clone()?, postings)?
             };
             let result = merge::restore(&inputs, writer, budget.pace);
             let _ = fs::remove_file(scratch);
@@ -231,7 +231,7 @@ impl Recovery {
         }
         let range = (self.docs[self.start], self.docs[self.docs.len() - 1]);
         let terms = std::mem::replace(&mut self.terms, Inverter::new(budget.buffer));
-        let (terms, trigrams) = drain_buffers(range, writer.codec, terms, &mut writer.trigrams)?;
+        let (terms, trigrams) = drain_buffers(range, terms, &mut writer.trigrams)?;
         self.pairs.push(write_drained(
             &writer.dir,
             self.next_number,

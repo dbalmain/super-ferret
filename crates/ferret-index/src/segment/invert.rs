@@ -142,20 +142,6 @@ impl Inverter {
         self.drain(Writer::new(first, last)?, |_, _, _| {}, observe)
     }
 
-    /// Drains through the selected dictionary codec.
-    pub fn drain_into_codec(
-        &mut self,
-        first: u32,
-        last: u32,
-        codec: u32,
-    ) -> Result<Writer, WriteError> {
-        self.drain(
-            Writer::with_codec(first, last, codec)?,
-            |_, _, _| {},
-            |_| {},
-        )
-    }
-
     fn drain(
         &mut self,
         mut writer: Writer,

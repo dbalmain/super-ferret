@@ -203,10 +203,6 @@ pub struct Merged {
     pub written: u64,
     /// Indexed documents dropped because they are dead.
     pub purged: u64,
-    /// Unique fingerprint records introduced by dictionary demotion.
-    pub records_added: u64,
-    /// Fingerprint records removed because their documents died.
-    pub records_removed: u64,
     /// The merged segment; `None` when every input document was dead and
     /// the inputs were simply dropped.
     pub segment: Option<SegmentEntry>,
@@ -299,7 +295,6 @@ pub struct IndexWriter {
     dir: PathBuf,
     current: Arc<View>,
     poisoned: bool,
-    codec: u32,
     trigrams: TrigramInverter,
     publishing: bool,
     reset_at_open: bool,
@@ -315,7 +310,7 @@ impl IndexWriter {
     ///
     /// Segments open as [`View::open`] opens them.
     pub fn open(dir: &Path, catalog: &CatalogView) -> Result<Self, Error> {
-        Self::open_with_codec(dir, catalog, crate::segment::DICTIONARY_CODEC)
+        Self::open_with(dir, catalog, available_threads())
     }
 
     /// [`IndexWriter::open`] with segments opened as
@@ -325,38 +320,24 @@ impl IndexWriter {
         catalog: &CatalogView,
         threads: usize,
     ) -> Result<Self, Error> {
-        Self::open_with(dir, catalog, crate::segment::DICTIONARY_CODEC, threads)
+        Self::open_with(dir, catalog, threads)
     }
 
-    /// Opens an index with the requested term dictionary codec. Existing
-    /// segments of another codec are rebuilt through coverage.
-    pub fn open_with_codec(dir: &Path, catalog: &CatalogView, codec: u32) -> Result<Self, Error> {
-        Self::open_with(dir, catalog, codec, available_threads())
-    }
-
-    fn open_with(
-        dir: &Path,
-        catalog: &CatalogView,
-        codec: u32,
-        threads: usize,
-    ) -> Result<Self, Error> {
-        Writer::with_codec(0, 0, codec)?;
+    fn open_with(dir: &Path, catalog: &CatalogView, threads: usize) -> Result<Self, Error> {
         fs::create_dir_all(dir)?;
         let usable = Manifest::read(dir)?.filter(|m| fits(m, catalog));
         let opened = match usable {
             Some(manifest) => match open_pairs(dir, &manifest, threads) {
-                Ok((segments, trigrams)) if segments.iter().all(|s| s.codec() == codec) => {
-                    Some(View {
-                        manifest,
-                        segments,
-                        trigrams,
-                        pending_merge: OnceLock::new(),
-                    })
-                }
+                Ok((segments, trigrams)) => Some(View {
+                    manifest,
+                    segments,
+                    trigrams,
+                    pending_merge: OnceLock::new(),
+                }),
                 Err(Error::Io(error)) if error.kind() != io::ErrorKind::NotFound => {
                     return Err(Error::Io(error));
                 }
-                Ok(_) | Err(_) => None,
+                Err(_) => None,
             },
             None => None,
         };
@@ -369,7 +350,6 @@ impl IndexWriter {
                 pending_merge: OnceLock::new(),
             }),
             poisoned: false,
-            codec,
             trigrams: TrigramInverter::with_capacity(PairBuffer::CAPACITY),
             publishing: false,
             reset_at_open: opened.is_none(),
@@ -632,15 +612,11 @@ impl IndexWriter {
         };
         let (term_written, trigram_written) = std::thread::scope(|scope| {
             #[cfg(test)]
-            let inherit = (
-                crate::segment::inherit_fingerprint(),
-                input_trace::inherit(),
-            );
+            let inherit = input_trace::inherit();
             let trigram = scope.spawn(|| {
                 #[cfg(test)]
                 {
-                    inherit.0();
-                    inherit.1();
+                    inherit();
                 }
                 write_output(dir, number, true, cancelled, trigrams)
             });
@@ -778,15 +754,10 @@ fn alive(segment: &SegmentEntry, live: &DocSet, unreadable: &[u32]) -> u32 {
 /// This thread's test seams, to set on a thread that writes for it.
 #[cfg(test)]
 fn seams() -> impl FnOnce() + Send {
-    let inherit = (
-        crate::segment::inherit_fingerprint(),
-        input_trace::inherit(),
-        STOP.with_borrow(Arc::clone),
-    );
+    let inherit = (input_trace::inherit(), STOP.with_borrow(Arc::clone));
     move || {
         inherit.0();
-        inherit.1();
-        STOP.set(inherit.2);
+        STOP.set(inherit.1);
     }
 }
 

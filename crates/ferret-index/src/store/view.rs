@@ -112,14 +112,12 @@ impl View {
     pub fn lookup(&self, term: &[u8]) -> Result<Vec<u32>, ReadError> {
         let mut docs = Vec::new();
         for segment in &self.segments {
-            let mut part = segment.fingerprint_docs(term)?;
+            let mut part = Vec::new();
             match segment.lookup(term)? {
                 None => {}
                 Some(Hit::Single(doc)) => part.push(doc),
                 Some(Hit::Postings(list)) => list.decode(&mut part),
             }
-            part.sort_unstable();
-            part.dedup();
             docs.extend(part);
         }
         Ok(docs)

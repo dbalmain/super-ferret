@@ -28,8 +28,8 @@ impl Write for Paced<'_> {
 /// Distinct pages per merge input that count as recently read, so a repeat
 /// read of them is not charged again.
 ///
-/// A merge reads each input through three interleaved cursors (dictionary
-/// blocks, postings, fingerprints), and a checked chunk read spans two file
+/// A merge reads each input through interleaved cursors (dictionary
+/// blocks and postings), and a checked chunk read spans two file
 /// pages because sections start at the end of the head. In a trace of the
 /// merges on a 120k-file index, more than 99.9% of repeat touches of a page
 /// came with at most 7 other pages touched in between. A window of 8 charged

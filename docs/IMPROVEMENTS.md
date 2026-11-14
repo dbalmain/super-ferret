@@ -127,6 +127,8 @@ the tag in D65C.md and S3.md where codec 2 is described.
 host was ever built with codec 2 it will now refuse to open, which is
 acceptable: run `ferret index --rebuild`.
 
+**Done (2026-11-14).** Removed codec 2 and its writer, reader, query and merge plumbing (1,555 net Rust lines); codec 1 remains. The cut also reached postings certainty, candidate estimates and merge accounting beyond the original file list.
+
 ### 3. Delete legacy catalog formats
 
 **Why.** The catalog is at format version 6 and still carries an explicit v3

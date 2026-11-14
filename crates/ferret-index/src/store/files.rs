@@ -57,7 +57,7 @@ fn open_segment(
             &segment.digest(),
             bytes,
             manifest.trigram_version,
-        ) && segment.codec() == crate::segment::DICTIONARY_CODEC
+        )
     } else {
         entry.matches(
             &segment.info(),

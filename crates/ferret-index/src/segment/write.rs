@@ -6,14 +6,6 @@
 //! of the postings section to a scratch file, taking each chunk's sum as it
 //! goes; [`Writer::finish_spilled`] copies the postings after the blocks and
 //! writes the small sections and the head last.
-//!
-//! A codec 2 writer ([`Writer::with_codec`]) sends each single-document term
-//! to the fingerprint section rather than the dictionary. Those records
-//! arrive in term order, so they wait in memory, sorted once, until the
-//! segment finishes or a merge starts pushing the records it carries
-//! ([`Writer::push_record`]), which it does after its last term. From then
-//! on the section's offset is final, so a spilling writer streams it
-//! straight to its place in the file.
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -21,10 +13,9 @@ use std::os::unix::fs::FileExt;
 
 use intpack::pfor128skip;
 
-use super::fingerprint::{Encoder, fingerprint};
 use super::{
-    ALL, BLOCK, CHUNK, DICTIONARY_CODEC, FIELDS, FINGERPRINT_CODEC, FORMAT_VERSION, MAGIC,
-    POSTINGS_CODEC, Section, WriteError, checksum, chunk_sums, head_len, put, sections,
+    ALL, BLOCK, CHUNK, DICTIONARY_CODEC, FIELDS, FORMAT_VERSION, MAGIC, POSTINGS_CODEC, Section,
+    WriteError, checksum, chunk_sums, head_len, put,
 };
 
 /// What a finished segment holds, in bytes and counts, for measurement.
@@ -36,36 +27,21 @@ pub struct Sizes {
     pub index: u64,
     pub sums: u64,
     pub terms: u64,
-    /// Dictionary document occurrences plus unique fingerprint records.
+    /// Dictionary document occurrences.
     pub pairs: u64,
-    /// Terms pushed with document frequency 1: dictionary entries in codec
-    /// 1, pending fingerprint demotions in codec 2.
+    /// Terms pushed with document frequency 1.
     pub singletons: u64,
     /// Bytes the singletons' dictionary entries take in `blocks`.
     pub singleton_bytes: u64,
     /// Term bytes stored: suffixes in `blocks` plus first terms in `index`.
     /// The rest of the dictionary is lengths, frequencies and pointers.
     pub term_bytes: u64,
-    /// Codec 2: the fingerprint records section and its block index.
-    pub fingerprints: u64,
-    pub fingerprint_index: u64,
-    /// Codec 2: records written. Each is also counted in `pairs`.
-    pub records: u64,
-    /// Merge-only population changes after collision deduplication.
-    pub records_added: u64,
-    pub records_removed: u64,
 }
 
 impl Sizes {
     /// The whole file.
     pub fn total(&self) -> u64 {
-        self.head
-            + self.blocks
-            + self.postings
-            + self.index
-            + self.sums
-            + self.fingerprints
-            + self.fingerprint_index
+        self.head + self.blocks + self.postings + self.index + self.sums
     }
 
     /// The term dictionary: its blocks and its block index.
@@ -85,11 +61,6 @@ impl Sizes {
         self.singletons += other.singletons;
         self.singleton_bytes += other.singleton_bytes;
         self.term_bytes += other.term_bytes;
-        self.fingerprints += other.fingerprints;
-        self.fingerprint_index += other.fingerprint_index;
-        self.records += other.records;
-        self.records_added += other.records_added;
-        self.records_removed += other.records_removed;
     }
 }
 
@@ -103,7 +74,6 @@ pub struct Writer {
     first: u32,
     last: u32,
     tokenizer: u32,
-    codec: u32,
     /// Terms pushed, in the dictionary or not.
     pushed: u64,
     /// The unspilled tails of the two chunked sections.
@@ -119,52 +89,6 @@ pub struct Writer {
     relative: Vec<u32>,
     sizes: Sizes,
     spill: Option<Spill>,
-    /// Codec 2's fingerprint records.
-    singles: Option<Singles>,
-}
-
-/// A codec 2 writer's fingerprint records.
-#[derive(Debug, Default)]
-struct Singles {
-    /// `(fingerprint, doc - first)` of each single-document term pushed,
-    /// in term order until sealed, then sorted and deduplicated.
-    pending: Vec<(u32, u32)>,
-    /// Whether the dictionary is closed and `pending` sorted.
-    sealed: bool,
-    /// The first record of `pending` not yet encoded.
-    next: usize,
-    encoder: Encoder,
-    /// The last record [`Writer::push_record`] took.
-    carried: Option<(u32, u32)>,
-    /// Chunk sums of the section's spilled bytes.
-    sums: Vec<u8>,
-}
-
-impl Singles {
-    /// Closes the dictionary: sorts the pending records, once.
-    fn seal(&mut self) {
-        if !self.sealed {
-            self.pending.sort_unstable();
-            self.pending.dedup();
-            self.sealed = true;
-        }
-    }
-
-    /// Encodes pending records below `bound`, or all of them.
-    fn flush_below(&mut self, bound: Option<(u32, u32)>) {
-        while let Some(&record) = self.pending.get(self.next)
-            && bound.is_none_or(|bound| record < bound)
-        {
-            // An equal record is a collision of two terms in one document:
-            // one record already says the document may hold both.
-            self.encoder.push(record.0, record.1);
-            self.next += 1;
-        }
-        if self.next == self.pending.len() {
-            self.pending = Vec::new();
-            self.next = 0;
-        }
-    }
 }
 
 /// A spilling writer's files and what has left memory so far.
@@ -190,27 +114,17 @@ impl Writer {
 
     /// A writer for opaque byte keys, stamped with their extractor version.
     pub fn keyed(first: u32, last: u32, version: u32) -> Result<Self, WriteError> {
-        Self::build(first, last, version, DICTIONARY_CODEC)
+        Self::build(first, last, version)
     }
 
-    /// A writer for documents `first..=last` with dictionary codec `codec`:
-    /// [`DICTIONARY_CODEC`] or [`FINGERPRINT_CODEC`].
-    pub fn with_codec(first: u32, last: u32, codec: u32) -> Result<Self, WriteError> {
-        Self::build(first, last, ferret_text::TERM_VERSION, codec)
-    }
-
-    fn build(first: u32, last: u32, version: u32, codec: u32) -> Result<Self, WriteError> {
+    fn build(first: u32, last: u32, version: u32) -> Result<Self, WriteError> {
         if first > last {
             return Err(WriteError::Range { first, last });
-        }
-        if sections(codec).is_none() {
-            return Err(WriteError::Codec(codec));
         }
         Ok(Self {
             first,
             last,
             tokenizer: version,
-            codec,
             pushed: 0,
             blocks: Vec::new(),
             postings: Vec::new(),
@@ -223,13 +137,7 @@ impl Writer {
             relative: Vec::new(),
             sizes: Sizes::default(),
             spill: None,
-            singles: (codec == FINGERPRINT_CODEC).then(Singles::default),
         })
-    }
-
-    /// The dictionary codec this writer writes.
-    pub fn codec(&self) -> u32 {
-        self.codec
     }
 
     /// Bytes of this writer's head.
@@ -238,7 +146,7 @@ impl Writer {
     }
 
     fn sections(&self) -> &'static [Section] {
-        sections(self.codec).unwrap_or(&[])
+        &super::SECTIONS
     }
 
     /// A writer whose sections leave memory through [`Writer::spill`]:
@@ -258,17 +166,6 @@ impl Writer {
         postings: File,
     ) -> Result<Self, WriteError> {
         Self::spilling_from(Self::keyed(first, last, version)?, out, postings)
-    }
-
-    /// [`Writer::spilling`] with dictionary codec `codec`.
-    pub fn spilling_with_codec(
-        first: u32,
-        last: u32,
-        codec: u32,
-        out: File,
-        postings: File,
-    ) -> Result<Self, WriteError> {
-        Self::spilling_from(Self::with_codec(first, last, codec)?, out, postings)
     }
 
     fn spilling_from(mut writer: Self, out: File, postings: File) -> Result<Self, WriteError> {
@@ -295,26 +192,14 @@ impl Writer {
             + self.spill.as_ref().map_or(0, |spill| {
                 spill.blocks_sums.capacity() + spill.postings_sums.capacity()
             })
-            + self.singles.as_ref().map_or(0, |singles| {
-                singles.pending.capacity() * size_of::<(u32, u32)>()
-                    + singles.encoder.allocated_bytes()
-                    + singles.sums.capacity()
-            })
     }
 
     /// Capacity needed while finishing an in-memory writer, including the
     /// exactly reserved chunk checksums and the head buffer.
     pub fn finishing_bytes(&self) -> usize {
-        let records = self
-            .singles
-            .as_ref()
-            .map_or(0, |s| s.encoder.bytes().len() + s.pending.len() * 10);
         self.allocated_bytes()
             + self.head_len() as usize
-            + (self.blocks.len().div_ceil(CHUNK)
-                + self.postings.len().div_ceil(CHUNK)
-                + records.div_ceil(CHUNK))
-                * 16
+            + (self.blocks.len().div_ceil(CHUNK) + self.postings.len().div_ceil(CHUNK)) * 16
     }
 
     /// Bytes of the blocks and postings sections so far, spilled or not.
@@ -334,22 +219,9 @@ impl Writer {
     /// nothing for an in-memory writer. Call it between pushes.
     pub fn spill(&mut self, pace: &dyn Fn(usize) -> io::Result<()>) -> io::Result<()> {
         let head = self.head_len();
-        let (blocks_len, postings_len) = self.lengths();
         let Some(spill) = self.spill.as_mut() else {
             return Ok(());
         };
-        if let Some(singles) = self.singles.as_mut().filter(|s| s.sealed)
-            && singles.encoder.bytes().len() >= SPILL
-        {
-            // Sealed: no term follows, so the section's offset is final.
-            let whole = singles.encoder.bytes().len() / CHUNK * CHUNK;
-            let bytes = &singles.encoder.bytes()[..whole];
-            chunk_sums(bytes, &mut singles.sums);
-            let at = head + blocks_len + postings_len + singles.encoder.len()
-                - singles.encoder.bytes().len() as u64;
-            write_paced(&spill.out, bytes, at, pace)?;
-            singles.encoder.drain(whole);
-        }
         if self.blocks.len() >= SPILL {
             let whole = self.blocks.len() / CHUNK * CHUNK;
             chunk_sums(&self.blocks[..whole], &mut spill.blocks_sums);
@@ -382,24 +254,8 @@ impl Writer {
     /// error nothing is added. Returns the entry's real encoded size: the
     /// bytes this term's entry added to the blocks section (shared/suffix,
     /// document frequency, and either the inlined doc or the list length).
-    ///
-    /// On a codec 2 writer a term with one document becomes a fingerprint
-    /// record instead, and the entry's size is 0. Terms may not follow
-    /// [`Writer::push_record`].
     pub fn push(&mut self, term: &[u8], docs: &[u32]) -> Result<u64, WriteError> {
         self.check_term(term, docs)?;
-        if let Some(singles) = self.singles.as_mut() {
-            if singles.sealed {
-                return Err(WriteError::RecordOrder);
-            }
-            if let [doc] = docs {
-                singles.pending.push((fingerprint(term), doc - self.first));
-                self.sizes.singletons += 1;
-                self.remember(term);
-                return Ok(0);
-            }
-        }
-
         if self.sizes.terms == 0 || self.in_block == BLOCK {
             self.open_block(term);
         }
@@ -480,65 +336,19 @@ impl Writer {
         self.pushed += 1;
     }
 
-    /// Adds a fingerprint record a merge carries from an input: document
-    /// `doc`, inside `[first, last]`, may hold a term whose fingerprint is
-    /// `fp`. Records must come in strictly increasing `(fp, doc)` order,
-    /// after the last term: the first one closes the dictionary. A codec 1
-    /// writer has no records and refuses it.
-    pub fn push_record(&mut self, fp: u32, doc: u32) -> Result<(), WriteError> {
-        let Some(singles) = self.singles.as_mut() else {
-            return Err(WriteError::RecordOrder);
-        };
-        if !(self.first..=self.last).contains(&doc) {
-            return Err(WriteError::DocRange(doc));
-        }
-        let record = (fp, doc - self.first);
-        if singles.carried.is_some_and(|carried| record <= carried) {
-            return Err(WriteError::RecordOrder);
-        }
-        singles.seal();
-        singles.flush_below(Some(record));
-        singles.encoder.push(record.0, record.1);
-        singles.carried = Some(record);
-        Ok(())
-    }
-
-    /// Closes the dictionary and encodes every pending record.
-    fn seal_records(&mut self) {
-        if let Some(singles) = self.singles.as_mut() {
-            singles.seal();
-            singles.flush_below(None);
-        }
-    }
-
     /// Writes an in-memory writer's segment to `out` and returns its sizes.
     /// A spilling writer is refused: use [`Writer::finish_spilled`].
-    pub fn finish(mut self, out: &mut impl Write) -> io::Result<Sizes> {
+    pub fn finish(self, out: &mut impl Write) -> io::Result<Sizes> {
         if self.spill.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "use finish_spilled",
             ));
         }
-        self.seal_records();
-        self.check_record_length()?;
         let mut sums = Vec::new();
         chunk_sums(&self.blocks, &mut sums);
         chunk_sums(&self.postings, &mut sums);
-        let records = self.singles.as_ref().map_or(&[][..], |s| s.encoder.bytes());
-        chunk_sums(records, &mut sums);
-        let record_index = self
-            .singles
-            .as_ref()
-            .map_or_else(Vec::new, |s| s.encoder.index());
-        let bytes: [&[u8]; ALL] = [
-            &self.blocks,
-            &self.postings,
-            &self.index,
-            &sums,
-            records,
-            &record_index,
-        ];
+        let bytes: [&[u8]; ALL] = [&self.blocks, &self.postings, &self.index, &sums];
         let lengths = bytes.map(|b| b.len() as u64);
         let mut digests = bytes.map(checksum);
         self.chunk_digests(lengths, &sums, &mut digests);
@@ -549,10 +359,8 @@ impl Writer {
         Ok(self.sizes_of(lengths))
     }
 
-    /// Completes a spilling writer without retaining carried records in memory.
+    /// Completes a spilling writer.
     pub fn finish_spilled(mut self, pace: &dyn Fn(usize) -> io::Result<()>) -> io::Result<Sizes> {
-        self.seal_records();
-        self.check_record_length()?;
         self.spill(pace)?;
         let Some(mut spill) = self.spill.take() else {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "use finish"));
@@ -582,60 +390,25 @@ impl Writer {
         at += self.postings.len() as u64;
         let mut sums = spill.blocks_sums;
         sums.extend_from_slice(&spill.postings_sums);
-        let record_index = self
-            .singles
-            .as_ref()
-            .map_or_else(Vec::new, |s| s.encoder.index());
         let mut lengths = [0; ALL];
         lengths[0] = blocks_len;
         lengths[1] = postings_len;
-        if let Some(singles) = &mut self.singles {
-            chunk_sums(singles.encoder.bytes(), &mut singles.sums);
-            sums.extend_from_slice(&singles.sums);
-            let drained = singles.encoder.len() - singles.encoder.bytes().len() as u64;
-            write_paced(&spill.out, singles.encoder.bytes(), at + drained, pace)?;
-            lengths[Section::Fingerprints as usize] = singles.encoder.len();
-            at += singles.encoder.len();
-        }
-        for (section, bytes) in [
-            (Section::Index, &self.index),
-            (Section::FingerprintIndex, &record_index),
-            (Section::Sums, &sums),
-        ] {
-            if self.sections().contains(&section) {
-                write_paced(&spill.out, bytes, at, pace)?;
-                lengths[section as usize] = bytes.len() as u64;
-                at += bytes.len() as u64;
-            }
+        for (section, bytes) in [(Section::Index, &self.index), (Section::Sums, &sums)] {
+            write_paced(&spill.out, bytes, at, pace)?;
+            lengths[section as usize] = bytes.len() as u64;
+            at += bytes.len() as u64;
         }
         let mut digests = [[0; 16]; ALL];
         digests[Section::Index as usize] = checksum(&self.index);
-        digests[Section::FingerprintIndex as usize] = checksum(&record_index);
         digests[Section::Sums as usize] = checksum(&sums);
         self.chunk_digests(lengths, &sums, &mut digests);
         spill.out.write_all_at(&self.head(lengths, digests), 0)?;
         Ok(self.sizes_of(lengths))
     }
 
-    // The resident index uses fixed u32 offsets. Reject an oversized section
-    // before its head can publish wrapped offsets.
-    fn check_record_length(&self) -> io::Result<()> {
-        if self
-            .singles
-            .as_ref()
-            .is_some_and(|s| s.encoder.len() > u64::from(u32::MAX))
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "fingerprint section exceeds u32 offsets",
-            ));
-        }
-        Ok(())
-    }
-
     fn chunk_digests(&self, lengths: [u64; ALL], sums: &[u8], digests: &mut [[u8; 16]; ALL]) {
         let mut at = 0;
-        for section in [Section::Blocks, Section::Postings, Section::Fingerprints] {
+        for section in [Section::Blocks, Section::Postings] {
             let end = at + lengths[section as usize].div_ceil(CHUNK as u64) as usize * 16;
             digests[section as usize] = checksum(&sums[at..end]);
             at = end;
@@ -648,7 +421,7 @@ impl Writer {
         for word in [
             FORMAT_VERSION,
             self.tokenizer,
-            self.codec,
+            DICTIONARY_CODEC,
             POSTINGS_CODEC,
             self.first,
             self.last,
@@ -656,8 +429,7 @@ impl Writer {
             head.extend_from_slice(&word.to_le_bytes());
         }
         head.extend_from_slice(&self.sizes.terms.to_le_bytes());
-        let records = self.singles.as_ref().map_or(0, |s| s.encoder.records());
-        head.extend_from_slice(&(self.sizes.pairs + records).to_le_bytes());
+        head.extend_from_slice(&self.sizes.pairs.to_le_bytes());
         head.extend_from_slice(&(CHUNK as u32).to_le_bytes());
         head.extend_from_slice(&(self.sections().len() as u32).to_le_bytes());
         head.resize(FIELDS, 0);
@@ -674,17 +446,12 @@ impl Writer {
     }
 
     fn sizes_of(&self, lengths: [u64; ALL]) -> Sizes {
-        let records = self.singles.as_ref().map_or(0, |s| s.encoder.records());
         Sizes {
             head: self.head_len(),
             blocks: lengths[0],
             postings: lengths[1],
             index: lengths[2],
             sums: lengths[3],
-            fingerprints: lengths[4],
-            fingerprint_index: lengths[5],
-            records,
-            pairs: self.sizes.pairs + records,
             ..self.sizes
         }
     }

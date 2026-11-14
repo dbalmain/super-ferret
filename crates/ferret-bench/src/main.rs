@@ -224,12 +224,12 @@ fn usage() -> ExitCode {
          ferret-bench terms <catalog-dir>\n       \
          ferret-bench segment-build <catalog-dir> <out-dir> [--breakdown]\n       \
          ferret-bench index-freeze <catalog-dir> <snapshot-dir>\n       \
-         ferret-bench index-build <catalog-dir> <index-dir> [--codec 1|h] [--snapshots] [--control-bytes N] [--corpus snapshot-dir]\n       \
+         ferret-bench index-build <catalog-dir> <index-dir> [--snapshots] [--control-bytes N] [--corpus snapshot-dir]\n       \
          ferret-bench index-refresh <index-dir>\n       \
          ferret-bench trigram-build <catalog-dir> <out-dir>\n       \
          ferret-bench trigram-census <catalog-dir>\n       \
          ferret-bench trigram-memory <catalog-dir> <out-dir> a <tri-MiB> | b\n       \
-         ferret-bench index-churn <index-dir> <rounds> [--codec 1|h]\n       \
+         ferret-bench index-churn <index-dir> <rounds>\n       \
          ferret-bench regex-volume <catalog-dir> <index-dir> <snapshot-dir>\n       \
          ferret-bench regex-query <catalog-dir> <index-dir> <snapshot-dir>\n       \
          ferret-bench content-query <catalog-dir> <index-dir> [--terms control-full] [--compare control-state] [--corpus snapshot-dir] [--covered] [class...]\n       \

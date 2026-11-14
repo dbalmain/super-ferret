@@ -74,24 +74,18 @@ impl Source<'_> {
         match (self, atom) {
             (Self::Postings(view), Atom::Term(term)) => {
                 let mut docs = 0;
-                let mut maybe_docs = 0;
-                let mut exact = true;
                 for segment in view.segments() {
                     if cancelled() {
                         return Err(ReadError::Cancelled);
                     }
-                    let records = segment.fingerprint_bound(term);
-                    docs += records;
-                    maybe_docs += records;
-                    exact &= records == 0;
                     if let Some(entry) = segment.entry(term)? {
                         docs += u64::from(entry.df);
                     }
                 }
                 Ok(Some(Estimate {
                     docs,
-                    maybe_docs,
-                    exact,
+                    maybe_docs: 0,
+                    exact: true,
                     enumerable: true,
                     bytes: 0,
                 }))
@@ -159,8 +153,8 @@ impl Candidates {
         match self {
             Self::Postings(term) => Estimate {
                 docs: term.docs(),
-                maybe_docs: term.records(),
-                exact: term.exact(),
+                maybe_docs: 0,
+                exact: true,
                 enumerable: true,
                 bytes: term.bytes(),
             },

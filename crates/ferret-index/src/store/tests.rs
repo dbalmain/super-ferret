@@ -1564,8 +1564,6 @@ fn a_merge_still_checks_each_input_chunk() {
         Section::Postings,
         Section::Index,
         Section::Sums,
-        Section::Fingerprints,
-        Section::FingerprintIndex,
     ]
     .map(|s| segment.section_bytes(s))
     .iter()

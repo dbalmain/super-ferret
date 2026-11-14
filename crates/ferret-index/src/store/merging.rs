@@ -120,7 +120,7 @@ impl IndexWriter {
                     } else {
                         writer
                             .write_run(&mut run, catalog, budget, plan.run.clone())
-                            .map(|(pair, _)| Some(pair))
+                            .map(Some)
                     };
                     (plan, run, output)
                 }));
@@ -198,12 +198,10 @@ impl IndexWriter {
                 read: plan.read,
                 written: 0,
                 purged: plan.purged,
-                records_added: 0,
-                records_removed: plan.input_records,
                 segment: None,
             }));
         }
-        let (written, changes) = self.write_run(&mut plan, catalog, budget, run.clone())?;
+        let written = self.write_run(&mut plan, catalog, budget, run.clone())?;
         let written = Self::install_pair(&self.dir, written, budget.cancelled)?;
         let entry = written.0;
         if (budget.cancelled)() {
@@ -215,8 +213,6 @@ impl IndexWriter {
             read: plan.read,
             written: entry.total_bytes(),
             purged: plan.purged,
-            records_added: changes.0,
-            records_removed: changes.1,
             segment: Some(entry),
         }))
     }
@@ -245,10 +241,6 @@ impl IndexWriter {
             .map(|s| alive(s, catalog.live, &manifest.unreadable))
             .sum();
         let purged = entries.iter().map(|s| u64::from(s.docs)).sum::<u64>() - u64::from(docs);
-        let input_records = self.current.segments[run]
-            .iter()
-            .map(|s| s.fingerprint_records())
-            .sum();
         Some(RunPlan {
             manifest,
             read,
@@ -256,7 +248,6 @@ impl IndexWriter {
             last,
             docs,
             purged,
-            input_records,
         })
     }
 
@@ -268,7 +259,7 @@ impl IndexWriter {
         catalog: &CatalogView,
         budget: &Budget,
         run: std::ops::Range<usize>,
-    ) -> Result<(WrittenPair, (u64, u64)), Error> {
+    ) -> Result<WrittenPair, Error> {
         let merge_pace = |bytes| {
             if (budget.cancelled)() {
                 return Err(io::Error::new(io::ErrorKind::Interrupted, Error::Cancelled));
@@ -286,7 +277,6 @@ impl IndexWriter {
         let number = plan.manifest.next_number;
         plan.manifest.next_number += 1;
         let (first, last) = (plan.first, plan.last);
-        let codec = self.codec;
         let dir = &self.dir;
         // Each output spills its postings to its own scratch file.
         let fill = |inputs: &[Segment<PacedInput<'_>>], file: &File, tri: bool| {
@@ -296,13 +286,12 @@ impl IndexWriter {
             let writer = if tri {
                 Writer::keyed_spilling(first, last, TRIGRAM_VERSION, file.try_clone()?, postings)?
             } else {
-                Writer::spilling_with_codec(first, last, codec, file.try_clone()?, postings)?
+                Writer::spilling(first, last, file.try_clone()?, postings)?
             };
             let result = merge::stream(inputs, catalog.live, writer, &merge_pace, budget.cancelled);
             let _ = fs::remove_file(&scratch);
             result
         };
-        let mut changes = (0, 0);
         let written = Self::prepare_pair(
             &self.dir,
             number,
@@ -311,15 +300,11 @@ impl IndexWriter {
             last,
             budget.cancelled,
             (
-                |file| {
-                    let sizes = fill(&inputs, file, false)?;
-                    changes = (sizes.records_added, sizes.records_removed);
-                    Ok(sizes)
-                },
+                |file| fill(&inputs, file, false),
                 move |file| fill(&trigram_inputs, file, true),
             ),
         )?;
-        Ok((written, changes))
+        Ok(written)
     }
 
     /// Publishes `manifest` with the segments at `run` replaced by `merged`,
@@ -359,5 +344,4 @@ struct RunPlan {
     /// Live documents that survive the merge.
     docs: u32,
     purged: u64,
-    input_records: u64,
 }

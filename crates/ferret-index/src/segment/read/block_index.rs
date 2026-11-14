@@ -5,10 +5,6 @@ use super::*;
 use crate::segment::take;
 
 /// One block's place, decoded from the resident index bytes.
-///
-/// Offsets stay `u64`/`usize`: the format caps only the fingerprint section
-/// at `u32` (`Writer::check_record_length`); blocks, postings, the index and
-/// term lengths have no narrower bound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Place {
     /// Where its index entry starts in `Segment::index_bytes`: the vbyte

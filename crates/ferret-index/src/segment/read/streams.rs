@@ -1,5 +1,5 @@
 //! Streams over a segment: one dictionary block's entries, every term in
-//! order, and the fingerprint records. Each reads through a [`Window`] of
+//! order. Each reads through a [`Window`] of
 //! checked chunks.
 
 use super::*;
@@ -148,35 +148,4 @@ impl<R: ReadAt> Terms<'_, R> {
 pub(super) struct Window {
     pub(super) from: u64,
     pub(super) bytes: Vec<u8>,
-}
-
-/// A segment's fingerprint records in `(fingerprint, DocId)` order.
-/// Holds at most one restart block at a time.
-pub struct Records<'a, R> {
-    pub(super) segment: &'a Segment<R>,
-    pub(super) window: Window,
-    pub(super) block: usize,
-    pub(super) records: Vec<(u32, u32)>,
-    pub(super) at: usize,
-}
-impl<R: ReadAt> Records<'_, R> {
-    /// Advances the stream, checking the next block before decoding it.
-    pub fn next_record(&mut self) -> Result<Option<(u32, u32)>, ReadError> {
-        if self.at == self.records.len() {
-            if self.block == self.segment.fingerprints.firsts.len() {
-                return Ok(None);
-            }
-            self.records.clear();
-            self.segment
-                .record_block(self.block, Some(&mut self.window), |fp, doc| {
-                    self.records.push((fp, doc));
-                    true
-                })?;
-            self.block += 1;
-            self.at = 0;
-        }
-        let record = self.records[self.at];
-        self.at += 1;
-        Ok(Some(record))
-    }
 }

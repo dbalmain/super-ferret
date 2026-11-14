@@ -30,7 +30,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use ferret_catalog::{Catalog, NameId};
-use ferret_index::segment::{DICTIONARY_CODEC, FINGERPRINT_CODEC, Section};
+use ferret_index::segment::Section;
 use ferret_index::{Budget, CatalogView, DocSet, Fault, IndexWriter, Stopped, View};
 
 use crate::census::hashed_documents;
@@ -65,9 +65,6 @@ struct Shape {
     singletons: u64,
     distinct: u64,
     pairs: u64,
-    records: u64,
-    fingerprints: u64,
-    fingerprint_index: u64,
     sums: u64,
 }
 
@@ -89,9 +86,6 @@ fn shape(view: &View) -> crate::Result<Shape> {
             segment.section_bytes(Section::Blocks) + segment.section_bytes(Section::Index);
         shape.postings += segment.section_bytes(Section::Postings);
         shape.pairs += segment.info().pairs;
-        shape.records += segment.fingerprint_records();
-        shape.fingerprints += segment.section_bytes(Section::Fingerprints);
-        shape.fingerprint_index += segment.section_bytes(Section::FingerprintIndex);
         shape.sums += segment.section_bytes(Section::Sums);
         cursors.push(segment.terms());
     }
@@ -151,9 +145,6 @@ fn shape_lines(out: &mut String, prefix: &str, s: &Shape, content_bytes: u64) {
     line("singleton_entries", s.singletons.to_string());
     line("singleton_share", ratio(s.singletons, s.entries));
     line("pairs", s.pairs.to_string());
-    line("fingerprint_records", s.records.to_string());
-    line("fingerprint_bytes", s.fingerprints.to_string());
-    line("fingerprint_index_bytes", s.fingerprint_index.to_string());
     line("checksum_bytes", s.sums.to_string());
 }
 
@@ -210,7 +201,7 @@ pub(crate) fn run(dir: &Path, out: &Path, options: &[String]) -> crate::Result<(
     // 1. The first build, unpaced.
     let (cpu_start, start) = (crate::segment_build::cpu_seconds()?, Instant::now());
     let io_start = io_counters()?;
-    let mut writer = IndexWriter::open_with_codec(out, &view, options.codec)?;
+    let mut writer = IndexWriter::open(out, &view)?;
     let (mut path, mut content_bytes, mut docs, mut unreadable, mut passes) =
         (Vec::new(), 0u64, 0u64, 0u64, 0u64);
     let mut written = 0u64;
@@ -439,7 +430,6 @@ pub(crate) fn refresh_trace(out: &Path) -> crate::Result<()> {
 
 /// H remains opt-in; snapshots preserve the real encoded lifecycle states.
 struct Options {
-    codec: u32,
     snapshots: bool,
     control_bytes: Option<u64>,
     corpus: Option<std::path::PathBuf>,
@@ -447,7 +437,6 @@ struct Options {
 impl Options {
     fn parse(args: &[String]) -> crate::Result<Self> {
         let mut result = Self {
-            codec: DICTIONARY_CODEC,
             snapshots: false,
             control_bytes: None,
             corpus: None,
@@ -455,13 +444,6 @@ impl Options {
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
-                "--codec" => {
-                    result.codec = match args.next().map(String::as_str) {
-                        Some("h") => FINGERPRINT_CODEC,
-                        Some("1") => DICTIONARY_CODEC,
-                        _ => return Err("codec must be 1 or h".into()),
-                    }
-                }
                 "--corpus" => {
                     result.corpus = Some(args.next().ok_or("missing corpus snapshot")?.into())
                 }
@@ -533,7 +515,7 @@ fn generated(doc: u32, vocabulary: &[Vec<u8>], out: &mut Vec<u8>) {
 pub(crate) fn churn(out: &Path, rounds: &str, options: &[String]) -> crate::Result<()> {
     let options = Options::parse(options)?;
     if options.snapshots || options.control_bytes.is_some() || options.corpus.is_some() {
-        return Err("index-churn only supports --codec".into());
+        return Err("index-churn takes no options".into());
     }
     let rounds: u32 = rounds.parse()?;
     if out.exists() {
@@ -549,26 +531,18 @@ pub(crate) fn churn(out: &Path, rounds: &str, options: &[String]) -> crate::Resu
     let mut alive: Vec<bool> = Vec::new();
     let incarnation = [7; 16];
     let empty = DocSet::new(0, []);
-    let mut writer = IndexWriter::open_with_codec(
+    let mut writer = IndexWriter::open(
         out,
         &CatalogView {
             incarnation,
             live: &empty,
         },
-        options.codec,
     )?;
     let (mut followed_written, mut merge_written, mut merges) = (0u64, 0u64, 0u64);
     let (mut content, mut max_segments) = (0u64, 0usize);
     let start = Instant::now();
     for round in 0..rounds {
         crate::trigram::check_disk()?;
-        let (mut added, mut removed) = (0, 0);
-        let before: u64 = writer
-            .view()
-            .segments()
-            .iter()
-            .map(|s| s.fingerprint_records())
-            .sum();
         for doc in alive.iter_mut().filter(|d| **d) {
             *doc = rng.below(DEATH) != 0;
         }
@@ -596,30 +570,12 @@ pub(crate) fn churn(out: &Path, rounds: &str, options: &[String]) -> crate::Resu
                 break;
             }
         }
-        let followed_records = writer
-            .view()
-            .segments()
-            .iter()
-            .map(|s| s.fingerprint_records())
-            .sum::<u64>()
-            - before;
         max_segments = max_segments.max(writer.view().segments().len());
         while let Some(merged) = merge(&mut writer, &view, false)? {
             merges += 1;
-            added += merged.records_added;
-            removed += merged.records_removed;
             merge_written += merged.written;
         }
-        let population: u64 = writer
-            .view()
-            .segments()
-            .iter()
-            .map(|s| s.fingerprint_records())
-            .sum();
-        println!(
-            "churn_round: {} followed_records: {followed_records} demoted_records: {added} purged_records: {removed} net_records: {population}",
-            round + 1
-        );
+        println!("churn_round: {}", round + 1);
     }
     let live = alive.iter().filter(|&&a| a).count();
     let view = writer.view();

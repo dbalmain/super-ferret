@@ -22,7 +22,6 @@ impl IndexWriter {
         // segment it completes while it reads on.
         let mut trigrams = std::mem::take(&mut self.trigrams);
         let dir = self.dir.clone();
-        let codec = self.codec;
         let result = std::thread::scope(|scope| -> Result<(), Error> {
             // A full buffer's files, being written on their own thread, and
             // the frontier to publish with them.
@@ -38,7 +37,7 @@ impl IndexWriter {
                                 self.publish_written(&mut pass, live, written)?;
                             }
                             let held = pass.inverter.terms();
-                            let drained = pass.seal(range, codec, trigrams, budget.buffer)?;
+                            let drained = pass.seal(range, trigrams, budget.buffer)?;
                             // The next segment is likely the size of this
                             // one, whose table is gone now that it has drained.
                             pass.inverter.reserve(held);
@@ -83,7 +82,7 @@ impl IndexWriter {
 
         let mut opened = None;
         if let Some(range) = pass.range {
-            let drained = pass.seal(range, self.codec, &mut self.trigrams, budget.buffer)?;
+            let drained = pass.seal(range, &mut self.trigrams, budget.buffer)?;
             let (entry, segment, trigram) = drained.write(&self.dir, budget.pace)?;
             pass.followed.segment = Some(entry);
             pass.followed.written += entry.total_bytes();
@@ -284,14 +283,13 @@ impl Pass {
     fn seal(
         &mut self,
         range: (u32, u32),
-        codec: u32,
         trigrams: &mut TrigramInverter,
         buffer: usize,
     ) -> Result<Drained, Error> {
         let number = self.manifest.next_number;
         self.manifest.next_number += 1;
         let full = std::mem::replace(&mut self.inverter, Inverter::new(buffer));
-        let (terms, trigrams) = drain_buffers(range, codec, full, trigrams)?;
+        let (terms, trigrams) = drain_buffers(range, full, trigrams)?;
         let docs = std::mem::take(&mut self.docs);
         Ok(Drained {
             number,
@@ -334,20 +332,13 @@ impl Drained {
 /// `trigrams` empty with its capacity.
 pub(super) fn drain_buffers(
     (first, last): (u32, u32),
-    codec: u32,
     mut inverter: Inverter,
     trigrams: &mut TrigramInverter,
 ) -> Result<(Writer, Writer), Error> {
     // The two drains share nothing: terms sort on a second thread while the
     // trigram pairs radix-sort here.
     let (terms, trigrams) = std::thread::scope(|scope| {
-        #[cfg(test)]
-        let inherit = crate::segment::inherit_fingerprint();
-        let terms = scope.spawn(|| {
-            #[cfg(test)]
-            inherit();
-            inverter.drain_into_codec(first, last, codec)
-        });
+        let terms = scope.spawn(|| inverter.drain_into(first, last));
         let trigrams = trigrams.drain_into(first, last);
         let terms = terms
             .join()
