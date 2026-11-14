@@ -471,14 +471,182 @@ the same rule covers: `format/encode.rs` `Bits` (a bit writer, which
 `intpack::bits` already is), and in `resident_names.rs` the owned
 fixed-width array and `PackedStrings`. Do them with item 6.
 
+## Architecture review (2026-11-14)
+
+A second pass at `a7d699e2`, from the top down, against the tests in
+Ousterhout's _A Philosophy of Software Design_: deep modules, information
+hiding, no pass-through parameters, errors defined out of existence, comments
+that say what the code cannot. Counts below came from grep at that commit;
+verify each before relying on it and report any that is wrong.
+
+**What is right and should not move.** The crate graph, and the test that
+enforces it. `ferret-index` never opens a document and never sees the catalog:
+it takes a `CatalogView` and a read callback. `ferret-query` reaches the index
+through the candidate seam only. `ferret-text` is the one place a token is
+defined. These are deep seams with small interfaces. The weak places are above
+them, in the host crate, and in three concerns that cut across every crate.
+
+Items 16 to 21 are ranked by value. They mostly narrow interfaces rather than
+remove lines, so judge each by the public functions and parameters it removes.
+
+### 16. Give the engine one writer interface
+
+`crates/ferret/src/lib.rs` says the crate is "wiring only; behaviour lives in
+the library crates". It holds 22,000 non-test lines. `engine.rs` owns the rule
+that keeps the catalog and the content index consistent: lock `writer` before
+`content`, revoke dormant permissions before a merge, clear them when the
+index resets. That is the system's hardest invariant, and its interface is
+wide:
+
+- five constructors (`open`, `open_one_shot`, `open_with_content`,
+  `reload_with_content`, `from_writer`);
+- `follow_content` and `try_follow_content`; `retry_content` and
+  `try_retry_content`; `merge_content`, `merge_closing_content`,
+  `merge_all_content` and `merge_content_at`, two of which have no product
+  caller;
+- on `QuerySession`: `search`, `search_in`, `search_until`, `search_content`,
+  `search_content_threads`. Below them `ferret-query` has six entry points
+  (`run`, `run_indexed`, `run_indexed_until`, `run_indexed_plan`,
+  `run_content`, `run_content_parallel`).
+
+The callers then choose the order. `index.rs` (near lines 102 and 755) and
+`daemon/writer/content.rs` each sequence attach, rebuild or retry, follow and
+closing merge. The pairs differ only in policy: wait or skip when a merge
+holds the index, paced or unpaced.
+
+**Proposal.**
+
+1. One policy value replaces the pairs: explicit (wait, unpaced) or background
+   (skip when busy, paced by a limiter). `follow`, `retry` and `merge` take it.
+2. One engine operation owns the sequence for a full pass, so `ferret index`
+   and the daemon call the same thing and the order is written once.
+3. One search entry point taking an options struct (scope, uncovered bound,
+   threads, stop). The same in `ferret-query`: one `run` with options, the
+   forced plan among them.
+4. Delete the variants with no product caller after moving their tests to the
+   remaining entry point. No assertion changes.
+5. Correct the `lib.rs` paragraph to say what the crate holds.
+
+Do not move the engine to a new crate: it would add a crate and a graph edge
+and remove nothing. Risk is medium: the lock order and the D60 A′ dormant
+rules must come through unchanged, and `engine/tests/dormant.rs` is the check.
+Run the extended gate.
+
+### 17. The catalog loads its own sections
+
+`Catalog::load(&[Section::…])` is a caller's obligation, and an accessor
+called without it panics: "catalog section … read before it was loaded"
+(`read/sections.rs`). Eighteen non-test call sites in five crates carry that
+knowledge, for example `plan/doc_names.rs` loading `Names` and `Doc`, and
+`engine.rs` loading `Docs` before `changed_docs`. `Section` has 20 variants
+and is public. `Catalog` has about 107 public functions. Which accessor needs
+which section is written down nowhere a compiler can check. This is the
+lazily read file (`Source::File`) leaking through the interface.
+
+**Proposal.** A caller asks for a projection and gets a value whose methods
+cannot fail:
+
+```text
+let names = catalog.names()?;      // loads and checks what names need
+names.get(id)                      // infallible; no section in sight
+```
+
+A handful of projections (names, inodes, documents, roots, links) replace the
+section list. `Section` and `load` become private to the crate. The panics in
+`section()`, `overlay.rs` ("family not loaded", "namespace not loaded") and
+`log.rs` ("was not loaded") become unreachable by construction and are
+deleted. Measure the one-shot open before and after: a projection must load
+no more than the section list it replaces did (D146 puts the one-shot catalog
+open at 20.7% of CPU on real searches).
+
+Do this after items 3, 13 and 14, which remove accessors and a
+representation first.
+
+### 18. One spelling for "stop"
+
+Cancellation is passed down by hand. Outside tests there are 45 functions
+named `*_until`, and 19 of them have a twin without the suffix that passes
+"never". The parameter has four spellings: `&dyn Fn() -> bool` (about 150
+uses), `&AtomicBool` (39), `Option<&AtomicBool>` (16) and `impl Fn() -> bool`
+(12), named `stopped`, `cancelled` or `stop`. Each boundary converts.
+
+**Proposal.** Below the host, one spelling: `stopped: &dyn Fn() -> bool`,
+which is already the common one and needs no shared type or new crate edge.
+The host builds the closure from its flag once. Then delete each non-`_until`
+twin that only forwards, and drop the suffix from the survivor. A test passes
+`&|| false`.
+
+Mechanical, and wide. Do it per crate, bottom up (`ferret-index`,
+`ferret-catalog`, `ferret-crawl`, `ferret-query`, then the host), a commit
+each. Where item 16 introduces an options struct, `stopped` goes in it.
+
+### 19. Typed operations in the daemon client
+
+`daemon/client.rs` (760 lines) runs one event loop for every command and
+decides behaviour by comparing `op: &str`: 20 comparisons such as
+`op == "search"`, `matches!(op, "find" | "grep")`. What a command does with a
+row, a broken pipe, a log line and its exit status is spread over those
+branches, and adding a command means finding all of them.
+
+**Proposal.** An `Op` enum parsed once, with the per-command facts in one
+table or one `match` per question (accepted events, broken-pipe exit, whether
+it is a writer command). The strings stay on the wire only. Small, low risk,
+suited to a cheaper model. No output byte may change: the socket tests in
+`tests/daemon.rs` are the check.
+
+### 20. Comments state the rule, not the decision number
+
+Source outside the bench holds 446 references to decision numbers in 145
+files, 131 milestone tags (`S1b`, `M5a`, `S5`), and 29 references to documents
+that item 10 moves out of the repository. `docs/DECISIONS.md` is 707 KB. A
+header such as "(D26 A′, D31, D33, D34, D37)" explains nothing to a reader
+without that file, and some comments describe plans, not code ("M5's daemon
+will want D30's lazy inverse instead").
+
+**Rule.** A comment states the rule and its reason in a sentence. A decision
+number may follow as a pointer; it never stands in for the sentence. No
+milestone names, and no history or plans, in source.
+
+Do it with item 10, which must retarget those 29 references anyway. Check by
+grep: no `docs/S*.md` path and no milestone tag left under `crates/*/src`.
+Comment-only commits; `nix run .#fmt` will rewrap, so review that diff.
+
+### 21. Read the environment in one place
+
+Product code reads the environment at 44 sites in 21 files across five
+crates. Fifteen of the variables are test seams compiled into the release
+binary (`FERRET_INDEX_TEST_FAIL`, `FERRET_DAEMON_TEST_PIN_GATE`, …).
+`docs/ENV.md` has 80 rows to keep in step by hand.
+
+**Proposal.** The host reads the environment once into a struct and passes
+values down through the options structs the library crates already take
+(`IndexOptions`, `Budget`, item 16's search options). Each library crate keeps
+at most one function that names a fault point, so a seam is one grep. ENV.md
+then has one source to be checked against; a test can compare the two lists.
+Lowest value of the six; take it when item 16 touches the same options.
+
+### Noted, not listed
+
+- `crates/ferret/src/grep/` is about 7,000 lines in the host, and
+  `grep/groups/` (job, publish, capture, render) solves the problem
+  `ferret-query/src/verify/` solves for search: read a candidate, check it is
+  the catalogued version, match, publish in bounded memory. Item 8's written
+  comparison should cover these two as one question, not only the pools.
+- "index" names three things: the `ferret index` command and the crawl that
+  publishes a catalog generation (`ferret-crawl/src/index.rs`), the content
+  index (`ferret-index`), and the name planner (`NameIndex`). The engine
+  already says "content" for the second. Renaming is not worth a slice on its
+  own; prefer "content" and "crawl" in any code items 16 and 17 touch.
+
 ## Not surveyed in depth
 
 Say so in the done-note if you find something larger than the items above:
 
 - `ferret-catalog` product code (13,400 lines): `read`, `format`, `overlay`,
   `build` and `log` were sized but not read for simplification.
-- `ferret/src/daemon/` (4,000 lines) and the three ways a command reaches an
-  engine (in-process, batch, socket), beyond the batch cut in item 9.
+- `ferret/src/daemon/` (4,000 lines) beyond the client (item 19) and the
+  batch cut in item 9: `writer/`, `requests.rs` and the endpoint were sized
+  but not read.
 - `crates/ferret/src/search.rs` is off limits by standing instruction.
 - Small duplicates worth fixing in passing: `regular.rs` exists in both
   `ferret-catalog` (118) and `ferret-index` (94) with a comment admitting it;
