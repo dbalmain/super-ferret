@@ -651,8 +651,7 @@ lookup binary-searches the resident first terms of every 16th 32-term
 block, decodes at most 15 more index entries from the resident Index bytes
 (D129 C), then decodes one block (`ferret-index/src/segment/mod.rs`, `segment/read.rs`).
 There is no block-key FST, and no query expands a prefix, regex or edit
-distance over the dictionary. Codec 2, D65 H's df = 1 fingerprints, is a
-library opt-in that no host selects. D65 slice C keeps codec 1 the only term
+distance over the dictionary. D65 slice C keeps codec 1 the only term
 codec (ROADMAP § S3). The D65 paragraphs below give its target design and the
 `term-dict-bench` measurements behind it, not main's behaviour.
 

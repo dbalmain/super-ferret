@@ -96,7 +96,10 @@ before deleting more: a command a living doc tells the reader to run stays.
 **Proof.** Gates green. The test count drops by exactly the deleted crate's
 tests; record before and after.
 
-**Done (2026-11-14).** Removed the concluded bench experiments (8,848 net Rust lines); shared workload and postings helpers moved to `workload.rs` because `content-query` and `regex-volume` use them. `regex-volume` does not use sparse, and `memchr` remains needed by `scan`.
+**Done (2026-11-14).** Removed the concluded bench experiments (8,852 net
+Rust lines); shared workload and postings helpers moved to `workload.rs`
+because `content-query` and `regex-volume` use them. `regex-volume` does not
+use sparse, and `memchr` remains needed by `scan`.
 
 ### 2. Delete the unused fingerprint term codec
 
@@ -127,7 +130,9 @@ the tag in D65C.md and S3.md where codec 2 is described.
 host was ever built with codec 2 it will now refuse to open, which is
 acceptable: run `ferret index --rebuild`.
 
-**Done (2026-11-14).** Removed codec 2 and its writer, reader, query and merge plumbing (1,555 net Rust lines); codec 1 remains. The cut also reached postings certainty, candidate estimates and merge accounting beyond the original file list.
+**Done (2026-11-14).** Removed codec 2 and its writer, reader, query and merge
+plumbing (1,555 net Rust lines); codec 1 remains. The cut also reached postings
+certainty, candidate estimates and merge accounting beyond the original list.
 
 ### 3. Delete legacy catalog formats
 

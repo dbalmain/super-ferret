@@ -161,9 +161,7 @@ fn main() -> ExitCode {
                     )
                 })
             }
-            ("index-churn", [out, rounds, options @ ..]) => {
-                index_build::churn(Path::new(out), rounds, options)
-            }
+            ("index-churn", [out, rounds]) => index_build::churn(Path::new(out), rounds),
             ("regex-volume", [dir, index, snapshot]) => {
                 regex_volume::run(Path::new(dir), Path::new(index), Path::new(snapshot))
             }

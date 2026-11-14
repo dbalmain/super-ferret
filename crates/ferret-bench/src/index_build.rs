@@ -428,7 +428,7 @@ pub(crate) fn refresh_trace(out: &Path) -> crate::Result<()> {
     Ok(())
 }
 
-/// H remains opt-in; snapshots preserve the real encoded lifecycle states.
+/// Snapshots preserve the real encoded lifecycle states.
 struct Options {
     snapshots: bool,
     control_bytes: Option<u64>,
@@ -512,11 +512,7 @@ fn generated(doc: u32, vocabulary: &[Vec<u8>], out: &mut Vec<u8>) {
     out.extend_from_slice(format!("u{doc:x}q").as_bytes());
 }
 
-pub(crate) fn churn(out: &Path, rounds: &str, options: &[String]) -> crate::Result<()> {
-    let options = Options::parse(options)?;
-    if options.snapshots || options.control_bytes.is_some() || options.corpus.is_some() {
-        return Err("index-churn takes no options".into());
-    }
+pub(crate) fn churn(out: &Path, rounds: &str) -> crate::Result<()> {
     let rounds: u32 = rounds.parse()?;
     if out.exists() {
         return Err(format!("{} exists; the trace wants a fresh index", out.display()).into());

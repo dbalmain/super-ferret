@@ -1,6 +1,7 @@
 # T1 screen: units (A) vs literal (B) for routed blob `text:` (aggregates)
 
 The code this page describes is at tag `bench-experiments-2026-11`, not on main.
+
 2026-10-12, branch `wt/t1` at `633c292` plus the bench, on the D65 run
 directory: the refreshed `$HOME` catalog (112,382 live documents) and the
 frozen corpus (112,376 documents, 3.98 GB). The index was built by

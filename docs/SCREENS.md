@@ -1,6 +1,7 @@
 # Regex screens against a full scan
 
 The code this page describes is at tag `bench-experiments-2026-11`, not on main.
+
 Measured 2026-10-12/13 on branch `wt/screens` (main at 3d26ff3 plus
 `origin/wt/sparse`). Aggregates are in
 [`measurements/screens/`](measurements/screens/); per-query rows, patterns and

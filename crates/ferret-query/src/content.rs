@@ -138,19 +138,17 @@ impl TextAtom {
             return Ok((possible, Certainty::Maybe, possible));
         }
         let mut sources_exact = true;
-        let mut fingerprints = 0;
+        let mut missing = 0;
         let mut df = |term: &[u8]| -> Result<u64, ReadError> {
             if cancelled() {
                 return Err(ReadError::Cancelled);
             }
             for source in pinned.sources() {
                 if let Some(found) = source.estimate_until(&Atom::Term(cap(term)), cancelled)? {
-                    sources_exact &= found.exact;
-                    fingerprints += found.maybe_docs;
                     return Ok(found.docs);
                 }
             }
-            fingerprints += u64::from(pinned.live().len());
+            missing += u64::from(pinned.live().len());
             sources_exact = false;
             Ok(u64::from(pinned.live().len()))
         };
@@ -184,7 +182,7 @@ impl TextAtom {
                 .whole()
                 .is_some_and(|w| !text.is_case_sensitive() && exact_under_cap(w))
         {
-            fingerprints + u64::from(pinned.uncovered().len())
+            missing + u64::from(pinned.uncovered().len())
         } else {
             possible
         };

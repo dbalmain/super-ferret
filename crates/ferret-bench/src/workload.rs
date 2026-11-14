@@ -37,8 +37,7 @@ pub(crate) fn key_counts(segments: &[Segment<File>], bound: u32) -> crate::Resul
     Ok(counts)
 }
 
-/// Inverts `segments` back into per-document key sets: one pass to count,
-/// one to fill, then each document's keys sorted and deduplicated (a term
+/// Reads the postings for each requested key.
 pub(crate) fn read_terms(
     segments: &[Segment<File>],
     keys: impl IntoIterator<Item = Vec<u8>>,
@@ -99,7 +98,7 @@ pub(crate) fn drain(mut cursor: Cursor<'_>) -> Vec<u32> {
     docs
 }
 
-/// Drops `paths` from the page cache. Only files the bench wrote.
+/// Seeded reservoir sampling of terms.
 struct Reservoir {
     capacity: usize,
     seen: u64,
@@ -150,6 +149,12 @@ pub(crate) struct TermClasses {
 /// Samples `per_class` of each class from a single-segment term index.
 pub(crate) fn term_classes(terms: &Segment<File>, per_class: usize) -> crate::Result<TermClasses> {
     let mut rng = Rng(0x5eed_0b01);
+    // Preserve the random draws used by the recorded experiment workloads.
+    let (mut rare, mut mid, mut narrow) = (
+        Reservoir::new(per_class),
+        Reservoir::new(per_class),
+        Reservoir::new(per_class),
+    );
     let mut literal = Reservoir::new(per_class);
     let mut identifier = Reservoir::new(per_class);
     let mut word = Reservoir::new(per_class * 4);
@@ -160,8 +165,15 @@ pub(crate) fn term_classes(terms: &Segment<File>, per_class: usize) -> crate::Re
         if !plain(term) {
             continue;
         }
-        if (1_000..=100_000).contains(&df) && term.len() >= 4 {
-            word.offer(&mut rng, term);
+        if df <= 100 {
+            rare.offer(&mut rng, term);
+            narrow.offer(&mut rng, term);
+        }
+        if (1_000..=100_000).contains(&df) {
+            mid.offer(&mut rng, term);
+            if term.len() >= 4 {
+                word.offer(&mut rng, term);
+            }
         }
         if df <= 10 && (5..=30).contains(&term.len()) {
             literal.offer(&mut rng, term);

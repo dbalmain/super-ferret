@@ -33,10 +33,6 @@ pub enum Atom<'q> {
 pub struct Estimate {
     /// Upper bound on documents the cursor yields (Lucene's `cost()`).
     pub docs: u64,
-    /// Upper bound on candidates that require verification (H records).
-    pub maybe_docs: u64,
-    /// Whether every yielded document is Yes.
-    pub exact: bool,
     /// Whether the answer can enumerate its documents. A per-document
     /// filter cannot; it can only be probed.
     pub enumerable: bool,
@@ -84,8 +80,6 @@ impl Source<'_> {
                 }
                 Ok(Some(Estimate {
                     docs,
-                    maybe_docs: 0,
-                    exact: true,
                     enumerable: true,
                     bytes: 0,
                 }))
@@ -102,8 +96,6 @@ impl Source<'_> {
                 }
                 Ok(Some(Estimate {
                     docs,
-                    maybe_docs: 0,
-                    exact: true,
                     enumerable: true,
                     bytes: 0,
                 }))
@@ -153,8 +145,6 @@ impl Candidates {
         match self {
             Self::Postings(term) => Estimate {
                 docs: term.docs(),
-                maybe_docs: 0,
-                exact: true,
                 enumerable: true,
                 bytes: term.bytes(),
             },

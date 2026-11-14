@@ -74,10 +74,7 @@ fn indexed(engine: &Engine, doc: u32) {
     let view = pin.content().unwrap();
     assert!(view.lookup(b"alpha").unwrap().contains(&doc));
     let term = view.lookup(b"0").unwrap();
-    assert!(
-        term.contains(&doc),
-        "rare term/fingerprint lost returning doc"
-    );
+    assert!(term.contains(&doc), "rare term lost returning doc");
     let tri = Source::Trigrams(view)
         .read(&Atom::Trigram(*b"alp"))
         .unwrap()

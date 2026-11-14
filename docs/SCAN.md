@@ -1,6 +1,7 @@
 # A pure scan against `rg`
 
 The code this page describes is at tag `bench-experiments-2026-11`, not on main.
+
 Measured 2026-10-14 on branch `wt/scan` (d7160c9, from main at dc2530e, which
 has threaded verification, D76 C). The aggregates are in
 [`measurements/scan/baseline.txt`](measurements/scan/baseline.txt).
