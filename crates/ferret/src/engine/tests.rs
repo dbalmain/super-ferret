@@ -485,6 +485,7 @@ fn document_named(catalog: &Catalog, name: &[u8]) -> ferret_catalog::DocId {
 /// its scan, and leaves the view's cache empty for the next query.
 #[test]
 fn cancelling_partway_through_a_derived_build_leaves_the_cache_empty() {
+    // This fixture exercises both builders, whose polling cadences may differ.
     const FILES: usize = 4 * if Catalog::CHECK_EVERY > DocSet::CHECK_EVERY {
         Catalog::CHECK_EVERY
     } else {

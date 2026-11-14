@@ -928,3 +928,76 @@ fn content_execution_rejects_resident_name_options() {
         ));
     }
 }
+
+// Disjoint postings make one cursor advance traverse many documents without
+// yielding a candidate. Per-candidate checks cannot replace internal polling.
+#[test]
+fn content_query_stops_inside_a_disjoint_cursor_advance() {
+    use ferret_index::{Budget, CatalogView, IndexWriter};
+
+    const DOCUMENTS: u32 = 1 << 16;
+    let scratch = Scratch::new("verify-cursor-stop");
+    let mut txn = Transaction::begin(&scratch.0, 1).unwrap();
+    let mut batch = txn.batch();
+    let root = batch.root(b"/r", dir(1));
+    for doc in 0..DOCUMENTS {
+        let mut hash = [0; 16];
+        hash[..4].copy_from_slice(&doc.to_le_bytes());
+        batch.file(
+            root,
+            doc.to_string().as_bytes(),
+            file(u64::from(doc) + 10, 4, 3600),
+            Content::Hashed(hash),
+        );
+    }
+    txn.add(batch);
+    txn.commit().unwrap();
+    let catalog = lazy(&scratch).into_resident().unwrap();
+    let fx = Fixture::of(scratch, catalog);
+    assert_eq!(fx.live.len(), DOCUMENTS);
+    let catalog = CatalogView {
+        incarnation: [7; 16],
+        live: &fx.live,
+    };
+    let mut writer = IndexWriter::open(&fx._scratch.0.join("content"), &catalog).unwrap();
+    writer
+        .follow(&catalog, &Budget::unbounded(), &mut |doc, out| {
+            out.extend_from_slice(if doc % 2 == 0 { b"even" } else { b"odd" });
+            Ok(())
+        })
+        .unwrap();
+    let view = writer.view();
+    let pinned = Pinned::new(Some(&view), &fx.live);
+    let content = Plan {
+        pinned: &pinned,
+        docs: &fx.docs,
+    };
+    let query = Query::from_args(["text:even odd"], now()).unwrap();
+    for cancellable in [false, true] {
+        let polls = AtomicUsize::new(0);
+        // The intersection is empty, so checked cursors must ask inside
+        // their leapfrog advance, rather than at a yielded document.
+        let stopped = || polls.fetch_add(1, Ordering::Relaxed) >= 63;
+        let stats = query
+            .run_content(
+                &fx.catalog,
+                &fx.names,
+                &content,
+                crate::Readers::One(&mut |_, _| panic!("disjoint postings read content")),
+                &crate::RunOptions {
+                    stopped: cancellable.then_some(&stopped as &(dyn Fn() -> bool + Sync)),
+                    uncovered_limit: None,
+                    ..Default::default()
+                },
+                |_| panic!("disjoint postings emitted a row"),
+            )
+            .unwrap();
+        if cancellable {
+            assert_eq!(polls.load(Ordering::Relaxed), 64);
+            assert!(stats.content.is_none(), "cursor ignored cancellation");
+        } else {
+            assert_eq!(polls.load(Ordering::Relaxed), 0);
+            assert!(stats.content.is_some(), "unchecked query did not finish");
+        }
+    }
+}

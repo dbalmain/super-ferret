@@ -651,14 +651,14 @@ sibling of a different contract. Kept on purpose: the cursor
 `next_geq` or `next_geq_until` by whether a flag is present. Gates 2,170 /
 0 / 11; extended 10 passed.
 
-**Done for the host (2026-11-15).** Host reads pass `stopped`, built at
-flag ownership boundaries; writable and shared state stays atomic. The CLI
+**Done for the host (2026-11-15).** Host reads pass `stopped`; writable and
+shared state stays atomic, with methods adapting it where needed. The CLI
 search adapter keeps its signature for `search.rs`. `RunOptions` now takes
 an optional predicate, preserving the presence-based cursor fast path.
 The forwarding `doc_names` twin and listing-hook `RefCell` are gone.
 Catalog-scan tests use `Catalog::CHECK_EVERY`; bitmap and DocNames scans
 use `DocSet::CHECK_EVERY`, with the combined fixture sized for both. Gates
-2,171 / 0 / 11; extended 10 passed.
+2,181 / 0 / 11; extended 10 passed.
 
 ### 19. Typed operations in the daemon client
 
@@ -706,6 +706,9 @@ then has one source to be checked against; a test can compare the two lists.
 Lowest value of the six; take it when item 16 touches the same options.
 
 ### Noted, not listed
+
+- `follow_locked` builds DocNames with a never predicate despite having
+  `budget.stopped` in scope; making that build cancellable is separate work.
 
 - `crates/ferret/src/grep/` is about 7,000 lines in the host, and
   `grep/groups/` (job, publish, capture, render) solves the problem

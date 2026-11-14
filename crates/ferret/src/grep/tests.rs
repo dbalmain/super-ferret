@@ -382,10 +382,8 @@ fn deferred_groups_flush_before_diagnostics_and_stop_on_flush_failure() {
             Ok(())
         };
         let cancelled = AtomicBool::new(false);
-        let stopped = || cancelled.load(Ordering::Acquire);
         let runtime = Runtime {
             cancelled: &cancelled,
-            stopped: &stopped,
             stderr: &stderr,
             tty: false,
             warned: AtomicBool::new(false),
@@ -704,11 +702,9 @@ fn indexed_grep_keeps_each_selected_name_without_building_doc_names() {
                 };
                 let selection = preflight::selection(plan.hidden, &plan.filters).unwrap();
                 let cancelled = AtomicBool::new(false);
-                let stopped = || cancelled.load(Ordering::Acquire);
                 let stderr = |message: &str| -> io::Result<()> { panic!("{message}") };
                 let runtime = Runtime {
                     cancelled: &cancelled,
-                    stopped: &stopped,
                     stderr: &stderr,
                     tty: false,
                     warned: AtomicBool::new(false),
@@ -761,4 +757,53 @@ fn indexed_grep_keeps_each_selected_name_without_building_doc_names() {
     }
     drop(resident);
     fs::remove_dir_all(base).unwrap();
+}
+
+// Runtime's flag must stop a direct input before the scanner reads it;
+// no scheduler or failing output writer can mask a lost host predicate.
+#[test]
+fn host_predicate_stops_direct_input_before_reading() {
+    let line_grep::Command::Search(plan) = line_grep::parse(&["red".into()]).unwrap() else {
+        panic!("search")
+    };
+    let bytes = b"red\n".repeat(4096);
+    for cancelled in [true, false] {
+        let flag = AtomicBool::new(cancelled);
+        let runtime = Runtime {
+            cancelled: &flag,
+            stderr: &|message| panic!("{message}"),
+            tty: false,
+            warned: AtomicBool::new(false),
+            descriptors: None,
+            defer_stdout: false,
+        };
+        let stopped = || runtime.stopped();
+        let mut host = Host {
+            plan: &plan,
+            runtime: Some(&runtime),
+            filename: false,
+            writer: Vec::new(),
+            buffer: Vec::new(),
+            matched: false,
+            emitted_group: false,
+            sent_output: false,
+            json_stats: json::Stats::default(),
+            errors: false,
+            stopped: &stopped,
+        };
+        let mut input = io::Cursor::new(&bytes);
+        host.direct(Path::new("input"), &mut input, bytes.len() as u64)
+            .unwrap();
+        assert!(!host.errors);
+        if cancelled {
+            assert_eq!(input.position(), 0, "cancelled host still read input");
+            assert!(host.writer.is_empty());
+            assert!(!host.matched);
+            assert!(runtime.stopped());
+        } else {
+            assert_eq!(input.position(), bytes.len() as u64);
+            assert_eq!(host.writer, bytes);
+            assert!(host.matched);
+        }
+    }
 }

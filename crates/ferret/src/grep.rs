@@ -230,14 +230,12 @@ fn search(
         engine::QuerySession::search_threads,
     );
     let cancelled = AtomicBool::new(false);
-    let stopped = || cancelled.load(Ordering::Acquire);
     let stderr = |message: &str| {
         cli::error(message);
         Ok(())
     };
     let runtime = Runtime {
         cancelled: &cancelled,
-        stopped: &stopped,
         stderr: &stderr,
         tty,
         warned: AtomicBool::new(false),
@@ -304,7 +302,6 @@ fn documents_below(
 
 struct Runtime<'a> {
     cancelled: &'a AtomicBool,
-    stopped: &'a (dyn Fn() -> bool + Sync),
     stderr: &'a (dyn Fn(&str) -> io::Result<()> + Sync),
     tty: bool,
     warned: AtomicBool,
@@ -316,6 +313,10 @@ struct Runtime<'a> {
 }
 
 impl Runtime<'_> {
+    fn stopped(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
     fn failure(&self, message: &str) -> Exit {
         let _ = (self.stderr)(&format!("grep: {message}"));
         Exit::Usage

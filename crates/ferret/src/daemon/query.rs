@@ -393,4 +393,61 @@ mod tests {
         assert_eq!(read_line_bounded(&mut reader, &mut line)?, 0);
         Ok(())
     }
+
+    // A live socket must not hide a missing SearchOptions predicate behind
+    // an output error or the row callback's independent cancellation check.
+    #[test]
+    fn cancelled_search_skips_content_work_on_a_live_socket() {
+        use std::io::Read;
+        use std::os::unix::net::UnixStream;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let base =
+            std::env::temp_dir().join(format!("ferret-query-host-cancel-{}", std::process::id()));
+        let root = base.join("root");
+        let index = base.join("index");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("large.txt"), b"alpha ".repeat(1 << 18)).unwrap();
+        ferret_crawl::index(
+            &index,
+            &[root],
+            ferret_crawl::Refresh::All,
+            &ferret_crawl::IndexOptions::default(),
+        )
+        .unwrap();
+        let engine = crate::engine::Engine::open(&index).unwrap().unwrap();
+        let session = engine.pin();
+        let request = protocol::parse_request(
+            br#"{"id":"cancel","op":"search","args":["text:missing"],"capabilities":["scan"]}"#,
+        )
+        .unwrap();
+        let query = Query::parse("text:missing", SystemTime::now()).unwrap();
+        let flag = Arc::new(AtomicBool::new(true));
+        let (socket, mut reader) = UnixStream::pair().unwrap();
+        let destination = Destination::socket(socket, flag.clone()).unwrap();
+        crate::engine::DOC_NAMES_BUILDS.set(0);
+        let outcome =
+            search_session(&request, &query, &session, &destination, 1, Instant::now()).unwrap();
+        assert_eq!(outcome.rows, 0);
+        assert_eq!(outcome.status, 1);
+        assert!(!outcome.read_error);
+        assert!(outcome.stats.unwrap().content.is_none());
+        assert_eq!(crate::engine::DOC_NAMES_BUILDS.get(), 0);
+        assert!(destination.cancelled());
+        // The transport is still writable; cancellation came from the flag.
+        destination.send(b"probe\n").unwrap();
+        destination.flush().unwrap();
+        let mut probe = [0; 6];
+        reader.read_exact(&mut probe).unwrap();
+        assert_eq!(&probe, b"probe\n");
+
+        flag.store(false, Ordering::Release);
+        let outcome =
+            search_session(&request, &query, &session, &destination, 1, Instant::now()).unwrap();
+        assert!(outcome.stats.unwrap().content.is_some());
+        assert!(!outcome.read_error);
+        assert!(crate::engine::DOC_NAMES_BUILDS.get() > 0);
+        std::fs::remove_dir_all(base).unwrap();
+    }
 }
