@@ -73,7 +73,7 @@ impl Documents {
     /// An open that finds the process out of descriptors (`EMFILE`,
     /// `ENFILE`) is tried again once every held descriptor in the process
     /// is closed ([`Budget::relieve`]), waiting as long as a reader busy
-    /// opening takes to close its own, unless `cancelled` says to stop
+    /// opening takes to close its own, unless `stopped` says to stop
     /// first. So a reader fails for want of
     /// descriptors only where an unheld walk on every thread would: whether
     /// a path reads does not depend on how many readers hold directories.
@@ -81,7 +81,7 @@ impl Documents {
         &mut self,
         catalog: &Catalog,
         dir: InoId,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
         mut open: impl FnMut(BorrowedFd<'_>) -> Result<T, ContentFault>,
     ) -> Result<T, ContentFault> {
         let mut last = false;
@@ -101,7 +101,7 @@ impl Documents {
             // long that takes: a slow open elsewhere must not make this
             // file unreadable.
             budget.relieve();
-            if !budget.wait_unheld(cancelled) {
+            if !budget.wait_unheld(stopped) {
                 return Err(ContentFault::Cancelled);
             }
             last = true;
@@ -227,11 +227,11 @@ impl Budget {
     }
 
     /// Sleeps until no reader holds a descriptor from this budget: false if
-    /// `cancelled` first, which is asked every 50 ms.
-    fn wait_unheld(&self, cancelled: &dyn Fn() -> bool) -> bool {
+    /// `stopped` first, which is asked every 50 ms.
+    fn wait_unheld(&self, stopped: &dyn Fn() -> bool) -> bool {
         let mut quiet = lock(&self.quiet);
         while self.holding() > 0 {
-            if cancelled() {
+            if stopped() {
                 return false;
             }
             quiet = self

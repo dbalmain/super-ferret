@@ -48,13 +48,13 @@ pub fn stream_file_until(
     path: &std::path::Path,
     cap: Option<u64>,
     each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<ferret_catalog::Stat, ContentFault> {
     stream_file_until_with_growth(
         Named::follow(rustix::fs::CWD, path.as_os_str()),
         cap,
         each,
-        cancelled,
+        stopped,
         false,
     )
 }
@@ -65,13 +65,13 @@ pub fn stream_search_file_until(
     path: &std::path::Path,
     cap: Option<u64>,
     each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<ferret_catalog::Stat, ContentFault> {
     stream_file_until_with_growth(
         Named::follow(rustix::fs::CWD, path.as_os_str()),
         cap,
         each,
-        cancelled,
+        stopped,
         true,
     )
 }
@@ -85,7 +85,7 @@ pub fn stream_search_listed_until(
     name: &std::ffi::OsStr,
     cap: Option<u64>,
     each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<ferret_catalog::Stat, ContentFault> {
     let named = Named {
         directory,
@@ -93,7 +93,7 @@ pub fn stream_search_listed_until(
         open: OFlags::NOFOLLOW,
         check: AtFlags::SYMLINK_NOFOLLOW,
     };
-    stream_file_until_with_growth(named, cap, each, cancelled, true)
+    stream_file_until_with_growth(named, cap, each, stopped, true)
 }
 
 /// [`stream_search_listed_until`] without the changed-during-read check: reads
@@ -105,7 +105,7 @@ pub fn stream_listed_once_until(
     directory: BorrowedFd<'_>,
     name: &std::ffi::OsStr,
     each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<(), ContentFault> {
     let named = Named {
         directory,
@@ -113,7 +113,7 @@ pub fn stream_listed_once_until(
         open: OFlags::NOFOLLOW,
         check: AtFlags::SYMLINK_NOFOLLOW,
     };
-    stream_once(&named, each, cancelled)
+    stream_once(&named, each, stopped)
 }
 
 /// [`stream_listed_once_until`] for a path, following symlinks: an uncovered
@@ -121,22 +121,22 @@ pub fn stream_listed_once_until(
 pub fn stream_file_once_until(
     path: &std::path::Path,
     each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<(), ContentFault> {
     stream_once(
         &Named::follow(rustix::fs::CWD, path.as_os_str()),
         each,
-        cancelled,
+        stopped,
     )
 }
 
 fn stream_once(
     named: &Named<'_>,
     each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<(), ContentFault> {
-    let (mut file, current) = open_named(named, None, cancelled)?;
-    pass_extent(&mut file, current.size, each, cancelled)
+    let (mut file, current) = open_named(named, None, stopped)?;
+    pass_extent(&mut file, current.size, each, stopped)
 }
 
 /// A file to open by `name` beneath `directory`, with the symlink policy
@@ -164,16 +164,16 @@ fn stream_file_until_with_growth(
     named: Named<'_>,
     cap: Option<u64>,
     each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
     accept_growth: bool,
 ) -> Result<ferret_catalog::Stat, ContentFault> {
-    let (file, current) = open_named(&named, cap, cancelled)?;
+    let (file, current) = open_named(&named, cap, stopped)?;
     checked_file(
         file,
         current,
         accept_growth,
         &mut |first| check_read_name(named.directory, named.name, named.check, first),
-        &mut |file, size| pass_extent(file, size, each, cancelled),
+        &mut |file, size| pass_extent(file, size, each, stopped),
     )
 }
 
@@ -181,9 +181,9 @@ fn stream_file_until_with_growth(
 fn open_named(
     named: &Named<'_>,
     cap: Option<u64>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<(File, ferret_catalog::Stat), ContentFault> {
-    if cancelled() {
+    if stopped() {
         return Err(ContentFault::Cancelled);
     }
     let fd = openat(
@@ -216,11 +216,11 @@ fn pass_extent(
     file: &mut File,
     size: u64,
     each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<(), ContentFault> {
     let extent = if size == 0 { u64::MAX } else { size };
     each(&mut Read::take(file, extent), extent).map_err(|error| {
-        if cancelled() {
+        if stopped() {
             ContentFault::Cancelled
         } else {
             ContentFault::Read(error)
@@ -475,36 +475,27 @@ impl Documents {
     /// against the opened file's current stat rather than the catalog key.
     /// Returns that stat so the host can distinguish cacheable catalog bytes
     /// from a path-specific changed version. Follow still uses `read_name`.
+    /// Bounded by the policy size cap, with fallible allocation and host
+    /// cancellation between 256 KiB read chunks.
     pub fn read_current_name(
         &mut self,
         catalog: &Catalog,
         name: NameId,
         out: &mut Vec<u8>,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<ferret_catalog::Stat, ContentFault> {
-        self.read_current_name_until(catalog, name, out, &|| false)
+        self.read_current_name_with_growth(catalog, name, out, stopped, false)
     }
 
-    /// Like `read_current_name`, bounded by the policy size cap, with fallible
-    /// allocation and host cancellation between 256 KiB read chunks.
-    pub fn read_current_name_until(
-        &mut self,
-        catalog: &Catalog,
-        name: NameId,
-        out: &mut Vec<u8>,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<ferret_catalog::Stat, ContentFault> {
-        self.read_current_name_with_growth(catalog, name, out, cancelled, false)
-    }
-
-    /// Search-only version of [`Documents::read_current_name_until`].
+    /// Search-only version of [`Documents::read_current_name`].
     pub fn read_search_name_until(
         &mut self,
         catalog: &Catalog,
         name: NameId,
         out: &mut Vec<u8>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<ferret_catalog::Stat, ContentFault> {
-        self.read_current_name_with_growth(catalog, name, out, cancelled, true)
+        self.read_current_name_with_growth(catalog, name, out, stopped, true)
     }
 
     fn read_current_name_with_growth(
@@ -512,40 +503,35 @@ impl Documents {
         catalog: &Catalog,
         name: NameId,
         out: &mut Vec<u8>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
         accept_growth: bool,
     ) -> Result<ferret_catalog::Stat, ContentFault> {
         out.clear();
         let (cap, limiter) = (self.config.size_cap, self.limiter.clone());
-        let current = self.current_until(
-            catalog,
-            name,
-            cancelled,
-            accept_growth,
-            &mut |file, size| {
+        let current =
+            self.current_until(catalog, name, stopped, accept_growth, &mut |file, size| {
                 out.clear();
-                read_all(file, size, cap, limiter.as_deref(), out, cancelled)
-            },
-        );
+                read_all(file, size, cap, limiter.as_deref(), out, stopped)
+            });
         if current.is_ok() {
             self.bytes_read += out.len() as u64;
         }
         current
     }
 
-    /// [`Documents::read_current_name_until`], handing the bytes to `each`
+    /// [`Documents::read_current_name`], handing the bytes to `each`
     /// as a reader instead of collecting them: `each` reads as much as it
     /// needs, with the document's size, and should stop between reads once
-    /// `cancelled` says so, failing. `each` is called once, and only for a
+    /// `stopped` says so, failing. `each` is called once, and only for a
     /// regular file.
     pub fn stream_current_name_until(
         &mut self,
         catalog: &Catalog,
         name: NameId,
         each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<ferret_catalog::Stat, ContentFault> {
-        self.stream_current_name_with_growth(catalog, name, each, cancelled, false)
+        self.stream_current_name_with_growth(catalog, name, each, stopped, false)
     }
 
     /// Search-only version of [`Documents::stream_current_name_until`].
@@ -554,9 +540,9 @@ impl Documents {
         catalog: &Catalog,
         name: NameId,
         each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<ferret_catalog::Stat, ContentFault> {
-        self.stream_current_name_with_growth(catalog, name, each, cancelled, true)
+        self.stream_current_name_with_growth(catalog, name, each, stopped, true)
     }
 
     fn stream_current_name_with_growth(
@@ -564,39 +550,33 @@ impl Documents {
         catalog: &Catalog,
         name: NameId,
         each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
         accept_growth: bool,
     ) -> Result<ferret_catalog::Stat, ContentFault> {
         let (cap, limiter) = (self.config.size_cap, self.limiter.clone());
-        self.current_until(
-            catalog,
-            name,
-            cancelled,
-            accept_growth,
-            &mut |file, size| {
-                if cancelled() {
-                    return Err(ContentFault::Cancelled);
-                }
-                if size > cap {
-                    return Err(ContentFault::TooLarge { size, cap });
-                }
-                let done = match limiter.as_deref() {
-                    Some(limiter) => each(
-                        &mut BulkRead {
-                            file,
-                            limiter: Some(limiter),
-                            remaining: size,
-                        },
-                        size,
-                    ),
-                    None => each(&mut Read::take(file, size), size),
-                };
-                done.map_err(|e| match cancelled() {
-                    true => ContentFault::Cancelled,
-                    false => ContentFault::Read(e),
-                })
-            },
-        )
+        self.current_until(catalog, name, stopped, accept_growth, &mut |file, size| {
+            if stopped() {
+                return Err(ContentFault::Cancelled);
+            }
+            if size > cap {
+                return Err(ContentFault::TooLarge { size, cap });
+            }
+            let done = match limiter.as_deref() {
+                Some(limiter) => each(
+                    &mut BulkRead {
+                        file,
+                        limiter: Some(limiter),
+                        remaining: size,
+                    },
+                    size,
+                ),
+                None => each(&mut Read::take(file, size), size),
+            };
+            done.map_err(|e| match stopped() {
+                true => ContentFault::Cancelled,
+                false => ContentFault::Read(e),
+            })
+        })
     }
 
     /// The current version of the file `name` names, read by `pass` (given
@@ -610,15 +590,15 @@ impl Documents {
         &mut self,
         catalog: &Catalog,
         name: NameId,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
         accept_growth: bool,
         pass: &mut dyn FnMut(&mut File, u64) -> Result<(), ContentFault>,
     ) -> Result<ferret_catalog::Stat, ContentFault> {
-        if cancelled() {
+        if stopped() {
             return Err(ContentFault::Cancelled);
         }
         let (parent, bytes) = catalog.name_reader().edge(name);
-        let current = self.in_directory(catalog, parent, cancelled, |dir| {
+        let current = self.in_directory(catalog, parent, stopped, |dir| {
             let fd = openat(
                 dir,
                 std::ffi::OsStr::from_bytes(bytes),
@@ -658,9 +638,9 @@ fn read_all(
     cap: u64,
     limiter: Option<&Limiter>,
     out: &mut Vec<u8>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<(), ContentFault> {
-    if cancelled() {
+    if stopped() {
         return Err(ContentFault::Cancelled);
     }
     if size > cap {
@@ -671,7 +651,7 @@ fn read_all(
         .map_err(ContentFault::Allocation)?;
     let mut remaining = size;
     loop {
-        if cancelled() {
+        if stopped() {
             return Err(ContentFault::Cancelled);
         }
         if remaining == 0 {
