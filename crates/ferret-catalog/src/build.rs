@@ -162,11 +162,9 @@ impl Index {
     }
 }
 
-/// Every id of the new generation, decided; [`write()`] needs only this and the
-/// batches.
+/// Every id of the new generation, decided. `write()` combines this plan
+/// with the owned batches in its checkpoint row adapter.
 pub(crate) struct Plan {
-    batches: Vec<Batch>,
-    policy: Hash,
     sniffer: u32,
     next_doc: u32,
     dormant: Vec<(crate::DocId, Hash)>,
@@ -308,8 +306,6 @@ pub(crate) fn plan(
         return Err(BuildError::DuplicateRoot(pair[0].0.to_vec()));
     }
     let mut plan = Plan {
-        batches: Vec::new(),
-        policy: [0; 16],
         sniffer,
         next_doc: known.next_doc,
         dormant: known.dormant,

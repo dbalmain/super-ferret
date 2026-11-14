@@ -66,7 +66,7 @@ impl<'a> Plan<'a> {
         docs.sort_unstable();
         let mut work_trees: Vec<_> = view.work_trees().map(|row| row.dir).collect();
         work_trees.sort_unstable_by_key(|id| remap[id.0 as usize]);
-        Ok(Self {
+        let plan = Self {
             view,
             dormant: Vec::new(),
             order,
@@ -76,7 +76,42 @@ impl<'a> Plan<'a> {
             roots,
             work_trees,
             dirs,
-        })
+        };
+        plan.validate()?;
+        Ok(plan)
+    }
+
+    /// A pinned view can contain a symlink whose overlay deleted its target.
+    /// Check all fallible row lookups before the encoder starts the output.
+    fn validate(&self) -> io::Result<()> {
+        let mut references = vec![0u32; self.docs.len()];
+        for &id in &self.order {
+            if self.view.kind(id) == Kind::Symlink && self.view.link_target(id).is_none() {
+                return Err(invalid("missing link target"));
+            }
+            if let Some(doc) = self.view.doc(id) {
+                let row = self
+                    .doc_row(doc)
+                    .ok_or_else(|| invalid("compaction missing document"))?;
+                references[row] = references[row]
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("document refcount overflow"))?;
+            }
+        }
+        for &id in &self.work_trees {
+            self.view
+                .work_tree(id)
+                .ok_or_else(|| invalid("missing work tree"))?;
+        }
+        for (&id, count) in self.docs.iter().zip(references) {
+            self.view
+                .doc_hash(id)
+                .ok_or_else(|| invalid("missing document hash"))?;
+            if count == 0 || self.view.doc_references(id) != Some(count) {
+                return Err(invalid("compaction document refcounts"));
+            }
+        }
+        Ok(())
     }
 
     fn child(&self, target: Target) -> u32 {
@@ -162,11 +197,10 @@ impl Source for Plan<'_> {
             .iter()
             .enumerate()
             .filter(|&(_, &old)| self.view.kind(old) == Kind::Symlink)
-            .map(|(new, &old)| {
-                let Some(target) = self.view.link_target(old) else {
-                    unreachable!("validated symlinks have targets");
-                };
-                (new as u32, target)
+            .filter_map(|(new, &old)| {
+                self.view
+                    .link_target(old)
+                    .map(|target| (new as u32, target))
             })
     }
 
@@ -180,28 +214,22 @@ impl Source for Plan<'_> {
             })
     }
     fn work_trees(&self) -> impl Iterator<Item = WorkTree<'_>> {
-        self.work_trees.iter().map(|&old| {
-            let Some(row) = self.view.work_tree(old) else {
-                unreachable!("planned work trees belong to the pinned view");
-            };
-            WorkTree {
+        self.work_trees.iter().filter_map(|&old| {
+            self.view.work_tree(old).map(|row| WorkTree {
                 dir: self.remap[old.0 as usize],
                 path: row.common_dir,
                 common_id: row.common_id,
                 kind: row.kind as u8,
-            }
+            })
         })
     }
     fn documents(&self) -> impl Iterator<Item = Document> {
-        self.docs.iter().map(|&id| {
-            let Some(hash) = self.view.doc_hash(id) else {
-                unreachable!("planned documents belong to the pinned view");
-            };
-            Document {
+        self.docs.iter().filter_map(|&id| {
+            self.view.doc_hash(id).map(|hash| Document {
                 id: id.0,
                 hash,
-                references: Some(self.view.doc_references(id).unwrap_or(0)),
-            }
+                references: self.view.doc_references(id),
+            })
         })
     }
     fn doc_row(&self, id: u32) -> Option<usize> {

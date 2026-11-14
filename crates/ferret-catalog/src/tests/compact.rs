@@ -21,6 +21,7 @@ fn fixture(label: &str) -> Scratch {
 /// The full builder and the empty-overlay compactor describe one format.
 #[test]
 fn walk_build_and_empty_overlay_checkpoint_have_identical_bytes() {
+    let mut golden = blake3::Hasher::new();
     for files in [0, 1, 7, 8, 31, 32] {
         let s = Scratch::new(&format!("writer-contract-{files}"));
         commit(&s.path, |txn| {
@@ -60,7 +61,17 @@ fn walk_build_and_empty_overlay_checkpoint_have_identical_bytes() {
             built.len(),
             compacted.len()
         );
+        let mut masked = built;
+        masked[40..72].fill(0);
+        masked[crate::format::TABLE_END - 16..crate::format::TABLE_END].fill(0);
+        golden.update(&(masked.len() as u64).to_le_bytes());
+        golden.update(&masked);
     }
+    // Updating this golden value is a deliberate checkpoint format change.
+    assert_eq!(
+        golden.finalize().to_hex().as_str(),
+        "93d3f5c31ebe269f163da29000f2be7d513f979339056ad85632e1fda99eb491"
+    );
 }
 
 #[test]
@@ -587,4 +598,62 @@ fn independent_directory_planes_match_through_build_compact_and_keep() {
             assert_eq!(catalog.children(dir).count(), 1);
         }
     }
+}
+
+/// A LinkDelete can leave a live symlink in a valid overlay. Compaction must
+/// reject that view without panicking or writing a new checkpoint head.
+#[test]
+fn compaction_refuses_a_symlink_without_a_target_before_writing() {
+    use crate::log::{ChangeSet, Record};
+    let s = Scratch::new("compact-missing-target");
+    commit(&s.path, |txn| {
+        let mut b = txn.batch();
+        let root = b.root(b"/root", dir_stat(1));
+        b.symlink(root, b"link", super::link_stat(2), b"target");
+        txn.add(b);
+    });
+    let mut session = WriterSession::open(&s.path).unwrap();
+    session.set_compaction_limits(crate::CompactionLimits {
+        log_bytes: u64::MAX,
+        records: u64::MAX,
+        dirty_percent: u32::MAX,
+        dead_percent: u32::MAX,
+    });
+    let view = session.view();
+    let id = at(&view, "/root/link");
+    let inode = view.inode(id);
+    let changes = ChangeSet {
+        counters: [view.next_inode().0, view.next_name().0, view.next_doc().0],
+        counts: [
+            view.inode_count(),
+            view.name_count(),
+            view.dir_count(),
+            view.doc_count(),
+        ],
+        records: vec![
+            Record::InodePut {
+                id: id.0,
+                kind: crate::Kind::Symlink,
+                stat: inode.stat,
+                state: inode.state,
+                doc: inode.doc.map(|id| id.0),
+            },
+            Record::LinkDelete { id: id.0 },
+        ],
+    };
+    let before = session.commit(&changes, SNIFFER).unwrap();
+    assert_eq!(before.kind(id), crate::Kind::Symlink);
+    assert_eq!(before.link_target(id), None);
+    let snapshot_path = snapshot(&s.path);
+    let bytes = fs::read(&snapshot_path).unwrap();
+    let manifest = fs::read(s.path.join("current")).unwrap();
+    let error = session.compact().err().unwrap();
+    assert!(
+        matches!(error, crate::log::Error::Io(ref error) if error.to_string().contains("missing link target"))
+    );
+    assert_eq!(fs::metadata(s.path.join("catalog.tmp")).unwrap().len(), 0);
+    assert_eq!(fs::read(snapshot_path).unwrap(), bytes);
+    assert_eq!(fs::read(s.path.join("current")).unwrap(), manifest);
+    assert_eq!(session.view().generation(), before.generation());
+    assert_eq!(reopen(&s.path).generation(), before.generation());
 }

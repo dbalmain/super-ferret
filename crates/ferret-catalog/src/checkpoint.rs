@@ -45,7 +45,7 @@ pub(crate) struct WorkTree<'a> {
 pub(crate) struct Document {
     pub id: u32,
     pub hash: Hash,
-    /// Views validate their stored count against the effective inode rows.
+    /// Writer-only check against the references counted from inode rows.
     pub references: Option<u32>,
 }
 
@@ -58,6 +58,13 @@ pub(crate) enum Finished {
     Inodes,
 }
 
+/// Validated logical rows, repeatable until their section is released.
+/// Each iterator must yield the same ordered sequence on every call: sizing
+/// and writing revisit names, directories, inodes and documents. Releases may
+/// discard only rows no subsequent writer operation needs.
+///
+/// `doc_row`, the dormant count/materialization pair and Document::references
+/// serve the writer rather than describe another encoded row sequence.
 pub(crate) trait Source {
     fn sniffer(&self) -> u32;
     fn next_doc(&self) -> u32;
@@ -305,7 +312,7 @@ fn write_inodes(source: &impl Source, out: &Output) -> io::Result<Vec<u32>> {
         out.section(Section::States),
         Bits::new(2),
     );
-    let mut references = vec![0u32; source.documents().count()];
+    let mut references = vec![0u32; out.layout.docs];
     for inode in source.inodes() {
         if let Some(id) = inode.doc {
             let row = source
@@ -356,15 +363,26 @@ struct Sizes {
 impl Sizes {
     fn value(&mut self, column: Column, value: Option<u64>) {
         let c = column as usize;
-        match (column.coding(), value) {
-            (Coding::Dictionary, Some(value)) => {
-                if self.last[c] != Some(value) {
+        match column.coding() {
+            Coding::Dictionary => {
+                debug_assert!(value.is_some(), "dictionary rows cannot be null");
+                if let Some(value) = value
+                    && self.last[c] != Some(value)
+                {
                     self.sets[c].insert(value);
                     self.last[c] = Some(value);
                 }
             }
-            (_, Some(value)) => self.blocks[c].push(value),
-            (_, None) => self.blocks[c].push_null(),
+            Coding::Blocked | Coding::NullableBlocked => {
+                debug_assert!(value.is_some() || column.coding() == Coding::NullableBlocked);
+                match value {
+                    Some(value) => self.blocks[c].push(value),
+                    None => self.blocks[c].push_null(),
+                }
+            }
+            Coding::Nullable | Coding::Sequence => {
+                debug_assert!(false, "range and sequence frames are sized directly");
+            }
         }
     }
 
