@@ -177,8 +177,8 @@ comparing output.
 
 | File                                         | Lines | Tests |
 | -------------------------------------------- | ----- | ----- |
-| `crates/ferret/tests/grep.rs`                | 7,235 | 161   |
-| `crates/ferret/tests/daemon.rs`              | 4,296 | 81    |
+| `crates/ferret/tests/grep.rs`                | 7,235 | 731   |
+| `crates/ferret/tests/daemon.rs`              | 4,352 | 89    |
 | `crates/ferret/tests/cli.rs`                 | 2,827 | 63    |
 | `crates/ferret-index/src/store/tests.rs`     | 2,683 |       |
 | `crates/ferret/tests/watch.rs`               | 2,365 | 54    |
@@ -188,11 +188,11 @@ comparing output.
 | `crates/ferret/src/grep/groups/tests.rs`     | 1,408 |       |
 
 Also merge the three milestone-named find files (`find_m2a.rs`, `find_m5c.rs`,
-`find_review.rs`, 1,400 lines together) into one file named for what it tests,
+`find_review.rs`, 1,839 lines together) into one file named for what it tests,
 and move the fixture code each integration file repeats (spawning `ferretd`,
 waiting for "state ready", scratch roots, isolated XDG directories) into
-`tests/support/fixture.rs`. `daemon.rs` has 126 functions for 81 tests and
-`grep.rs` 170 for 161; start there.
+`tests/support/fixture.rs`. Start with `daemon.rs` and `grep.rs`; their
+fixtures and command assertions repeat across many functions.
 
 **Method.** `grep.rs` already has the right shape for part of itself: the
 `Differs` table included from `support/rg_differs.rs`. Extend that pattern. A
@@ -215,6 +215,18 @@ One `#[test]` per table, and the failure message names the row.
   reader of "2,221 passed" is not alarmed.
 
 **Proof.** Gates green, row counts equal, one named mutation per file.
+
+**Slice 1 progress (2026-11-15, base `cb5be68a`).** Shared scratch allocation,
+XDG setup, daemon spawning and readiness reads now live in the existing
+`tests/support/fixture.rs`. Daemon and watcher test clients connect through
+an open socket-directory handle, avoiding the Unix socket pathname limit;
+a regression test covers a directory longer than 108 bytes. Product code
+is unchanged. The original grep and daemon collected counts at this base
+are 731 and 89; the target table above records those corrected measurements.
+Grep has 161 direct tests plus 570 macro-generated tests; daemon has 82
+direct tests plus seven in shared protocol support.
+The shared-fixture step preserves existing scenarios and adds one socket
+regression. The find merge and table conversions remain for subsequent steps.
 
 ### 5. Move the content index to its own repository (decision D143)
 

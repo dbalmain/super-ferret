@@ -116,7 +116,7 @@ impl Tree {
         let until = Instant::now() + HANG;
         while self
             .socket()
-            .is_none_or(|p| UnixStream::connect(p).is_err())
+            .is_none_or(|p| fixture::connect_socket(p).is_err())
         {
             assert!(
                 Instant::now() < until,
@@ -155,7 +155,7 @@ impl Tree {
             .sum()
     }
     fn event(&self, request: &str) -> String {
-        let stream = UnixStream::connect(self.socket().unwrap_or_else(|| panic!("socket")))
+        let stream = fixture::connect_socket(self.socket().unwrap_or_else(|| panic!("socket")))
             .unwrap_or_else(|error| panic!("connect: {error:?}"));
         stream
             .set_read_timeout(Some(HANG))
@@ -188,7 +188,7 @@ impl Tree {
     /// Opens a connection and waits for its hello, so the daemon has counted
     /// it as a client: until it is dropped, the daemon cannot idle out.
     fn hold(&self) -> UnixStream {
-        let stream = UnixStream::connect(self.socket().unwrap_or_else(|| panic!("socket")))
+        let stream = fixture::connect_socket(self.socket().unwrap_or_else(|| panic!("socket")))
             .unwrap_or_else(|error| panic!("hold connect: {error:?}"));
         stream
             .set_read_timeout(Some(HANG))
@@ -921,7 +921,7 @@ fn queued_writer_commands_never_consume_read_query_permits() {
     tree.start(&[("FERRET_WRITER_TEST_COMMAND_DELAY_MS", "1000")]);
     let mut readers = Vec::new();
     for i in 0..4 {
-        let stream = UnixStream::connect(tree.socket().unwrap_or_else(|| panic!("socket")))
+        let stream = fixture::connect_socket(tree.socket().unwrap_or_else(|| panic!("socket")))
             .unwrap_or_else(|error| panic!("connect: {error:?}"));
         stream
             .set_read_timeout(Some(HANG))
@@ -1612,7 +1612,7 @@ fn a_slow_query_socket_keeps_its_old_epoch_without_blocking_publication() {
     tree.start(&[]);
     let before = tree.status();
     let old_epoch = number(&before, "checkpoint");
-    let stream = UnixStream::connect(tree.socket().unwrap_or_else(|| panic!("socket")))
+    let stream = fixture::connect_socket(tree.socket().unwrap_or_else(|| panic!("socket")))
         .unwrap_or_else(|e| panic!("slow client: {e}"));
     stream
         .set_read_timeout(Some(HANG))

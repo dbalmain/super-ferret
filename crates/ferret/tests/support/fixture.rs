@@ -1,8 +1,16 @@
-//! One command environment for CLI fixtures, including child commands.
+//! Scratch roots, isolated command environments and daemon lifecycle
+//! primitives.
+
+// Each integration binary uses a different subset of this shared fixture.
+#![allow(dead_code)]
 
 use std::ffi::OsStr;
+use std::fs;
+use std::io::{self, BufRead, BufReader};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -12,12 +20,10 @@ use std::time::Duration;
 /// builds sharing the cores) is slow, never failed. A real hang still fails,
 /// just later. Latency claims keep their own tight bounds next to the
 /// assertion they make.
-#[allow(dead_code)]
 pub const HANG: Duration = Duration::from_secs(60);
 
 /// [`HANG`] in milliseconds, for product deadlines a fixture sets through the
 /// environment (`FERRET_DAEMON_STARTUP_MS`).
-#[allow(dead_code)]
 pub fn hang_ms() -> String {
     HANG.as_millis().to_string()
 }
@@ -29,7 +35,6 @@ const LOCK_DIAG: &str = "lock-refusals.log";
 /// What every refused catalog lock under `base` saw at the moment of refusal:
 /// the holders in `/proc/locks` and every process with the lock file open.
 /// Empty when nothing was refused.
-#[allow(dead_code)]
 pub fn lock_refusals(base: &Path) -> String {
     std::fs::read_to_string(base.join(LOCK_DIAG)).unwrap_or_default()
 }
@@ -42,7 +47,6 @@ pub fn lock_refusals(base: &Path) -> String {
 /// for its catalog lock. `create_dir` also skips a leftover from an earlier
 /// process that had this id. The number is fixed-width so that no base is a
 /// prefix of another: fixtures find their daemons by the base in argv.
-#[allow(dead_code)]
 pub fn reserve(prefix: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     loop {
@@ -104,14 +108,10 @@ fn isolate(command: &mut Command, base: &Path) {
         }
         path
     });
+    xdg(command, base);
     command
         .current_dir(base)
-        .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", home.join("config"))
-        .env("XDG_DATA_HOME", home.join("data"))
-        .env("XDG_STATE_HOME", home.join("state"))
         .env("XDG_CACHE_HOME", home.join("cache"))
-        .env("XDG_RUNTIME_DIR", home.join("runtime"))
         .env("FERRET_INDEX", base.join("index"))
         // Debug builds record who held the catalog lock when one refuses it.
         .env("FERRET_LOCK_DIAG", base.join(LOCK_DIAG))
@@ -131,4 +131,81 @@ fn isolate(command: &mut Command, base: &Path) {
         .env("LC_ALL", "C")
         .env("TZ", "UTC")
         .stdin(Stdio::null());
+}
+
+/// Set the home and XDG directories without changing locale or other policy.
+pub fn xdg<'a>(command: &'a mut Command, base: &Path) -> &'a mut Command {
+    let home = base.join("home");
+    command
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("XDG_STATE_HOME", home.join("state"))
+        .env("XDG_RUNTIME_DIR", home.join("runtime"))
+}
+
+/// Connect through a directory handle so long TMPDIRs fit `sockaddr_un`.
+/// Changing the process working directory would race parallel test threads.
+pub fn connect_socket(path: impl AsRef<Path>) -> io::Result<UnixStream> {
+    let path = path.as_ref();
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("socket parent"))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("socket name"))?;
+    let directory = fs::File::open(parent)?;
+    UnixStream::connect(Path::new(&format!("/proc/self/fd/{}", directory.as_raw_fd())).join(name))
+}
+
+/// Spawn an isolated daemon command; its caller owns readiness and cleanup.
+pub fn spawn_daemon(mut command: Command, base: &Path, extra: &[(&str, &str)]) -> Child {
+    command
+        .env_remove("FERRET_NO_DAEMON")
+        .env("FERRET_DAEMON_IDLE_MS", "30000")
+        .stdout(Stdio::null())
+        .stderr(
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(base.join("daemon.log"))
+                .unwrap_or_else(|error| panic!("daemon log: {error}")),
+        );
+    for (name, value) in extra {
+        command.env(name, value);
+    }
+    command
+        .spawn()
+        .unwrap_or_else(|error| panic!("daemon spawn: {error}"))
+}
+
+/// Read a complete protocol line; EOF is a fixture failure.
+pub fn line(reader: &mut BufReader<UnixStream>) -> String {
+    let mut line = String::new();
+    assert_ne!(
+        reader
+            .read_line(&mut line)
+            .unwrap_or_else(|error| panic!("socket line: {error}")),
+        0,
+        "unexpected socket EOF"
+    );
+    line
+}
+
+/// Wait through loading hellos until the daemon advertises its ready state.
+pub fn ready(stream: UnixStream) -> (BufReader<UnixStream>, String) {
+    stream
+        .set_read_timeout(Some(HANG))
+        .unwrap_or_else(|error| panic!("read timeout: {error}"));
+    stream
+        .set_write_timeout(Some(HANG))
+        .unwrap_or_else(|error| panic!("write timeout: {error}"));
+    let mut reader = BufReader::new(stream);
+    loop {
+        let hello = line(&mut reader);
+        if hello.contains("\"state\":\"ready\"") {
+            return (reader, hello);
+        }
+        assert!(hello.contains("\"state\":\"loading\""), "{hello}");
+    }
 }

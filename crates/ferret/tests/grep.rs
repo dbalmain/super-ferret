@@ -7,6 +7,9 @@
 // panic instead of turning a broken fixture into a compatibility agreement.
 #![allow(clippy::unwrap_used)]
 
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
@@ -21,8 +24,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Self {
-        let base = std::env::temp_dir().join(format!("ferret-grep-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = fixture::reserve(&format!("ferret-grep-{name}"));
         fs::create_dir_all(base.join("tree/sub")).unwrap();
         fs::create_dir_all(base.join("tree/.hidden")).unwrap();
         fs::create_dir_all(base.join("home/config/ferret")).unwrap();
@@ -66,16 +68,12 @@ impl Fixture {
         command
             .current_dir(self.tree())
             .env_clear()
-            .env("HOME", self.base.join("home"))
-            .env("XDG_CONFIG_HOME", self.base.join("home/config"))
-            .env("XDG_DATA_HOME", self.base.join("home/data"))
-            .env("XDG_STATE_HOME", self.base.join("home/state"))
-            .env("XDG_RUNTIME_DIR", self.base.join("home/runtime"))
             .env("FERRET_NO_DAEMON", "1")
             .env("LC_ALL", "C.UTF-8")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        fixture::xdg(&mut command, &self.base);
         command
     }
     fn ferret(&self, args: &[&str], input: Option<&[u8]>) -> Output {

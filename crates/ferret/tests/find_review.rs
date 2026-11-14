@@ -16,9 +16,7 @@ const FERRET: &str = env!("CARGO_BIN_EXE_ferret");
 struct Tree(PathBuf);
 impl Tree {
     fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("ferret-review-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
+        let path = support::fixture::reserve(&format!("ferret-review-{name}"));
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }

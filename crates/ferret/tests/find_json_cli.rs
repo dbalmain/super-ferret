@@ -3,7 +3,6 @@
 #![allow(clippy::unwrap_used)]
 
 #[path = "support/fixture.rs"]
-#[allow(dead_code)]
 mod fixture;
 
 use std::fs;

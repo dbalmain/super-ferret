@@ -5,8 +5,6 @@
 #[path = "../../../tests/support/gnu_find.rs"]
 mod gnu;
 mod support {
-    // Each test crate compiles the shared fixture; this one needs no timeout.
-    #[allow(dead_code)]
     pub mod fixture;
 }
 
@@ -20,9 +18,7 @@ const FERRET: &str = env!("CARGO_BIN_EXE_ferret");
 struct Tree(PathBuf);
 impl Tree {
     fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("ferret-cli-m2a-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
+        let path = support::fixture::reserve(&format!("ferret-cli-m2a-{name}"));
         fs::create_dir_all(path.join("d")).unwrap();
         Self(path)
     }

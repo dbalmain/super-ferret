@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use fixture::HANG;
+use fixture::{HANG, line, ready};
 
 const FERRET: &str = env!("CARGO_BIN_EXE_ferret");
 const DAEMON: &str = env!("CARGO_BIN_EXE_ferretd");
@@ -130,7 +130,7 @@ impl Tree {
             let sockets = self.sockets();
             assert!(sockets.len() <= 1, "{}", self.evidence());
             if let Some(socket) = sockets.first() {
-                match UnixStream::connect(socket) {
+                match fixture::connect_socket(socket) {
                     Ok(stream) => return stream,
                     Err(error)
                         if matches!(
@@ -183,20 +183,7 @@ impl Tree {
         mut cmd: Command,
     ) -> u32 {
         cmd.current_dir(cwd);
-        cmd.env_remove("FERRET_NO_DAEMON")
-            .env("FERRET_DAEMON_IDLE_MS", "30000")
-            .stdout(Stdio::null())
-            .stderr(
-                fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(self.base.join("daemon.log"))
-                    .unwrap(),
-            );
-        for (name, value) in extra {
-            cmd.env(name, value);
-        }
-        let child = cmd.spawn().unwrap();
+        let child = fixture::spawn_daemon(cmd, &self.base, extra);
         let pid = child.id();
         self.children.lock().unwrap().push(child);
         // The pathname appears at bind, before listen. Wait for an actual
@@ -243,7 +230,7 @@ impl Tree {
 impl Drop for Tree {
     fn drop(&mut self) {
         for path in self.sockets() {
-            if let Ok(stream) = UnixStream::connect(&path) {
+            if let Ok(stream) = fixture::connect_socket(&path) {
                 stream
                     .set_read_timeout(Some(Duration::from_millis(500)))
                     .unwrap();
@@ -323,15 +310,6 @@ fn accept_peer(listener: &UnixListener) -> UnixStream {
     });
     peer.unwrap()
 }
-fn line(reader: &mut BufReader<UnixStream>) -> String {
-    let mut line = String::new();
-    assert_ne!(
-        reader.read_line(&mut line).unwrap(),
-        0,
-        "unexpected socket EOF"
-    );
-    line
-}
 fn number(line: &str, key: &str) -> Option<u32> {
     line.split_once(&format!("\"{key}\":"))?
         .1
@@ -356,18 +334,6 @@ fn integer_list(line: &str, key: &str) -> Vec<u32> {
 }
 fn status_line(peer: &mut BufReader<UnixStream>) -> String {
     block(peer, b"{\"id\":\"s\",\"op\":\"status\"}\n")
-}
-fn ready(stream: UnixStream) -> (BufReader<UnixStream>, String) {
-    stream.set_read_timeout(Some(HANG)).unwrap();
-    stream.set_write_timeout(Some(HANG)).unwrap();
-    let mut reader = BufReader::new(stream);
-    loop {
-        let hello = line(&mut reader);
-        if hello.contains("\"state\":\"ready\"") {
-            return (reader, hello);
-        }
-        assert!(hello.contains("\"state\":\"loading\""), "{hello}");
-    }
 }
 fn block(reader: &mut BufReader<UnixStream>, request: &[u8]) -> String {
     reader.get_mut().write_all(request).unwrap();
@@ -1320,7 +1286,7 @@ fn socket_loss_after_first_bytes_is_transport_failure_and_never_replays() {
     // client can see its connection fail before the killed daemon has closed
     // its listener, so reap it first.
     tree.reap(pid);
-    assert!(UnixStream::connect(tree.socket()).is_err());
+    assert!(fixture::connect_socket(tree.socket()).is_err());
 }
 
 #[test]
@@ -3788,7 +3754,7 @@ fn fatal_accept_error_joins_the_merge_before_removing_the_socket() {
         "merge worker was not running"
     );
     publish_accept_error(&hook, "EBADF");
-    let _ = UnixStream::connect(tree.socket());
+    let _ = fixture::connect_socket(tree.socket());
     let observed = Instant::now() + HANG;
     while tree.try_wait(pid).is_some()
         || tree.sockets().is_empty()
@@ -4118,7 +4084,7 @@ fn transient_accept_errors_do_not_stop_the_daemon() {
         "ENOMEM",
     ] {
         publish_accept_error(&hook, name);
-        let _ = UnixStream::connect(tree.socket());
+        let _ = fixture::connect_socket(tree.socket());
         wait(|| !hook.exists());
         let output = tree.run(&["search", "case:main"]);
         assert!(
@@ -4349,4 +4315,20 @@ fn find_local_dates_and_output_use_the_client_zone() {
         printed.stdout,
         b"2024-01-01 16:00:00.0000000000 AEDT +1100\n"
     );
+}
+
+#[test]
+fn fixture_socket_connects_beyond_sun_path_limit() {
+    use std::os::fd::AsRawFd;
+
+    let base = fixture::reserve("long-socket");
+    let directory = base.join("d".repeat(120));
+    fs::create_dir(&directory).unwrap();
+    let handle = fs::File::open(&directory).unwrap();
+    let address = format!("/proc/self/fd/{}/test.sock", handle.as_raw_fd());
+    let listener = UnixListener::bind(address).unwrap();
+    let stream = fixture::connect_socket(directory.join("test.sock")).unwrap();
+    let (peer, _) = listener.accept().unwrap();
+    drop((stream, peer, listener, handle));
+    fs::remove_dir_all(base).unwrap();
 }
