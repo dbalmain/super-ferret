@@ -265,8 +265,8 @@ fn check_revealed(l: &Layout, revealed: &[u8]) -> Result<(), DecodeError> {
     Ok(())
 }
 
-/// Counts indexed inode bindings in live document row order. Used by import
-/// and by the lazy DocRefs validator; hard-link name edges are never counted.
+/// Counts indexed inode bindings in live document row order. Used by the
+/// lazy DocRefs validator; hard-link name edges are never counted.
 pub(crate) fn document_references(
     l: &Layout,
     docs: &[u8],

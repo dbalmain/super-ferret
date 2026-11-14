@@ -281,7 +281,7 @@ pub(crate) fn read_manifest(dir: &Path) -> Result<Option<Manifest>, OpenError> {
     let file = match open_state(&dir.join("current"), DecodeError::Corrupt("manifest")) {
         Ok(file) => file,
         Err(OpenError::Io(e)) if e.kind() == io::ErrorKind::NotFound => {
-            // Legacy snapshots remain explicitly refused; only import reads v3.
+            // Legacy snapshots are refused with a rebuild message.
             match open_state(&dir.join(FILE), DecodeError::NotACatalog) {
                 Ok(file) => {
                     let mut head = [0; 12];

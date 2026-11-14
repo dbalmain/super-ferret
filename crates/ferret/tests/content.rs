@@ -1251,7 +1251,7 @@ fn grep_unicode_raw_bytes_anchors_and_uncovered_negation() {
 }
 
 #[test]
-fn conservative_bounds_cover_quarters_whole_tokens_caps_fingerprints_and_aliases() {
+fn conservative_bounds_cover_quarters_whole_tokens_caps_and_aliases() {
     let tree = Tree::new();
     let cap = "a".repeat(61);
     for i in 0..20 {
@@ -1355,7 +1355,7 @@ fn not_grep_verifies_the_only_match_past_the_frontier() {
 }
 
 #[test]
-fn mixed_queries_and_bounds_equal_the_oracle_with_h_records() {
+fn mixed_queries_and_bounds_equal_the_oracle() {
     for seed in 10..13 {
         let mut rng = Rng(seed);
         let tree = Tree::new();

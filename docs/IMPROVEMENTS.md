@@ -167,7 +167,6 @@ a contiguous heap; the engine normally supplies a name index. Two catalog
 tests and a CLI test used the importer, not three catalog tests. The allocator
 and sparse-stats tests retain their coverage with v6 fixtures.
 
-
 ### 4. Table-drive the tests
 
 **Why.** Tests are 90,000 of 175,000 lines. The largest files are sequences of

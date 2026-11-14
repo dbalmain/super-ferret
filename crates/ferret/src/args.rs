@@ -70,7 +70,6 @@ pub enum Command {
     Stats,
     StatsJson,
     Status,
-    /// Explicit migration of the index directory's v3 snapshot.
     /// `help`, `-h` or `--help`.
     Help,
     /// `--version`.
