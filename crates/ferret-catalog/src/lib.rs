@@ -20,6 +20,7 @@ pub mod batch;
 mod budget;
 mod build;
 pub mod bulk;
+mod checkpoint;
 mod compact;
 mod dormant;
 mod fan_out;

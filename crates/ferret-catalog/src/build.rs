@@ -32,15 +32,11 @@
 //! is never held in memory; it frees each batch's names once the name
 //! sections are out.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 
 use crate::batch::{Batch, DirToken, Stat};
-use crate::format::{
-    self, COLUMNS, Coding, Column, Descriptor, HASH_ROW, Head, NONE, PAIR_ROW, Range, SECTIONS,
-    Section, WORK_TREE_ROW,
-};
-use crate::packed::BlockSizer;
+use crate::format::NONE;
 use crate::{ContentState, Hash};
 
 mod directories;
@@ -51,7 +47,7 @@ use directories::{
     group_by_parent, number_names, number_roots, parents, take_entry_counts, visible_dirs,
 };
 use files::{assign_docs, number_files};
-pub(crate) use write::{StatColumns, write};
+pub(crate) use write::write;
 
 /// Why a set of batches could not be built into a generation. Nothing is
 /// published.
@@ -169,6 +165,8 @@ impl Index {
 /// Every id of the new generation, decided; [`write()`] needs only this and the
 /// batches.
 pub(crate) struct Plan {
+    batches: Vec<Batch>,
+    policy: Hash,
     sniffer: u32,
     next_doc: u32,
     dormant: Vec<(crate::DocId, Hash)>,
@@ -199,8 +197,6 @@ pub(crate) struct Plan {
     /// Each file inode's DocId, or NONE.
     doc: Vec<u32>,
     heap_len: usize,
-    /// The name offsets' blocks: bytes of packed values, widest block.
-    offset_blocks: (u64, u32),
     /// (root InoId, offset in strings), sorted by path.
     roots: Vec<(u32, u32)>,
     strings: Vec<u8>,
@@ -286,202 +282,6 @@ impl Plan {
         });
         dirs.chain(files)
     }
-
-    /// The head of the file, and each dictionary column's sorted values.
-    /// One pass over the inode rows finds every stat column's range, blocks
-    /// and distinct values; the id columns are sized from the counts.
-    fn head(&self, batches: &[Batch]) -> (Head, [Vec<u64>; COLUMNS.len()]) {
-        let dirs = self.order.len();
-        let (inodes, names) = (
-            dirs + self.winner.len(),
-            self.order
-                .iter()
-                .map(|&d| self.children(d).len())
-                .sum::<usize>(),
-        );
-        let mut sizing = Sizing::default();
-        self.size_inodes(batches, &mut sizing);
-        self.size_dirs(batches, &mut sizing);
-        self.size_names(batches, &mut sizing, names);
-        for (row, &(_, id)) in self.docs.iter().enumerate() {
-            sizing.ranges[Column::DocId as usize].add(u64::from(id) - row as u64);
-        }
-        let (columns, dicts) = sizing.descriptors(self.offset_blocks);
-        let lens = self.section_lens(dirs, inodes);
-        let head = Head {
-            generation: crate::Generation {
-                incarnation: [1; 16],
-                checkpoint: 0,
-                sequence: 0,
-            },
-            sniffer: self.sniffer,
-            next_doc: self.next_doc,
-            dirs: dirs as u32,
-            inodes: inodes as u32,
-            names: names as u32,
-            docs: self.docs.len() as u32,
-            columns,
-            lens,
-        };
-        (head, dicts)
-    }
-
-    /// Sizes the stat and doc columns in one pass over the inode rows.
-    fn size_inodes(&self, batches: &[Batch], sizing: &mut Sizing) {
-        let Sizing {
-            ranges,
-            sets,
-            blocks,
-        } = sizing;
-        // Neighbouring rows nearly always share a dictionary value; skipping
-        // the repeat saves a hash per row.
-        let mut last = [None; COLUMNS.len()];
-        for (stat, doc, _) in self.inode_rows(batches) {
-            for column in STAT_COLUMNS {
-                let (c, value) = (column as usize, stat_field(column, stat));
-                match column.coding() {
-                    Coding::Dictionary if last[c] != Some(value) => {
-                        sets[c].insert(value);
-                        last[c] = Some(value);
-                    }
-                    Coding::Dictionary => {}
-                    Coding::Blocked => blocks[c].push(value),
-                    Coding::Nullable | Coding::NullableBlocked | Coding::Sequence => {
-                        ranges[c].add(value)
-                    }
-                }
-            }
-            push_known(&mut blocks[Column::Doc as usize], doc);
-        }
-    }
-
-    /// Sizes the directory columns, in the order they are written: by InoId.
-    fn size_dirs(&self, batches: &[Batch], sizing: &mut Sizing) {
-        let blocks = &mut sizing.blocks;
-        for &dir in &self.order {
-            let dir = dir as usize;
-            push_known(&mut blocks[Column::Entries as usize], self.entry_count[dir]);
-            let (b, d) = self.index.dir(dir);
-            match batches[b].dirs[d].retained_at {
-                Some(n) => blocks[Column::RetainedAt as usize].push(n),
-                None => blocks[Column::RetainedAt as usize].push_null(),
-            }
-        }
-    }
-
-    /// Sizes the name columns. Ids are sized by what they index: the counts
-    /// and the heap.
-    fn size_names(&self, batches: &[Batch], sizing: &mut Sizing, names: usize) {
-        sizing.ranges[Column::DirName as usize] = Range((names > 0).then(|| (0, names as u64 - 1)));
-        let [parent, child] = sizing
-            .blocks
-            .get_disjoint_mut([Column::NameParent as usize, Column::NameChild as usize])
-            .unwrap_or_else(|_| unreachable!("two columns"));
-        for (id, &dir) in self.order.iter().enumerate() {
-            for &entry in self.children(dir) {
-                parent.push(id as u64);
-                child.push(u64::from(self.child(batches, entry)));
-            }
-        }
-    }
-
-    /// Each section's length in bytes, for `dirs` directories and `inodes`
-    /// inodes.
-    fn section_lens(&self, dirs: usize, inodes: usize) -> [u64; SECTIONS.len()] {
-        let mut lens = [0; SECTIONS.len()];
-        for (section, len) in [
-            (Section::NameHeap, self.heap_len),
-            (Section::Traversed, dirs.div_ceil(8)),
-            (Section::Roots, self.roots.len() * PAIR_ROW),
-            (Section::Strings, self.strings.len()),
-            (Section::States, inodes.div_ceil(4)),
-            (Section::Links, self.links.len() * PAIR_ROW),
-            (Section::Specials, self.specials.len() * PAIR_ROW),
-            (Section::WorkTrees, self.work_trees.len() * WORK_TREE_ROW),
-            (Section::Docs, self.docs.len() * HASH_ROW),
-            (Section::DocRefs, self.docs.len() * 4),
-            (Section::Policy, 16),
-            (Section::Revealed, self.revealed.len() * 4),
-            (Section::Dormant, self.dormant.len() * 20),
-        ] {
-            lens[section as usize] = len as u64;
-        }
-        lens
-    }
-}
-
-/// What [`Plan::head`] gathers to size each column, by its coding: a range,
-/// the distinct values, or the blocks.
-#[derive(Default)]
-struct Sizing {
-    ranges: [Range; COLUMNS.len()],
-    sets: [HashSet<u64>; COLUMNS.len()],
-    blocks: [BlockSizer; COLUMNS.len()],
-}
-
-impl Sizing {
-    /// Each column's descriptor, and each dictionary column's sorted values.
-    /// The name offsets' blocks were sized as the heap was laid out.
-    fn descriptors(
-        mut self,
-        offset_blocks: (u64, u32),
-    ) -> ([Descriptor; COLUMNS.len()], [Vec<u64>; COLUMNS.len()]) {
-        let mut dicts: [Vec<u64>; COLUMNS.len()] = Default::default();
-        let columns = COLUMNS.map(|column| {
-            let c = column as usize;
-            match column.coding() {
-                Coding::Sequence => Descriptor::frame(self.ranges[c]),
-                Coding::Nullable => Descriptor::nullable(self.ranges[c]),
-                Coding::Blocked if column == Column::NameOffset => {
-                    Descriptor::blocked(offset_blocks)
-                }
-                Coding::Blocked | Coding::NullableBlocked => {
-                    Descriptor::blocked(std::mem::take(&mut self.blocks[c]).finish())
-                }
-                Coding::Dictionary => {
-                    let mut dict: Vec<u64> =
-                        std::mem::take(&mut self.sets[c]).into_iter().collect();
-                    dict.sort_unstable();
-                    let len = dict.len() as u32;
-                    dicts[c] = dict;
-                    Descriptor::dictionary(len)
-                }
-            }
-        });
-        (columns, dicts)
-    }
-}
-
-/// The inode columns read straight from a [`Stat`]: all but the `DocId`.
-pub(crate) const STAT_COLUMNS: [Column; 10] = [
-    Column::Dev,
-    Column::Ino,
-    Column::Size,
-    Column::Mtime,
-    Column::MtimeNs,
-    Column::Ctime,
-    Column::CtimeNs,
-    Column::Mode,
-    Column::Owner,
-    Column::Nlink,
-];
-
-/// One of [`STAT_COLUMNS`]' values, as the column stores it; the reader's
-/// accessors invert it.
-pub(crate) fn stat_field(column: Column, stat: &Stat) -> u64 {
-    match column {
-        Column::Dev => stat.dev,
-        Column::Ino => stat.ino,
-        Column::Size => stat.size,
-        Column::Mtime => format::order(stat.mtime_sec),
-        Column::MtimeNs => u64::from(stat.mtime_nsec),
-        Column::Ctime => format::order(stat.ctime_sec),
-        Column::CtimeNs => u64::from(stat.ctime_nsec),
-        Column::Mode => u64::from(stat.mode),
-        Column::Owner => u64::from(stat.uid) << 32 | u64::from(stat.gid),
-        Column::Nlink => stat.nlink,
-        _ => unreachable!("{column:?} is not a stat column"),
-    }
 }
 
 /// Decides every id of the new generation, or finds why it cannot be built.
@@ -511,6 +311,8 @@ pub(crate) fn plan(
         return Err(BuildError::DuplicateRoot(pair[0].0.to_vec()));
     }
     let mut plan = Plan {
+        batches: Vec::new(),
+        policy: [0; 16],
         sniffer,
         next_doc: known.next_doc,
         dormant: known.dormant,
@@ -527,7 +329,6 @@ pub(crate) fn plan(
         state: Vec::new(),
         doc: Vec::new(),
         heap_len: 0,
-        offset_blocks: (0, 0),
         roots: Vec::with_capacity(roots.len()),
         strings: Vec::new(),
         links: Vec::new(),
@@ -622,14 +423,6 @@ fn push_work_trees(plan: &mut Plan, batches: &[Batch], tokens: &Tokens) -> Resul
             .push((dir, offset, wt.common_id, wt.kind as u8));
     }
     Ok(())
-}
-
-/// A nullable id to a blocked column's sizer: none for [`NONE`].
-fn push_known(sizer: &mut BlockSizer, id: u32) {
-    match id {
-        NONE => sizer.push_null(),
-        id => sizer.push(u64::from(id)),
-    }
 }
 
 /// The largest name heap: its offsets, and the running offset [`write()`]

@@ -137,7 +137,6 @@ pub(super) fn number_names(
     let (dirs, files) = (plan.index.dirs, plan.index.files);
     let mut file_pos = vec![NONE; files];
     let mut name_id = 0usize;
-    let mut offsets = BlockSizer::default();
     let mut next = 0;
     while next < plan.order.len() {
         let global = plan.order[next] as usize;
@@ -164,7 +163,6 @@ pub(super) fn number_names(
             if name_id >= NONE as usize {
                 return Err(BuildError::TooLarge);
             }
-            offsets.push(plan.heap_len as u64);
             plan.heap_len = plan
                 .heap_len
                 .checked_add(name.len() + 1)
@@ -190,6 +188,5 @@ pub(super) fn number_names(
         }
         next += 1;
     }
-    plan.offset_blocks = offsets.finish();
     Ok(file_pos)
 }
