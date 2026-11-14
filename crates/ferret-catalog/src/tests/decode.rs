@@ -176,9 +176,6 @@ fn exercise(catalog: &Catalog) -> usize {
                 + path.len()
                 + usize::from(catalog.lookup(name.parent, bytes).is_some());
         }
-        for offset in 0..=catalog.name_heap().len() {
-            touched += catalog.name_at(offset).map_or(0, |n| n.0 as usize);
-        }
         for dir in 0..catalog.dir_count() {
             touched += catalog.children(InoId(dir)).count();
         }
@@ -724,7 +721,7 @@ fn a_first_name_that_does_not_start_the_heap_is_rejected() {
     // Files `ab` and `cd`: heap `ab\0cd\0`, offsets 0 and 3. Offset 0 set to 1
     // is still below offset 1, inside the heap, and names `b` with its NUL
     // last, so only the first-offset-is-zero rule rejects it. Accepted, the
-    // heap byte 0 belongs to no name and `name_at(0)` underflows.
+    // heap byte 0 belongs to no name and a scan could misidentify it.
     let mut bytes = files_under_root("decode-first-offset", &[b"ab", b"cd"]);
     set_raw(&mut bytes, Column::NameOffset, 0, 1);
     assert_corrupt(bytes, "names");
@@ -998,11 +995,6 @@ const ACCESSORS: &[Accessor] = {
         }),
         (&[Names], "child", |c| {
             ids(c).map(|i| c.child(i).0 as usize).sum()
-        }),
-        (&[Names], "name_at", |c| {
-            (0..=c.name_heap().len())
-                .filter_map(|o| c.name_at(o))
-                .count()
         }),
         (&[Names], "children", |c| {
             dirs(c).map(|d| c.children(d).count()).sum()

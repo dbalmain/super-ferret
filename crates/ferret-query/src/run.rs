@@ -393,6 +393,9 @@ impl<'c> Run<'_, 'c> {
         &mut self,
         emit: &mut impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<(), RunError> {
+        if self.catalog.resident_names().is_some() {
+            return self.all_names(emit);
+        }
         let query = self.query;
         let Some(driver) = &query.driver else {
             return Ok(());

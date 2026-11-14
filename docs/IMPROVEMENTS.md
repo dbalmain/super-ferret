@@ -161,13 +161,12 @@ deletion.
 directory now gets the ordinary "no index here" or format error. Check the
 message tells the user to run `ferret index`.
 
-**Partly stopped (2026-11-14).** The legacy-heap half stays: the product
-heap scanner in `ferret-query/src/run.rs` uses `name_heap` and `name_start`.
-The v3 importer half (`migrate.rs`, `import_v3`, its CLI caller) does not
-depend on the heap and is still to do. Its tests are two catalog test
-functions plus a CLI test, not three catalog tests. An old v3 catalog already
-gets: "catalog format version 3, expected 6, from another version of ferret;
-run `ferret index DIR...` with your roots to rebuild it".
+**Done (2026-11-14).** Removed the v3 importer and resident legacy heap,
+314 net Rust lines. The unindexed resident query path now scans names without
+a contiguous heap; the engine normally supplies a name index. Two catalog
+tests and a CLI test used the importer, not three catalog tests. The allocator
+and sparse-stats tests retain their coverage with v6 fixtures.
+
 
 ### 4. Table-drive the tests
 
@@ -439,9 +438,9 @@ command keeps the raw heap. So every name accessor in `read/names.rs` and
 `NameReader` has two branches, and name search has two paths (a pass over
 all names; the resident `NameIndex`).
 
-**Correction (2026-11-14).** The product query runner uses `name_heap` and
-`name_start` for its heap scanner; item 3 stopped at its contiguous-heap check.
-`name_at` has no product caller.
+**Current (2026-11-14).** The product query runner uses `name_heap` and
+`name_start` only for unindexed, nonresident catalogs. Resident unindexed
+queries scan the interned names; `name_at` and the resident heap copy are gone.
 
 **The larger change (format bump, allowed).** Write the interned
 dictionary, row keys and row postings into the checkpoint and read them

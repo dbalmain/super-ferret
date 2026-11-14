@@ -234,7 +234,7 @@ fn usage() -> ExitCode {
          ferret-bench chunk-census <catalog-dir> <index-dir>\n       \
          ferret-bench recrawl-once <catalog-dir> <changed-files> <crawl-producer>\n       \
          ferret-bench open <catalog-dir>\n       \
-         ferret-bench open-once <catalog-dir> names|metadata|full|legacy-full\n       \
+         ferret-bench open-once <catalog-dir> names|metadata|full\n       \
          ferret-bench log-fill <catalog-dir> <transactions> <records>\n       \
          ferret-bench log-append-once <catalog-dir> <records>\n       \
          ferret-bench log-open-once <catalog-dir>\n       \
@@ -409,13 +409,6 @@ fn open_once(dir: &Path, set: &str) -> Result<()> {
             catalog.load(&Section::INODE)?;
         }
         "full" => catalog.load_all()?,
-        "legacy-full" => catalog.load(
-            &catalog
-                .section_sizes()
-                .map(|(s, _)| s)
-                .filter(|s| !matches!(s, Section::DocRefs | Section::RetainedAt | Section::Policy))
-                .collect::<Vec<_>>(),
-        )?,
         _ => return Err(format!("unknown open section set {set}").into()),
     }
     let elapsed = start.elapsed();

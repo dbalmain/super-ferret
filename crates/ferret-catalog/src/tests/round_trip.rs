@@ -103,17 +103,6 @@ fn batches_commit_and_reopen() {
         .flat_map(|(_, n)| n.iter().copied().chain([0]))
         .collect();
     assert_eq!(catalog.name_heap(), joined);
-    for (offset, _) in catalog.name_heap().iter().enumerate() {
-        let id = catalog.name_at(offset).unwrap();
-        let start = catalog.name_heap()[..=offset]
-            .iter()
-            .filter(|&&b| b == 0)
-            .count()
-            - usize::from(catalog.name_heap()[offset] == 0);
-        assert_eq!(id, NameId(start as u32), "offset {offset}");
-    }
-    assert_eq!(catalog.name_at(catalog.name_heap().len()), None);
-
     // Lookup by name within a directory.
     let src = at(&catalog, "/r/src");
     assert_eq!(

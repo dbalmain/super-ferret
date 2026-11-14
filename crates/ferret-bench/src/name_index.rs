@@ -93,7 +93,6 @@ pub(crate) fn once(dir: &Path) -> Result<()> {
         index.scope_build_time().map(duration_ms),
         index.term_build_time().map(duration_ms)
     );
-    println!("raw_scan_bytes={}", names.raw_scan_bytes());
     Ok(())
 }
 

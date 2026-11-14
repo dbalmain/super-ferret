@@ -8,14 +8,10 @@ use crate::seek::gallop;
 
 impl Catalog {
     /// Every name, NUL-terminated, in `NameId` order: the bytes a filename
-    /// scan reads (D14, D28). Needs [`Section::NameHeap`]. A NUL never occurs
-    /// inside a name, so a literal match cannot straddle two;
-    /// [`Catalog::name_at`] maps a match's offset back to its name.
+    /// scan reads (D14, D28). Needs [`Section::NameHeap`]. Resident catalogs
+    /// do not retain this heap. A NUL never occurs inside a name.
     pub fn name_heap(&self) -> &[u8] {
-        self.resident_names().map_or_else(
-            || self.section(Section::NameHeap),
-            |names| names.legacy_heap(),
-        )
+        self.section(Section::NameHeap)
     }
 
     /// Every name with its id, in heap order. Needs [`Section::Names`].
@@ -64,12 +60,9 @@ impl Catalog {
 
     /// Where a name's bytes start in [`Catalog::name_heap`]. Needs
     /// [`Section::Names`]; the bytes run to the next name's start, less its
-    /// NUL.
+    /// NUL. Resident catalogs do not retain this column.
     pub fn name_start(&self, id: NameId) -> usize {
-        self.resident_names().map_or_else(
-            || self.blocked(Column::NameOffset).get(id.0 as usize) as usize,
-            |names| names.legacy_start(id),
-        )
+        self.blocked(Column::NameOffset).get(id.0 as usize) as usize
     }
 
     /// The raw child column, without reading name bytes. Ignored rows carry
@@ -77,20 +70,6 @@ impl Catalog {
     /// [`Section::Names`].
     pub fn child(&self, id: NameId) -> InoId {
         self.name_reader().get(id).child
-    }
-
-    /// The name whose bytes (or terminator) hold heap offset `offset`, or
-    /// `None` past the end of the heap. Needs [`Section::Names`].
-    pub fn name_at(&self, offset: usize) -> Option<NameId> {
-        if let Some(names) = self.resident_names() {
-            return names.legacy_at(offset);
-        }
-        if offset >= self.name_heap().len() {
-            return None;
-        }
-        let offsets = self.blocked(Column::NameOffset);
-        let after = partition_point(self.layout.names, |i| offsets.get(i) as usize <= offset);
-        Some(NameId(after as u32 - 1))
     }
 
     /// The names in directory `dir`, in name order. Needs

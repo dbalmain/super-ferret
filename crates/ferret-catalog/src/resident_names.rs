@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
-use std::sync::OnceLock;
 
 use intpack::{bits, pfor128};
 
@@ -111,7 +110,6 @@ pub struct ResidentNames {
     postings: PackedNameLists,
     distinct: u32,
     rows: u32,
-    legacy: OnceLock<Legacy>,
     build_time: std::time::Duration,
 }
 
@@ -391,11 +389,6 @@ enum Packed {
     Keys(Keys),
 }
 
-struct Legacy {
-    heap: Vec<u8>,
-    offsets: Vec<usize>,
-}
-
 impl ResidentNames {
     pub(crate) fn build(names: NameReader<'_>, rows: u32) -> Self {
         Self::build_with(names, rows, Self::threads(rows))
@@ -475,7 +468,6 @@ impl ResidentNames {
             postings,
             distinct: distinct as u32,
             rows,
-            legacy: OnceLock::new(),
             build_time: started.elapsed(),
         }
     }
@@ -484,13 +476,6 @@ impl ResidentNames {
     pub fn build_time(&self) -> std::time::Duration {
         self.build_time
     }
-    /// Extra storage only if a caller explicitly requested the legacy heap API.
-    pub fn raw_scan_bytes(&self) -> usize {
-        self.legacy.get().map_or(0, |legacy| {
-            legacy.heap.len() + legacy.offsets.len() * std::mem::size_of::<usize>()
-        })
-    }
-
     pub fn distinct_count(&self) -> u32 {
         self.distinct
     }
@@ -520,31 +505,6 @@ impl ResidentNames {
     }
     pub fn bytes(&self) -> usize {
         self.distinct_names.bytes() + self.keys.bytes() + self.postings.bytes()
-    }
-    // Compatibility for explicitly requested raw-heap scans. Resident engine
-    // execution uses dictionary/posting APIs and never creates this copy.
-    fn legacy(&self) -> &Legacy {
-        self.legacy.get_or_init(|| {
-            let mut heap = Vec::new();
-            let mut offsets = Vec::with_capacity(self.rows as usize);
-            for row in 0..self.rows {
-                offsets.push(heap.len());
-                heap.extend_from_slice(self.name(NameId(row)));
-                heap.push(0);
-            }
-            Legacy { heap, offsets }
-        })
-    }
-    pub(crate) fn legacy_heap(&self) -> &[u8] {
-        &self.legacy().heap
-    }
-    pub(crate) fn legacy_start(&self, row: NameId) -> usize {
-        self.legacy().offsets[row.0 as usize]
-    }
-    pub(crate) fn legacy_at(&self, offset: usize) -> Option<NameId> {
-        let legacy = self.legacy();
-        (offset < legacy.heap.len())
-            .then(|| NameId(legacy.offsets.partition_point(|&start| start <= offset) as u32 - 1))
     }
 }
 
