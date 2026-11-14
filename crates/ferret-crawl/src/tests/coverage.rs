@@ -969,3 +969,93 @@ fn directory_eacces_collapses_failed_reinclusion_to_the_full_checkpoint_boundary
         assert_eq!(listings(&session.view()), expected(&tmp, &before, &[], &[]));
     }
 }
+/// Regression: a protected directory with separate search suppression used to
+/// make full checkpoint replay refuse the crawl instead of retaining its rows.
+#[test]
+fn checkpoint_replay_retains_independently_suppressed_old_directories() {
+    use ferret_catalog::log::{ChangeSet, Record};
+    for (workers, compact_first) in [(1, false), (4, true)] {
+        let tmp = Tmp::new(&format!("checkpoint-independent-suppression-{workers}"));
+        tmp.write("dir/old", b"retained bytes");
+        tmp.write("outside", b"old outside");
+        let roots = [tmp.tree()];
+        let opts = IndexOptions {
+            workers,
+            ..options()
+        };
+        index(&tmp.cat(), &roots, Refresh::All, &opts).unwrap();
+        let mut session = super::log_session(&tmp.cat()).unwrap();
+        let view = session.view();
+        let dir = directory(&view, &tmp.tree(), b"dir");
+        let changes = ChangeSet {
+            counters: [view.next_inode().0, view.next_name().0, view.next_doc().0],
+            counts: [
+                view.inode_count(),
+                view.name_count(),
+                view.dir_count(),
+                view.doc_count(),
+            ],
+            records: vec![Record::DirPut {
+                id: dir.0,
+                name: view.dir_name(dir).map(|id| id.0),
+                entries: None,
+                flags: 2 | 8,
+                retained_at: Some(view.generation().sequence),
+            }],
+        };
+        session.commit(&changes, opts.sniffer).unwrap();
+        if compact_first {
+            session.compact().unwrap();
+        }
+        let before = session.view();
+        let dir = directory(&before, &tmp.tree(), b"dir");
+        assert!(!before.is_traversed(dir));
+        assert!(before.is_search_suppressed(dir));
+        session.set_input_limits(ferret_catalog::InputLimits {
+            records: 0,
+            owned_bytes: 0,
+        });
+        tmp.write("dir/old", b"unobserved edit");
+        tmp.write("outside", b"fresh outside");
+        let hook = Hook::set(&tmp.tree(), |point, path| {
+            (point == IoPoint::Directory && path == Path::new("dir"))
+                .then(|| (IoOp::List, std::io::Error::from_raw_os_error(5)))
+        });
+        let report = recrawl(&mut session, &roots, Refresh::All, &opts).unwrap();
+        assert!(report.input_fallback);
+        assert_eq!(report.coverage_faults.len(), 1);
+        assert_eq!(report.protected_scopes, 1);
+        let after = session.view();
+        assert_ne!(
+            before.generation().checkpoint,
+            after.generation().checkpoint
+        );
+        for catalog in [&after, &open(&tmp.cat())] {
+            let dir = directory(catalog, &tmp.tree(), b"dir");
+            assert!(!catalog.is_traversed(dir));
+            assert!(catalog.is_search_suppressed(dir));
+            assert_eq!(
+                catalog.retained_at(dir),
+                before.retained_at(directory(&before, &tmp.tree(), b"dir"))
+            );
+            assert_eq!(catalog.entry_count(dir), None);
+            assert_eq!(catalog.children(dir).count(), 1);
+            let old = catalog.name(catalog.lookup(dir, b"old").unwrap()).child;
+            let before_dir = directory(&before, &tmp.tree(), b"dir");
+            let before_old = before
+                .name(before.lookup(before_dir, b"old").unwrap())
+                .child;
+            assert_eq!(catalog.doc(old), before.doc(before_old));
+            assert_eq!(catalog.inode(old), before.inode(before_old));
+        }
+        drop(hook);
+        // The healthy sibling must still use the fresh walk's observation.
+        let root = directory(&after, &tmp.tree(), b"");
+        let outside = after.name(after.lookup(root, b"outside").unwrap()).child;
+        let before_root = directory(&before, &tmp.tree(), b"");
+        let before_outside = before
+            .name(before.lookup(before_root, b"outside").unwrap())
+            .child;
+        assert_ne!(after.doc(outside), before.doc(before_outside));
+    }
+}

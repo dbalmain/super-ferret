@@ -227,17 +227,13 @@ fn copy_subtree(
     revealed: bool,
     markers: &BTreeSet<u32>,
 ) -> Option<()> {
-    // The legacy full builder cannot express an independently suppressed old
-    // directory. Refuse that rare protected case instead of changing D29.
-    if old.is_traversed(id) != old.is_search_suppressed(id) {
-        return None;
-    }
     let stat = old.inode(id).stat;
     let token = match parent {
         None => batch.root(name, stat),
         Some(p) if old.is_traversed(id) => batch.revealing(revealed).traversed_dir(p, name, stat),
         Some(p) => batch.revealing(revealed).dir(p, name, stat),
     };
+    batch.search_suppressed(token, old.is_search_suppressed(id));
     if markers.contains(&id.0) {
         if let Some(seq) = retained_sequence(old, id) {
             batch.retained_at(token, Some(seq));

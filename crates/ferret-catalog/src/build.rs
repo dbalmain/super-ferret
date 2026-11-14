@@ -205,9 +205,6 @@ pub(crate) struct Plan {
     specials: Vec<(u32, u32)>,
     /// (dir InoId, offset in strings, common id, kind), sorted by dir.
     work_trees: Vec<(u32, u32, (u64, u64), u8)>,
-    /// The NameIds a repository ignore file's `!` line reveals (D127),
-    /// rising.
-    revealed: Vec<u32>,
     /// (hash as big-endian halves, DocId), sorted by id.
     docs: Vec<((u64, u64), u32)>,
 }
@@ -335,7 +332,6 @@ pub(crate) fn plan(
         specials: Vec::new(),
         work_trees: Vec::new(),
         docs: Vec::new(),
-        revealed: Vec::new(),
     };
     number_roots(&mut plan, roots)?;
 

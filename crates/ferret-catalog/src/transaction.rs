@@ -308,6 +308,7 @@ impl Transaction {
         let token = batch.root(path, old.inode(root).stat);
         let mut queue = vec![(root, token)];
         while let Some((dir, token)) = queue.pop() {
+            batch.search_suppressed(token, old.is_search_suppressed(dir));
             batch.retained_at(token, old.retained_at(dir));
             if let Some(count) = old.entry_count(dir) {
                 batch.entry_count(token, count);

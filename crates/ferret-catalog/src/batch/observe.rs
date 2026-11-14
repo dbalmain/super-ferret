@@ -13,6 +13,8 @@ pub struct DirectoryObservation<'a> {
     pub name: &'a [u8],
     pub stat: &'a Stat,
     pub traversed: bool,
+    /// Search visibility, independent of the structural traversed flag.
+    pub search_suppressed: bool,
     /// A repository ignore file's `!` line reveals this hidden name (D127).
     pub revealed: bool,
     pub retained_at: Option<u64>,
@@ -46,6 +48,7 @@ impl Batch {
                 name: dir.name.of(&self.names),
                 stat: &self.dir_stats[i],
                 traversed: dir.traversed,
+                search_suppressed: dir.search_suppressed,
                 revealed: dir.revealed,
                 retained_at: dir.retained_at,
             })

@@ -67,7 +67,7 @@ impl Source for Plan {
                 entries: known(self.entry_count[dir as usize]),
                 retained_at: row.retained_at,
                 traversed: row.traversed,
-                suppressed: row.traversed,
+                suppressed: row.search_suppressed,
             }
         })
     }

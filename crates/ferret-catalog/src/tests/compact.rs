@@ -544,3 +544,47 @@ fn compaction_keeps_revealed_names_through_renumbering() {
     assert_eq!(revealed(&new), expected, "compacted");
     assert_eq!(revealed(&reopen(&s.path)), expected, "reopened");
 }
+/// Both bit planes must survive the builder, compactor and kept-root replay,
+/// including separate padding when the directory count is not byte-aligned.
+#[test]
+fn independent_directory_planes_match_through_build_compact_and_keep() {
+    let s = Scratch::new("writer-independent-planes");
+    commit(&s.path, |txn| {
+        let mut b = txn.batch();
+        let root = b.root(b"/root", dir_stat(1));
+        for n in 0..18 {
+            let name = format!("dir-{n:02}");
+            let dir = if n % 2 == 0 {
+                b.traversed_dir(root, name.as_bytes(), dir_stat(n + 2))
+            } else {
+                b.dir(root, name.as_bytes(), dir_stat(n + 2))
+            };
+            b.search_suppressed(dir, n % 3 == 0);
+            b.file(dir, b"child", file_stat(n + 100), Content::Hashed(hash(1)));
+        }
+        txn.add(b);
+    });
+    let built = fs::read(snapshot(&s.path)).unwrap();
+    let view = reopen(&s.path);
+    let path = s.path.join("planes.catalog");
+    let out = fs::OpenOptions::new()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    crate::compact::write(&view, &out, view.generation()).unwrap();
+    assert_eq!(built, fs::read(path).unwrap());
+    let mut txn = crate::Transaction::begin(&s.path, SNIFFER).unwrap();
+    txn.keep(b"/root").unwrap();
+    let kept = txn.commit().unwrap();
+    kept.load_all().unwrap();
+    for catalog in [&view, &kept] {
+        for n in 0..18 {
+            let dir = at(catalog, &format!("/root/dir-{n:02}"));
+            assert_eq!(catalog.is_traversed(dir), n % 2 == 0);
+            assert_eq!(catalog.is_search_suppressed(dir), n % 3 == 0);
+            assert_eq!(catalog.children(dir).count(), 1);
+        }
+    }
+}

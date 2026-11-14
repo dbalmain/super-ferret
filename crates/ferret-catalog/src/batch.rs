@@ -180,6 +180,7 @@ pub(crate) struct DirEntry {
     pub(crate) parent: Option<DirToken>,
     pub(crate) name: Span,
     pub(crate) traversed: bool,
+    pub(crate) search_suppressed: bool,
     /// A repository ignore file's `!` line reveals this hidden name (D127).
     pub(crate) revealed: bool,
     pub(crate) retained_at: Option<u64>,
@@ -521,6 +522,15 @@ impl Batch {
         self.dirs[dir.index as usize].retained_at = sequence;
     }
 
+    /// Overrides a directory's search visibility independently of structural
+    /// traversal. Plain directory methods default this to the traversed flag;
+    /// retained checkpoints can carry the two planes separately. The token
+    /// must belong to this batch.
+    pub fn search_suppressed(&mut self, dir: DirToken, suppressed: bool) {
+        assert_eq!(dir.batch, self.id, "directory belongs to another batch");
+        self.dirs[dir.index as usize].search_suppressed = suppressed;
+    }
+
     /// A symlink's target, for file `index`.
     pub(crate) fn target(&self, index: usize) -> Option<&[u8]> {
         let at = self
@@ -594,6 +604,7 @@ impl Batch {
             parent,
             name,
             traversed,
+            search_suppressed: traversed,
             revealed,
             retained_at: None,
         });

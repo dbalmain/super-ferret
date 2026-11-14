@@ -167,6 +167,7 @@ fn replay_directories(
                 .revealing(d.revealed)
                 .dir(*mapped.get(&parent)?, d.name, *d.stat),
         };
+        batch.search_suppressed(next, d.search_suppressed);
         mapped.insert(token, next);
         if !denied.contains(&token) {
             if let Some(&count) = counts.get(&token) {

@@ -168,12 +168,6 @@ pub(super) fn number_names(
                 .checked_add(name.len() + 1)
                 .filter(|&end| end <= heap_limit())
                 .ok_or(BuildError::TooLarge)?;
-            // A directory without a visible descendant becomes an ignored
-            // marker, which is never revealed.
-            if plan.revealed(batches, entry) && (entry as usize >= dirs || visible[entry as usize])
-            {
-                plan.revealed.push(name_id as u32);
-            }
             let entry = entry as usize;
             if entry < dirs {
                 if visible[entry] {

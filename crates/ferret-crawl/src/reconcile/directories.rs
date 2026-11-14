@@ -320,11 +320,13 @@ impl Final<'_> {
             0
         } else {
             4
-        } | if d.observation.traversed { 3 } else { 0 };
+        } | u32::from(d.observation.traversed)
+            | (u32::from(d.observation.search_suppressed) << 1);
         let unchanged = self.old.is_live_inode(InoId(id))
             && self.old.dir_name(InoId(id)).map(|n| n.0) == name
             && self.old.entry_count(InoId(id)) == entries
             && self.old.is_traversed(InoId(id)) == d.observation.traversed
+            && self.old.is_search_suppressed(InoId(id)) == d.observation.search_suppressed
             && self.old.retained_at(InoId(id)) == retained_at;
         (!unchanged).then_some(Record::DirPut {
             id,
@@ -345,7 +347,8 @@ impl Final<'_> {
                 name: self.old.dir_name(dir).map(|n| n.0),
                 entries: None,
                 flags: if retained.is_some() { 8 } else { 0 }
-                    | if self.old.is_traversed(dir) { 3 } else { 0 },
+                    | u32::from(self.old.is_traversed(dir))
+                    | (u32::from(self.old.is_search_suppressed(dir)) << 1),
                 retained_at: retained,
             }
         })
