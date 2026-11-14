@@ -6,6 +6,9 @@
 // does not reach them, and a panic is the right failure here.
 #![allow(clippy::unwrap_used)]
 
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::os::unix::ffi::OsStrExt;
@@ -1423,7 +1426,7 @@ fn ignored_names_and_special_files_survive_index_search_and_stats() {
             .unwrap()
             .success()
     );
-    let _socket = std::os::unix::net::UnixListener::bind(env.at("socket")).unwrap();
+    let _socket = fixture::bind_socket(env.at("socket")).unwrap();
     let indexed = env.run(&[os("index"), env.tree().as_os_str()]);
     assert_eq!(code(&indexed), 0, "{}", stderr(&indexed));
     let output = env.run(&[os("search"), os("*")]);

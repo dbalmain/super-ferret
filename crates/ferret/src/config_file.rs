@@ -112,6 +112,7 @@ pub(crate) fn not_regular() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::fd::AsRawFd;
     use std::os::unix::net::UnixListener;
     use std::path::PathBuf;
     use std::process::Command;
@@ -152,7 +153,9 @@ mod tests {
         fs::write(dir.join("file"), "rules\n").unwrap();
         mkfifo(&dir.join("fifo"));
         fs::create_dir(dir.join("dir")).unwrap();
-        let _listener = UnixListener::bind(dir.join("socket")).unwrap();
+        let directory = fs::File::open(&dir).unwrap();
+        let address = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+        let _listener = UnixListener::bind(address.join("socket")).unwrap();
         for name in ["file", "fifo", "dir", "socket"] {
             std::os::unix::fs::symlink(name, dir.join(format!("{name}-link"))).unwrap();
         }

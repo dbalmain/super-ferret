@@ -2,6 +2,9 @@
 //! user's index, daemon, policies or log destinations.
 #![allow(clippy::unwrap_used)]
 
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -758,8 +761,6 @@ fn local_rebuild_starts_the_resident_unless_disabled() {
 #[cfg(debug_assertions)]
 fn interrupted_daemon_rebuild_names_the_resuming_command() {
     use std::io::{BufRead, Read, Write};
-    use std::os::fd::AsRawFd;
-    use std::os::unix::net::UnixStream;
 
     let fixture = Fixture::new("rebuild-interrupted");
     for doc in 0..20 {
@@ -797,10 +798,7 @@ fn interrupted_daemon_rebuild_names_the_resuming_command() {
         .map(|entry| entry.unwrap().path())
         .find(|path| path.extension().is_some_and(|ext| ext == "sock"))
         .unwrap();
-    let directory = fs::File::open(socket.parent().unwrap()).unwrap();
-    let address = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()))
-        .join(socket.file_name().unwrap());
-    let mut socket = std::io::BufReader::new(UnixStream::connect(address).unwrap());
+    let mut socket = std::io::BufReader::new(fixture::connect_socket(socket).unwrap());
     socket
         .get_ref()
         .set_read_timeout(Some(Duration::from_secs(10)))

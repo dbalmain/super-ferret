@@ -2154,9 +2154,8 @@ fn files_hidden_ancestors_globs_and_opaque_starts_compose() {
 
 #[test]
 fn files_explicit_operands_need_no_index_and_never_open_streams() {
-    use std::os::unix::net::UnixListener;
     let fixture = Fixture::new("files-direct");
-    let _listener = UnixListener::bind(fixture.tree().join("socket")).unwrap();
+    let _listener = fixture::bind_socket(fixture.tree().join("socket")).unwrap();
     fs::remove_dir_all(fixture.base.join("index")).unwrap();
     for args in [
         vec!["--files", "one.rs"],
@@ -3732,8 +3731,7 @@ fn m6_live_policy_faults_never_establish_zero_or_no_match() {
     let fixture = Fixture::new("live-policy-faults");
     // A socket cannot be opened as a policy file. A dangling scoped ignore
     // symlink is absent under crawl's rules, rather than an input fault.
-    let _socket =
-        std::os::unix::net::UnixListener::bind(fixture.tree().join(".ferretignore")).unwrap();
+    let _socket = fixture::bind_socket(fixture.tree().join(".ferretignore")).unwrap();
     for flags in [
         vec!["-c", "--include-zero"],
         vec!["--files-without-match"],

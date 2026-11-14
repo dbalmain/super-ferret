@@ -34,8 +34,9 @@ struct Tree {
 }
 impl Tree {
     fn new() -> Self {
-        // Leave room for the socket name under a worktree-local TMPDIR.
-        let base = fixture::reserve("fd");
+        Self::at(fixture::reserve("fd"))
+    }
+    fn at(base: PathBuf) -> Self {
         fs::create_dir_all(base.join("src/nested")).unwrap();
         fs::create_dir_all(base.join("home/runtime")).unwrap();
         fs::set_permissions(base.join("home/runtime"), fs::Permissions::from_mode(0o700)).unwrap();
@@ -207,7 +208,7 @@ impl Tree {
             children[0].wait().unwrap();
         }
         fs::remove_file(&socket).unwrap();
-        let listener = UnixListener::bind(&socket).unwrap();
+        let listener = fixture::bind_socket(&socket).unwrap();
         fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
         listener.set_nonblocking(true).unwrap();
         (listener, hello, socket)
@@ -647,7 +648,7 @@ fn stale_socket_is_replaced_and_index_identities_are_isolated() {
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
     let metadata = fs::metadata(tree.base.join("index")).unwrap();
     let stale = directory.join(format!("{:x}-{:x}.sock", metadata.dev(), metadata.ino()));
-    drop(UnixListener::bind(&stale).unwrap());
+    drop(fixture::bind_socket(&stale).unwrap());
     fs::set_permissions(&stale, fs::Permissions::from_mode(0o600)).unwrap();
     assert!(tree.run(&["search", "main"]).status.success());
     fs::create_dir(tree.base.join("other")).unwrap();
@@ -1443,7 +1444,7 @@ fn idle_cleanup_does_not_unlink_a_replacement_socket() {
         let _ = tree.connect();
     }
     fs::remove_file(&socket).unwrap();
-    let replacement = UnixListener::bind(&socket).unwrap();
+    let replacement = fixture::bind_socket(&socket).unwrap();
     let ino = fs::symlink_metadata(&socket).unwrap().ino();
     wait(|| {
         tree.children.lock().unwrap()[0]
@@ -2500,7 +2501,7 @@ fn grep_falls_back_when_a_peer_closes_before_hello_or_refuses_it() {
             fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
             let metadata = fs::metadata(tree.base.join("index")).unwrap();
             let socket = directory.join(format!("{:x}-{:x}.sock", metadata.dev(), metadata.ino()));
-            let listener = UnixListener::bind(&socket).unwrap();
+            let listener = fixture::bind_socket(&socket).unwrap();
             fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
             listener.set_nonblocking(true).unwrap();
             let peer = std::thread::spawn(move || {
@@ -4319,16 +4320,22 @@ fn find_local_dates_and_output_use_the_client_zone() {
 
 #[test]
 fn fixture_socket_connects_beyond_sun_path_limit() {
-    use std::os::fd::AsRawFd;
-
-    let base = fixture::reserve("long-socket");
-    let directory = base.join("d".repeat(120));
+    // Long TMPDIRs used to break both fake binds and daemon connections.
+    // A guard owns the outer directory even if setup or the query panics.
+    let scratch = fixture::Scratch::new("long-socket");
+    let directory = scratch.0.join("d".repeat(120));
     fs::create_dir(&directory).unwrap();
-    let handle = fs::File::open(&directory).unwrap();
-    let address = format!("/proc/self/fd/{}/test.sock", handle.as_raw_fd());
-    let listener = UnixListener::bind(address).unwrap();
-    let stream = fixture::connect_socket(directory.join("test.sock")).unwrap();
-    let (peer, _) = listener.accept().unwrap();
-    drop((stream, peer, listener, handle));
-    fs::remove_dir_all(base).unwrap();
+    let tree = Tree::at(directory.join("fixture"));
+    let mut command = fixture::command(DAEMON, &tree.base);
+    command.env("TMPDIR", &directory);
+    tree.start_command(&[], &tree.base, command);
+    assert!(tree.socket().as_os_str().len() > 108);
+    let output = tree
+        .command(&["find", "src", "-name", "main.rs", "-print"])
+        .env("TMPDIR", &directory)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"src/main.rs\n");
+    assert!(output.stderr.is_empty(), "{output:?}");
 }

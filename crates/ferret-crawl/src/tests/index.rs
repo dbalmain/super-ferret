@@ -1380,6 +1380,7 @@ fn a_kept_root_keeps_its_entry_and_link_counts() {
 #[test]
 fn ignored_names_opaque_directories_and_special_stats_round_trip() {
     use ferret_catalog::{Contents, Target};
+    use std::os::fd::AsRawFd;
     use std::os::unix::net::UnixListener;
 
     for workers in [1, 4] {
@@ -1398,8 +1399,10 @@ fn ignored_names_opaque_directories_and_special_stats_round_trip() {
         std::os::unix::fs::symlink("missing", tmp.at("link.ignored")).unwrap();
         super::mkfifo(&tmp.at("pipe.ignored"));
         super::mkfifo(&tmp.at("pipe"));
-        let _ignored_socket = UnixListener::bind(tmp.at("socket.ignored")).unwrap();
-        let _socket = UnixListener::bind(tmp.at("socket")).unwrap();
+        let directory = fs::File::open(tmp.tree()).unwrap();
+        let address = std::path::PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+        let _ignored_socket = UnixListener::bind(address.join("socket.ignored")).unwrap();
+        let _socket = UnixListener::bind(address.join("socket")).unwrap();
         tmp.write("unreadable/secret", b"never read");
         chmod(&tmp.at("unreadable"), 0o000);
         let report = run(&tmp, &[tmp.tree()], Refresh::All, workers);

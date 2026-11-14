@@ -1,14 +1,11 @@
 //! Scratch roots, isolated command environments and daemon lifecycle
 //! primitives.
 
-// Each integration binary uses a different subset of this shared fixture.
-#![allow(dead_code)]
-
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,10 +17,12 @@ use std::time::Duration;
 /// builds sharing the cores) is slow, never failed. A real hang still fails,
 /// just later. Latency claims keep their own tight bounds next to the
 /// assertion they make.
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
 pub const HANG: Duration = Duration::from_secs(60);
 
 /// [`HANG`] in milliseconds, for product deadlines a fixture sets through the
 /// environment (`FERRET_DAEMON_STARTUP_MS`).
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
 pub fn hang_ms() -> String {
     HANG.as_millis().to_string()
 }
@@ -35,6 +34,7 @@ const LOCK_DIAG: &str = "lock-refusals.log";
 /// What every refused catalog lock under `base` saw at the moment of refusal:
 /// the holders in `/proc/locks` and every process with the lock file open.
 /// Empty when nothing was refused.
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
 pub fn lock_refusals(base: &Path) -> String {
     std::fs::read_to_string(base.join(LOCK_DIAG)).unwrap_or_default()
 }
@@ -47,6 +47,7 @@ pub fn lock_refusals(base: &Path) -> String {
 /// for its catalog lock. `create_dir` also skips a leftover from an earlier
 /// process that had this id. The number is fixed-width so that no base is a
 /// prefix of another: fixtures find their daemons by the base in argv.
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
 pub fn reserve(prefix: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     loop {
@@ -63,6 +64,7 @@ pub fn reserve(prefix: &str) -> PathBuf {
     }
 }
 
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
 pub fn command(binary: impl AsRef<OsStr>, base: &Path) -> Command {
     let mut command = Command::new(binary);
     isolate(&mut command, base);
@@ -72,6 +74,7 @@ pub fn command(binary: impl AsRef<OsStr>, base: &Path) -> Command {
 /// Runs `binary` under `timeout(1)`. The process bound is twice [`HANG`], so a
 /// deadline inside the command (a client waiting [`HANG`] for its daemon)
 /// reports first, with its own message, rather than as exit 124.
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
 pub fn bounded_command(binary: impl AsRef<OsStr>, base: &Path) -> Command {
     let mut command = command("timeout", base);
     command.arg(format!("{}s", 2 * HANG.as_secs())).arg(binary);
@@ -134,6 +137,7 @@ fn isolate(command: &mut Command, base: &Path) {
 }
 
 /// Set the home and XDG directories without changing locale or other policy.
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
 pub fn xdg<'a>(command: &'a mut Command, base: &Path) -> &'a mut Command {
     let home = base.join("home");
     command
@@ -146,8 +150,20 @@ pub fn xdg<'a>(command: &'a mut Command, base: &Path) -> &'a mut Command {
 
 /// Connect through a directory handle so long TMPDIRs fit `sockaddr_un`.
 /// Changing the process working directory would race parallel test threads.
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
 pub fn connect_socket(path: impl AsRef<Path>) -> io::Result<UnixStream> {
-    let path = path.as_ref();
+    let (_directory, address) = socket_address(path.as_ref())?;
+    UnixStream::connect(address)
+}
+
+/// Bind through a retained directory handle, including stale/fake sockets.
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
+pub fn bind_socket(path: impl AsRef<Path>) -> io::Result<UnixListener> {
+    let (_directory, address) = socket_address(path.as_ref())?;
+    UnixListener::bind(address)
+}
+
+fn socket_address(path: &Path) -> io::Result<(fs::File, PathBuf)> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("socket parent"))?;
@@ -155,10 +171,29 @@ pub fn connect_socket(path: impl AsRef<Path>) -> io::Result<UnixStream> {
         .file_name()
         .ok_or_else(|| io::Error::other("socket name"))?;
     let directory = fs::File::open(parent)?;
-    UnixStream::connect(Path::new(&format!("/proc/self/fd/{}", directory.as_raw_fd())).join(name))
+    let address = Path::new(&format!("/proc/self/fd/{}", directory.as_raw_fd())).join(name);
+    Ok((directory, address))
+}
+
+/// A scratch directory removed on ordinary return and unwinding alike.
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
+pub struct Scratch(pub PathBuf);
+
+#[allow(dead_code)] // Only the long-path regression needs this guard.
+impl Scratch {
+    pub fn new(prefix: &str) -> Self {
+        Self(reserve(prefix))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Spawn an isolated daemon command; its caller owns readiness and cleanup.
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
 pub fn spawn_daemon(mut command: Command, base: &Path, extra: &[(&str, &str)]) -> Child {
     command
         .env_remove("FERRET_NO_DAEMON")
@@ -180,6 +215,7 @@ pub fn spawn_daemon(mut command: Command, base: &Path, extra: &[(&str, &str)]) -
 }
 
 /// Read a complete protocol line; EOF is a fixture failure.
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
 pub fn line(reader: &mut BufReader<UnixStream>) -> String {
     let mut line = String::new();
     assert_ne!(
@@ -193,6 +229,7 @@ pub fn line(reader: &mut BufReader<UnixStream>) -> String {
 }
 
 /// Wait through loading hellos until the daemon advertises its ready state.
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
 pub fn ready(stream: UnixStream) -> (BufReader<UnixStream>, String) {
     stream
         .set_read_timeout(Some(HANG))

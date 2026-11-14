@@ -173,19 +173,20 @@ and sparse-stats tests retain their coverage with v6 fixtures.
 near-identical functions, each building a fixture, running one command and
 comparing output.
 
-**Targets, in order** (lines measured):
+**Targets, in order** (at `cb5be68a`; explicit test definitions, excluding
+macro expansions, for every row):
 
 | File                                         | Lines | Tests |
 | -------------------------------------------- | ----- | ----- |
-| `crates/ferret/tests/grep.rs`                | 7,235 | 731   |
-| `crates/ferret/tests/daemon.rs`              | 4,352 | 89    |
+| `crates/ferret/tests/grep.rs`                | 7,235 | 161   |
+| `crates/ferret/tests/daemon.rs`              | 4,352 | 82    |
 | `crates/ferret/tests/cli.rs`                 | 2,827 | 63    |
-| `crates/ferret-index/src/store/tests.rs`     | 2,683 |       |
+| `crates/ferret-index/src/store/tests.rs`     | 2,683 | 61    |
 | `crates/ferret/tests/watch.rs`               | 2,365 | 54    |
-| `crates/ferret-crawl/src/tests/` (directory) | 9,243 |       |
-| `crates/ferret-catalog/src/tests/decode.rs`  | 1,527 |       |
-| `crates/ferret-verify/src/trigram/tests.rs`  | 1,501 |       |
-| `crates/ferret/src/grep/groups/tests.rs`     | 1,408 |       |
+| `crates/ferret-crawl/src/tests/` (directory) | 9,243 | 192   |
+| `crates/ferret-catalog/src/tests/decode.rs`  | 1,527 | 31    |
+| `crates/ferret-verify/src/trigram/tests.rs`  | 1,501 | 29    |
+| `crates/ferret/src/grep/groups/tests.rs`     | 1,408 | 25    |
 
 Also merge the three milestone-named find files (`find_m2a.rs`, `find_m5c.rs`,
 `find_review.rs`, 1,839 lines together) into one file named for what it tests,
@@ -219,10 +220,13 @@ One `#[test]` per table, and the failure message names the row.
 **Slice 1 progress (2026-11-15, base `cb5be68a`).** Shared scratch allocation,
 XDG setup, daemon spawning and readiness reads now live in the existing
 `tests/support/fixture.rs`. Daemon and watcher test clients connect through
-an open socket-directory handle, avoiding the Unix socket pathname limit;
-a regression test covers a directory longer than 108 bytes. Product code
-is unchanged. The original grep and daemon collected counts at this base
-are 731 and 89; the target table above records those corrected measurements.
+an open socket-directory handle. Round 1 completes the initial partial fix
+by anchoring test listener binds too, including the unit-test socket sites.
+The long-path regression now starts a real daemon and queries it; a drop
+guard removes its scratch directory on failure. Product behavior is unchanged. The original grep and daemon collected counts at this base
+are 731 and 89; these collected counts include generated and support tests.
+The table above consistently counts explicit definitions in each named file
+or directory, excluding macro-generated tests.
 Grep has 161 direct tests plus 570 macro-generated tests; daemon has 82
 direct tests plus seven in shared protocol support.
 The shared-fixture step preserves existing scenarios and adds one socket
