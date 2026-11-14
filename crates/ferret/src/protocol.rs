@@ -130,7 +130,7 @@ pub(crate) enum Op {
 }
 
 impl Op {
-    fn from_name(name: &str) -> Option<Self> {
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
         match name {
             "search" => Some(Op::Search),
             "find" => Some(Op::Find),
