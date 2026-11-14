@@ -74,7 +74,6 @@ pub(crate) fn run(dir: &Path, index_dir: &Path) -> crate::Result<()> {
     let content = Content {
         pinned: &pinned,
         docs: &docs,
-        bound: None,
     };
 
     println!("heuristic estimate: every figure below is a census, not a bound (S3.md)");
@@ -114,7 +113,7 @@ pub(crate) fn run(dir: &Path, index_dir: &Path) -> crate::Result<()> {
             &catalog,
             &names,
             &content,
-            &mut |name, request| {
+            ferret_query::Readers::One(&mut |name, request| {
                 if matches!(
                     request,
                     ferret_query::ReadRequest::Bytes(..) | ferret_query::ReadRequest::Stream(..)
@@ -125,8 +124,11 @@ pub(crate) fn run(dir: &Path, index_dir: &Path) -> crate::Result<()> {
                     candidates.push(name);
                 }
                 None
+            }),
+            &ferret_query::RunOptions {
+                uncovered_limit: None,
+                ..Default::default()
             },
-            None,
             |_| ControlFlow::Continue(()),
         )?;
 

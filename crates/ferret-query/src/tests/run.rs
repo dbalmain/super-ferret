@@ -134,7 +134,7 @@ fn a_row_carries_the_inode_it_names() {
     catalog.load(&Section::INODE).unwrap();
     let mut rows = Vec::new();
     query
-        .run(&catalog, |row| {
+        .run(&catalog, None, &Default::default(), |row| {
             rows.push((row.path.to_vec(), row.kind, catalog.inode(row.inode)));
             ControlFlow::Continue(())
         })
@@ -292,7 +292,7 @@ fn early_break_stops_the_run() {
     let query = Query::parse("ext:rs", now()).unwrap();
     let mut seen = Vec::new();
     let stats = query
-        .run(&catalog, |row| {
+        .run(&catalog, None, &Default::default(), |row| {
             seen.push(row.path.to_vec());
             if seen.len() == 2 {
                 ControlFlow::Break(())
@@ -348,7 +348,7 @@ fn every_row_carries_its_own_inode() {
     catalog.load(&[Section::Size]).unwrap();
     let mut sizes = Vec::new();
     query
-        .run(&catalog, |row| {
+        .run(&catalog, None, &Default::default(), |row| {
             sizes.push(catalog.size(row.inode));
             ControlFlow::Continue(())
         })

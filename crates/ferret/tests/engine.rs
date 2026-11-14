@@ -751,7 +751,7 @@ fn assert_projection(pin: &QuerySession, tree: &Tree) {
         })
         .unwrap();
         query
-            .run(&disk, |row| {
+            .run(&disk, None, &Default::default(), |row| {
                 expected.push(row.path.to_vec());
                 ControlFlow::Continue(())
             })
@@ -873,7 +873,7 @@ fn generated_create_move_hardlink_ignore_retention_and_epoch_name_sequences_matc
             let mut expected = Vec::new();
             let mut actual = Vec::new();
             query
-                .run(&fresh, |row| {
+                .run(&fresh, None, &Default::default(), |row| {
                     expected.push(row.path.to_vec());
                     ControlFlow::Continue(())
                 })
@@ -1077,10 +1077,15 @@ fn an_independent_catalog_incarnation_cannot_reuse_another_name_term_base() {
     let query = Query::parse("name-term:receipt", SystemTime::now()).unwrap();
     let mut rows = Vec::new();
     query
-        .run_indexed(current.catalog(), &adopted, None, |row| {
-            rows.push(row.path.to_vec());
-            ControlFlow::Continue(())
-        })
+        .run(
+            current.catalog(),
+            Some(&adopted),
+            &Default::default(),
+            |row| {
+                rows.push(row.path.to_vec());
+                ControlFlow::Continue(())
+            },
+        )
         .unwrap();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].ends_with(b"unrelatedReceipt.txt"));

@@ -34,8 +34,8 @@ use ferret_verify::MatchStats;
 use crate::content::ReadAtom;
 use crate::expr::{Node, Test, Truth};
 use crate::query::{Cmp, MetaTest, Query};
-use crate::verify::{Probed, Readers, Workers};
-use crate::{NameIndex, Row, RunError, Stats};
+use crate::verify::{Probed, Readers};
+use crate::{NameIndex, Row, RunError, RunOptions, Stats};
 
 mod doc_names;
 mod explain;
@@ -88,9 +88,6 @@ pub struct Content<'a> {
     pub pinned: &'a Pinned<'a>,
     /// The catalog view's DocId → names inverse.
     pub docs: &'a DocNames,
-    /// The most uncovered documents to verify. `None` permits any number
-    /// and overrides the quarter-of-live Maybe refusal (`--scan`).
-    pub bound: Option<u32>,
 }
 
 /// Which side gave a content query its candidates.
@@ -186,59 +183,22 @@ impl ContentReport {
 }
 
 impl Query {
-    /// Runs a query with content atoms; see the module doc. Rows come in
-    /// name order. A query without content atoms runs as
-    /// [`Query::run_indexed_until`] does. Maybe documents are read on the
-    /// calling thread, through `read`.
+    /// Runs with a pinned content view and checked readers. Rows arrive in
+    /// name order, as with `run`. A single reader verifies on the caller;
+    /// a factory uses `options.threads` workers. For unchanged inputs and
+    /// without cancellation, either gives the same rows, order, break point
+    /// and counts, apart from times and thread count. Workers may read ahead
+    /// of callbacks; callbacks that affect later reads need one thread.
     pub fn run_content(
         &self,
         catalog: &Catalog,
         index: &NameIndex,
         content: &Content<'_>,
-        read: &mut Reader<'_>,
-        cancelled: Option<&AtomicBool>,
-        emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
-    ) -> Result<Stats, RunError> {
-        self.content_or_cancelled(catalog, index, content, Readers::One(read), cancelled, emit)
-    }
-
-    /// [`Query::run_content`], reading and matching Maybe documents on
-    /// `workers`. For files that do not change during the run, and without
-    /// cancellation, rows, their order, where a `Break` stops, and every
-    /// count in the report are as [`Query::run_content`] gives them; only
-    /// the report's times and thread count differ. A document may be read
-    /// before the callbacks for earlier rows run, so a callback whose
-    /// effects later reads must see needs one thread (see `verify.rs`).
-    /// One thread verifies on the calling thread.
-    pub fn run_content_parallel(
-        &self,
-        catalog: &Catalog,
-        index: &NameIndex,
-        content: &Content<'_>,
-        workers: Workers<'_, '_>,
-        cancelled: Option<&AtomicBool>,
-        emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
-    ) -> Result<Stats, RunError> {
-        self.content_or_cancelled(
-            catalog,
-            index,
-            content,
-            Readers::Pool(workers),
-            cancelled,
-            emit,
-        )
-    }
-
-    fn content_or_cancelled(
-        &self,
-        catalog: &Catalog,
-        index: &NameIndex,
-        content: &Content<'_>,
         readers: Readers<'_, '_>,
-        cancelled: Option<&AtomicBool>,
+        options: &RunOptions<'_>,
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<Stats, RunError> {
-        match self.content_until(catalog, index, content, readers, cancelled, emit) {
+        match self.content_until(catalog, index, content, readers, options, emit) {
             Err(RunError::Index(ferret_index::ReadError::Cancelled)) => Ok(Stats::default()),
             result => result,
         }
@@ -250,26 +210,30 @@ impl Query {
         index: &NameIndex,
         content: &Content<'_>,
         readers: Readers<'_, '_>,
-        cancelled: Option<&AtomicBool>,
+        options: &RunOptions<'_>,
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<Stats, RunError> {
+        let cancelled = options.cancelled;
         let stopped = || cancelled.is_some_and(|flag| flag.load(Ordering::Acquire));
         let mut advance = Advance::new(&stopped);
         checked(&stopped)?;
         if !self.has_content() {
-            return self.run_indexed_until(catalog, index, None, cancelled, emit);
+            return self.run(catalog, Some(index), options, emit);
         }
         let pinned = content.pinned;
         let live = pinned.live().len();
         let uncovered = pinned.uncovered().len();
-        if content.bound.is_some_and(|bound| uncovered > bound) {
+        if options
+            .uncovered_limit
+            .is_some_and(|bound| uncovered > bound)
+        {
             return Err(RunError::IndexIncomplete { uncovered, live });
         }
         let atoms = self.estimate_atoms(pinned, &stopped)?;
 
         let plan = self.plan_from_estimates(catalog, index, pinned, &atoms, &stopped)?;
         let bounds = plan.root;
-        if content.bound.is_some() && bounds.maybe > u64::from(live) / 4 {
+        if options.uncovered_limit.is_some() && bounds.maybe > u64::from(live) / 4 {
             return Err(RunError::ScanRequired {
                 maybe: bounds.maybe,
                 live,
@@ -340,7 +304,7 @@ impl Query {
             table: &table,
             width,
         };
-        let (mut stats, tally) = self.verify_rows(catalog, &probed, readers, cancelled, emit)?;
+        let (mut stats, tally) = self.verify_rows(catalog, &probed, readers, options, emit)?;
         report.count(tally);
         stats.content = Some(report);
         Ok(stats)

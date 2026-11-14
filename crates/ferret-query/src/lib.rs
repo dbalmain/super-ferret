@@ -19,7 +19,7 @@
 //! - `plan`: [`Query::run_content`], the content planner: driver choice,
 //!   `DocId` → rows ([`DocNames`]).
 //! - `verify`: settling Maybe rows by reading their documents, on the calling
-//!   thread or a bounded pool, in name order ([`Query::run_content_parallel`]).
+//!   thread or a bounded pool, in name order ([`Query::run_content`]).
 //!
 //! # Grammar
 //!
@@ -132,9 +132,9 @@ pub use plan::{
 };
 pub use query::{GREP_PREFIX, ParseError, Query, Strategy};
 pub use read::{CheckedReader, ReadFault, ReadOperation, ReadOutcome, retry_read};
-pub use run::{Row, RunError, Stats};
+pub use run::{Row, RunError, RunOptions, Stats};
 pub use threads::{Shortfall, reserve_descriptor_table};
-pub use verify::{Fork, KEPT_BUFFER, Workers};
+pub use verify::{Fork, KEPT_BUFFER, Readers};
 
 /// Shared bounded scheduling for completed grep file groups.
 pub use completion::{

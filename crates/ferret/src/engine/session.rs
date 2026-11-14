@@ -108,11 +108,14 @@ impl QuerySession {
             return Ok(Stats::default());
         }
         if !query.has_content() {
-            return query.run_indexed_until(
+            return query.run(
                 &self.catalog,
-                self.name_index(),
-                options.scope,
-                options.cancelled,
+                Some(self.name_index()),
+                &ferret_query::RunOptions {
+                    scope: options.scope,
+                    cancelled: options.cancelled,
+                    ..Default::default()
+                },
                 emit,
             );
         }
@@ -129,7 +132,6 @@ impl QuerySession {
         let content = Content {
             pinned: &pinned,
             docs,
-            bound: options.uncovered_limit,
         };
         let documents = ferret_crawl::Documents::by_name(catalog)?;
         let fork = || -> Box<ferret_query::Reader<'_>> {
@@ -139,18 +141,20 @@ impl QuerySession {
                 _ => None,
             })
         };
-        query.run_content_parallel(
+        query.run_content(
             catalog,
             self.name_index(),
             &content,
-            ferret_query::Workers {
-                fork: &fork,
+            ferret_query::Readers::Pool(&fork),
+            &ferret_query::RunOptions {
+                uncovered_limit: options.uncovered_limit,
                 threads: match options.threads {
                     Some(n) => n,
                     None => self.search_threads(),
                 },
+                cancelled: options.cancelled,
+                ..Default::default()
             },
-            options.cancelled,
             emit,
         )
     }

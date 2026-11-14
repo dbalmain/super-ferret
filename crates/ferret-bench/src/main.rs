@@ -673,7 +673,7 @@ fn run_query(dir: &Path, text: &str, now: SystemTime) -> Result<Timed> {
     let query = Query::parse(text, now)?;
     let mut first = None;
     let mut sink = 0usize;
-    let stats = query.run(&catalog, |row| {
+    let stats = query.run(&catalog, None, &Default::default(), |row| {
         if first.is_none() {
             first = Some(start.elapsed());
         }
@@ -850,7 +850,7 @@ fn resident_once(dir: &Path, text: &str) -> Result<()> {
     for _ in 0..14 {
         let mut sink = 0usize;
         let start = Instant::now();
-        let stats = query.run(&catalog, |row| {
+        let stats = query.run(&catalog, None, &Default::default(), |row| {
             sink = sink.wrapping_add(row.path.len()) ^ row.inode.0 as usize;
             ControlFlow::Continue(())
         })?;

@@ -113,19 +113,12 @@ const MAX_BATCH: usize = 256;
 /// 160 ms scan; at 16, almost none (docs/SCAN.md, step 2).
 const RING_PER_THREAD: usize = 16;
 
-/// Verifying on `threads` workers, each with a reader from `fork`.
-#[derive(Clone, Copy)]
-pub struct Workers<'r, 'a> {
-    pub fork: &'r Fork<'a>,
-    /// One verifies on the calling thread.
-    pub threads: usize,
-}
-
-/// Where verification reads.
-pub(crate) enum Readers<'r, 'a> {
-    /// The calling thread, through one reader.
+/// Checked content readers supplied by the host.
+pub enum Readers<'r, 'a> {
+    /// One borrowed reader, used only on the calling thread.
     One(&'r mut Reader<'a>),
-    Pool(Workers<'r, 'a>),
+    /// One reader per worker, created by a shared factory.
+    Pool(&'r Fork<'a>),
 }
 
 /// What verifying the rows did, beside the rows.
@@ -164,17 +157,16 @@ impl Query {
         catalog: &Catalog,
         probed: &Probed<'_>,
         readers: Readers<'_, '_>,
-        cancelled: Option<&AtomicBool>,
+        options: &crate::RunOptions<'_>,
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<(Stats, Tally), RunError> {
         NameTester::load(catalog)?;
-        let scan = Scan::new(self, catalog, probed, cancelled);
+        let scan = Scan::new(self, catalog, probed, options.cancelled);
+        let threads = options.threads;
         match readers {
             Readers::One(read) => scan.alone(read, emit),
-            Readers::Pool(Workers { fork, threads }) if threads <= 1 => {
-                scan.alone(&mut *fork(), emit)
-            }
-            Readers::Pool(Workers { fork, threads }) => {
+            Readers::Pool(fork) if threads <= 1 => scan.alone(&mut *fork(), emit),
+            Readers::Pool(fork) => {
                 let stopped = || scan.stopped();
                 let pool = Pool::new(scan.ids.len(), threads);
                 std::thread::scope(|scope| {

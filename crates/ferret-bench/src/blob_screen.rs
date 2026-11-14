@@ -207,7 +207,6 @@ fn measure(
     let content = Content {
         pinned: &pinned,
         docs: &docs,
-        bound: None,
     };
     let quarter = u64::from(live.len()) / 4;
     println!(

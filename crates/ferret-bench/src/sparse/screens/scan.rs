@@ -1,7 +1,7 @@
 //! The `pure-scan` command: a pure scan, measured against `rg` (docs/SCAN.md).
 //!
 //! Every live readable document is verified through the product's path,
-//! [`Query::run_content_parallel`], with no content index: every document
+//! [`Query::run_content`], with no content index: every document
 //! is uncovered, so every one is a Maybe candidate and is read and matched.
 //! The bound is lifted as `ferret search --scan` lifts it. The reader is
 //! the bench's, as in the `product` arm: one `open` and a read of the
@@ -37,7 +37,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use ferret_catalog::{NameId, Target};
 use ferret_index::{DocSet, Pinned};
-use ferret_query::{Content, DocNames, NameIndex, Query, ReadRequest, ReadVersion, Workers};
+use ferret_query::{Content, DocNames, NameIndex, Query, ReadRequest, ReadVersion};
 
 use super::super::latency::ns;
 use super::super::stats;
@@ -298,7 +298,6 @@ impl Session<'_> {
         let content = Content {
             pinned: &pinned,
             docs: &self.docs,
-            bound: None,
         };
         let first = OnceLock::new();
         let reads = Mutex::new(Reads::default());
@@ -349,15 +348,16 @@ impl Session<'_> {
         let before = counters()?;
         let caller_before = caller_cpu()?;
         let start = Instant::now();
-        let stats = query.run_content_parallel(
+        let stats = query.run_content(
             catalog,
             &self.names,
             &content,
-            Workers {
-                fork: &fork,
+            ferret_query::Readers::Pool(&fork),
+            &ferret_query::RunOptions {
+                uncovered_limit: None,
                 threads,
+                ..Default::default()
             },
-            None,
             |row| {
                 if let Some(doc) = catalog.doc(row.inode) {
                     matched.push(doc.0);

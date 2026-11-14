@@ -179,7 +179,6 @@ pub(crate) fn run(dir: &Path, index_dir: &Path, only: &[String]) -> crate::Resul
     let compare = compare_pinned.as_ref().map(|pinned| Content {
         pinned,
         docs: &docs,
-        bound: None,
     });
     let phrases = pick_phrases(&catalog, &live)?;
     let evict = || -> crate::Result<()> {
@@ -191,7 +190,6 @@ pub(crate) fn run(dir: &Path, index_dir: &Path, only: &[String]) -> crate::Resul
     let content = Content {
         pinned: &pinned,
         docs: &docs,
-        bound: None,
     };
 
     println!();
@@ -454,11 +452,21 @@ pub(crate) fn once(
     let mut rows = 0u64;
     let mut identities = Vec::new();
     let start = Instant::now();
-    let stats = query.run_content(catalog, names, content, &mut reader, None, |row| {
-        identities.push(row.name.0);
-        rows += 1;
-        ControlFlow::Continue(())
-    })?;
+    let stats = query.run_content(
+        catalog,
+        names,
+        content,
+        ferret_query::Readers::One(&mut reader),
+        &ferret_query::RunOptions {
+            uncovered_limit: None,
+            ..Default::default()
+        },
+        |row| {
+            identities.push(row.name.0);
+            rows += 1;
+            ControlFlow::Continue(())
+        },
+    )?;
     let wall = start.elapsed();
     let report = stats
         .content
@@ -833,10 +841,9 @@ pub(crate) fn run_regex(dir: &Path, index_dir: &Path, snapshot_dir: &Path) -> cr
                 &Content {
                     pinned: &pinned,
                     docs: &docs,
-                    bound: Some(ferret_query::UNCOVERED_BOUND),
                 },
-                &mut |_, _| None,
-                None,
+                ferret_query::Readers::One(&mut |_, _| None),
+                &Default::default(),
                 |_| ControlFlow::Continue(()),
             );
             match checked {
@@ -850,7 +857,6 @@ pub(crate) fn run_regex(dir: &Path, index_dir: &Path, snapshot_dir: &Path) -> cr
             let content = Content {
                 pinned: &pinned,
                 docs: &docs,
-                bound: None,
             };
             // Drive the real cursor/evaluator to discover Maybe read paths,
             // then evict those files before the timed run. This pass never
@@ -860,7 +866,7 @@ pub(crate) fn run_regex(dir: &Path, index_dir: &Path, snapshot_dir: &Path) -> cr
                 &catalog,
                 &names,
                 &content,
-                &mut |name, request| {
+                ferret_query::Readers::One(&mut |name, request| {
                     if matches!(
                         request,
                         ferret_query::ReadRequest::Bytes(..)
@@ -871,8 +877,11 @@ pub(crate) fn run_regex(dir: &Path, index_dir: &Path, snapshot_dir: &Path) -> cr
                         evict_docs.insert(doc.0);
                     }
                     None
+                }),
+                &ferret_query::RunOptions {
+                    uncovered_limit: None,
+                    ..Default::default()
                 },
-                None,
                 |_| ControlFlow::Continue(()),
             )?;
             for doc in evict_docs {

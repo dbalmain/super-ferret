@@ -40,7 +40,7 @@ is the baseline that later slices are judged by. It optimises nothing.
   - Each pattern is checked to round-trip through the cache's escaping.
 - **Case.** The population runs both ways. `grep:` is case-sensitive by default
   (D67 A2). Case-insensitive prefixes `(?i)`, as `rg -i` folds.
-- **Our scan.** It runs `Query::run_content_parallel` with
+- **Our scan.** It runs `Query::run_content` with `Readers::Pool` and
   `Pinned::new(None, live)`, so there is no content index and every live
   document is an uncovered Maybe. The bound is `None`, as `--scan` sets it.
   - The reader is the bench's: one `open` of the snapshot file and a

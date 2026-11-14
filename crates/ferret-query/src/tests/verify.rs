@@ -1,5 +1,5 @@
 //! The verification pool (`verify.rs`), driven through
-//! [`Query::run_content_parallel`] over a real catalog with no content
+//! [`Query::run_content`] over a real catalog with no content
 //! index, so every document is a Maybe and every row is read. The reader is
 //! scripted: each name's bytes and version, and a gate that can hold a read
 //! until another has started, which forces the completion orders the
@@ -18,7 +18,6 @@ use super::{Scratch, dir, file, lazy, now};
 use crate::verify::seam::{Poll, Seams};
 use crate::{
     Content as Plan, DocNames, NameIndex, Query, ReadRequest, ReadVersion, Reader, Row, Stats,
-    Workers,
 };
 
 /// How long a gate waits for the event it is held for before failing the
@@ -206,7 +205,6 @@ fn run(
     let plan = Plan {
         pinned: &pinned,
         docs: &fx.docs,
-        bound: None,
     };
     let catalog = &fx.catalog;
     let fork = || -> Box<Reader<'_>> {
@@ -214,15 +212,17 @@ fn run(
     };
     let mut rows = Vec::new();
     let stats = query
-        .run_content_parallel(
+        .run_content(
             catalog,
             &fx.names,
             &plan,
-            Workers {
-                fork: &fork,
+            crate::Readers::Pool(&fork),
+            &crate::RunOptions {
+                uncovered_limit: None,
+                cancelled,
                 threads,
+                ..Default::default()
             },
-            cancelled,
             |row: &Row<'_>| {
                 let path = String::from_utf8(row.path.to_vec()).unwrap();
                 let name = path.rsplit('/').next().unwrap().to_string();

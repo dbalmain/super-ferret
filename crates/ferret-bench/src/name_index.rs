@@ -117,11 +117,19 @@ fn name_query_samples(
     for sample in 0..6 {
         let started = Instant::now();
         let mut first = None;
-        let stats = query.run_indexed(catalog, index, scope, |row| {
-            first.get_or_insert_with(|| started.elapsed());
-            black_box(row.path);
-            ControlFlow::Continue(())
-        })?;
+        let stats = query.run(
+            catalog,
+            Some(index),
+            &ferret_query::RunOptions {
+                scope,
+                ..Default::default()
+            },
+            |row| {
+                first.get_or_insert_with(|| started.elapsed());
+                black_box(row.path);
+                ControlFlow::Continue(())
+            },
+        )?;
         if sample != 0 {
             times.push(duration_ms(started.elapsed()));
             if let Some(first) = first {
@@ -176,10 +184,19 @@ pub(crate) fn query(dir: &Path, scope_path: &str, text: &str, plan: &str) -> Res
     let query = Query::parse(text, SystemTime::now())?;
     let start = Instant::now();
     let mut rows = 0;
-    let stats = query.run_indexed_plan(&catalog, &index, scope, Some(plan), |_| {
-        rows += 1;
-        ControlFlow::Continue(())
-    })?;
+    let stats = query.run(
+        &catalog,
+        Some(&index),
+        &ferret_query::RunOptions {
+            scope,
+            forced_plan: Some(plan),
+            ..Default::default()
+        },
+        |_| {
+            rows += 1;
+            ControlFlow::Continue(())
+        },
+    )?;
     println!(
         "name-query query={text:?} plan={plan:?} rows={rows} candidates={} elapsed_ms={:.3}",
         stats.candidates,

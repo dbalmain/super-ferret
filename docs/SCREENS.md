@@ -412,7 +412,7 @@ largest.
 
 **The bench now calls the product.** The arms above verify through the
 harness's own loop. The new `product` arm runs every seed as `grep:` through
-`Query::run_content_parallel`: the planner, postings, candidate rows and the
+`Query::run_content`: the planner, postings, candidate rows and the
 pooled verifier. Only the reader is the bench's: a snapshot `open` and read,
 not the crawl's checked re-walk. At 1 thread the product path costs 0–15%
 more than the harness loop (broad: 965 against 837 ms warm). That extra is

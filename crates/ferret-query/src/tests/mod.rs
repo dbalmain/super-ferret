@@ -188,7 +188,7 @@ fn find(catalog: &Catalog, text: &str) -> (Vec<String>, Stats) {
     let query = Query::parse(text, now()).unwrap();
     let mut paths = Vec::new();
     let stats = query
-        .run(catalog, |row| {
+        .run(catalog, None, &Default::default(), |row| {
             paths.push(String::from_utf8(row.path.to_vec()).unwrap());
             ControlFlow::Continue(())
         })

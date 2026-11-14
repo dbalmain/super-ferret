@@ -10,6 +10,33 @@ use ferret_catalog::{Catalog, InoId, Kind, Kinds, Name, NameId, OpenError, RUN, 
 
 use crate::query::{Cmp, MetaTest, NameTest, Query, Strategy};
 
+/// Execution policy shared by name and content queries.
+pub struct RunOptions<'a> {
+    /// Restrict resident name execution to this checked directory.
+    pub scope: Option<ferret_catalog::Handle<InoId>>,
+    /// Override the resident name candidate plan, for strategy comparisons.
+    pub forced_plan: Option<crate::NamePlan>,
+    /// Verifying threads when readers are supplied by a factory; one runs
+    /// on the calling thread. A single borrowed reader always runs there.
+    pub threads: usize,
+    /// Most uncovered documents to verify; `None` also permits a Maybe scan.
+    pub uncovered_limit: Option<u32>,
+    /// Host cancellation, checked before candidates and during content work.
+    pub cancelled: Option<&'a AtomicBool>,
+}
+
+impl Default for RunOptions<'_> {
+    fn default() -> Self {
+        Self {
+            scope: None,
+            forced_plan: None,
+            threads: 1,
+            uncovered_limit: Some(crate::UNCOVERED_BOUND),
+            cancelled: None,
+        }
+    }
+}
+
 /// One result: a path, and the ids to read anything else about it from the
 /// catalog.
 ///
@@ -140,55 +167,27 @@ impl Query {
         })
     }
 
-    /// Resident execution: term/dictionary matching and counted row candidates,
-    /// followed by the same exact evaluator as the raw-format API.
-    pub fn run_indexed(
+    /// Runs a name/metadata query, optionally using a resident name index.
+    /// Rows arrive in name order; `Break` stops at that row. The row's path
+    /// is valid only during its callback. Loads only the sections needed by
+    /// the strategy and exact evaluator. Content queries need `run_content`.
+    pub fn run(
         &self,
         catalog: &Catalog,
-        index: &crate::NameIndex,
-        scope: Option<ferret_catalog::Handle<InoId>>,
+        index: Option<&crate::NameIndex>,
+        options: &RunOptions<'_>,
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<Stats, RunError> {
-        self.run_indexed_until(catalog, index, scope, None, emit)
-    }
-
-    /// Resident execution with cancellation checked before each candidate,
-    /// including candidates rejected by the exact evaluator.
-    pub fn run_indexed_until(
-        &self,
-        catalog: &Catalog,
-        index: &crate::NameIndex,
-        scope: Option<ferret_catalog::Handle<InoId>>,
-        cancelled: Option<&AtomicBool>,
-        emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
-    ) -> Result<Stats, RunError> {
-        self.indexed(catalog, index, scope, None, cancelled, emit)
-    }
-
-    /// Runs the measured name path with an optional forced candidate plan.
-    /// Intended for the benchmark driver to compare both strategies.
-    pub fn run_indexed_plan(
-        &self,
-        catalog: &Catalog,
-        index: &crate::NameIndex,
-        scope: Option<ferret_catalog::Handle<InoId>>,
-        forced: Option<crate::NamePlan>,
-        emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
-    ) -> Result<Stats, RunError> {
-        self.indexed(catalog, index, scope, forced, None, emit)
-    }
-
-    fn indexed(
-        &self,
-        catalog: &Catalog,
-        index: &crate::NameIndex,
-        scope: Option<ferret_catalog::Handle<InoId>>,
-        forced: Option<crate::NamePlan>,
-        cancelled: Option<&AtomicBool>,
-        emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
-    ) -> Result<Stats, RunError> {
-        self.with_residual(catalog, emit, |emit| {
-            self.s1_indexed(catalog, index, scope, forced, cancelled, emit)
+        self.with_residual(catalog, emit, |emit| match index {
+            Some(index) => self.s1_indexed(
+                catalog,
+                index,
+                options.scope,
+                options.forced_plan,
+                options.cancelled,
+                emit,
+            ),
+            None => self.s1_run_until(catalog, options.cancelled, emit),
         })
     }
 
@@ -238,32 +237,6 @@ impl Query {
             }
         }
         Ok(run.stats)
-    }
-
-    /// Runs the query, calling `emit` with each row, in name order (parent
-    /// directory, then name). `emit` returns `Break` to stop early; the path
-    /// it is lent is valid only for the call.
-    ///
-    /// Loads only what the strategy needs: a name query never reads the
-    /// document rows or an inode section; a metadata test reads the one
-    /// field it needs, and a metadata-only query reads the name sections only
-    /// once an inode has passed.
-    pub fn run(
-        &self,
-        catalog: &Catalog,
-        emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
-    ) -> Result<Stats, RunError> {
-        self.run_until(catalog, None, emit)
-    }
-    fn run_until(
-        &self,
-        catalog: &Catalog,
-        cancelled: Option<&AtomicBool>,
-        emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
-    ) -> Result<Stats, RunError> {
-        self.with_residual(catalog, emit, |emit| {
-            self.s1_run_until(catalog, cancelled, emit)
-        })
     }
 
     /// Runs a name-only query's S1 tests through `run`, keeping the rows

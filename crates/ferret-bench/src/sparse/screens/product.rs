@@ -1,5 +1,5 @@
 //! The `product` arm: every seed run as `grep:` through the product path,
-//! [`Query::run_content_parallel`] (planner, postings, and the pooled
+//! [`Query::run_content`] (planner, postings, and the pooled
 //! verifier), at each verification thread count, cold and warm (D76 C).
 //!
 //! The reader is the bench's, not the crawl's checked one: the frozen
@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use ferret_catalog::{NameId, Target};
 use ferret_index::Pinned;
-use ferret_query::{Content, DocNames, NameIndex, Query, ReadRequest, ReadVersion, Workers};
+use ferret_query::{Content, DocNames, NameIndex, Query, ReadRequest, ReadVersion};
 use ferret_verify::GrepFlags;
 
 use super::super::latency::ns;
@@ -112,7 +112,6 @@ fn once(
     let content = Content {
         pinned: &pinned,
         docs,
-        bound: None,
     };
     let first = Mutex::new(None::<Instant>);
     let read_docs = Mutex::new(Vec::new());
@@ -162,15 +161,16 @@ fn once(
     let before = counters()?;
     let caller_before = caller_cpu()?;
     let start = Instant::now();
-    let stats = query.run_content_parallel(
+    let stats = query.run_content(
         catalog,
         names,
         &content,
-        Workers {
-            fork: &fork,
+        ferret_query::Readers::Pool(&fork),
+        &ferret_query::RunOptions {
+            uncovered_limit: None,
             threads,
+            ..Default::default()
         },
-        None,
         |row| {
             if let Some(doc) = catalog.doc(row.inode) {
                 matched.push(doc.0);

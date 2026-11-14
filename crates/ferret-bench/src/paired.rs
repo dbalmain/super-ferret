@@ -161,15 +161,17 @@ mod tests {
             let content = QueryContent {
                 pinned: &pinned,
                 docs: &docs,
-                bound: None,
             };
             let rows = query
                 .run_content(
                     catalog,
                     &names,
                     &content,
-                    &mut |_, _| Some(ReadVersion::Catalogued),
-                    None,
+                    ferret_query::Readers::One(&mut |_, _| Some(ReadVersion::Catalogued)),
+                    &ferret_query::RunOptions {
+                        uncovered_limit: None,
+                        ..Default::default()
+                    },
                     |_| ControlFlow::Continue(()),
                 )
                 .unwrap()
