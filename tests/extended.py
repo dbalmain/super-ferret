@@ -16,8 +16,8 @@ EXPECTED = {
     ("ferret_verify", "lib", "trigram::tests::every_match_satisfies_the_derived_query_long"),
     ("ferret", "lib", "protocol::tests::mutation_fuzz_long"),
     ("content", "test", "text_queries_equal_the_oracle_at_every_coverage_long"),
-    ("find_m2a", "test", "exec_batch_sizes_against_pinned_gnu"),
-    ("find_m2a", "test", "regex_dialects_against_pinned_gnu"),
+    ("find_cli", "test", "exec_batch_sizes_against_pinned_gnu"),
+    ("find_cli", "test", "regex_dialects_against_pinned_gnu"),
     ("watch", "test", "generated_bursts_long"),
 }
 # The private crawl measurement stays local and needs an external catalog.

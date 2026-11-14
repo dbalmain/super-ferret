@@ -226,7 +226,9 @@ are 731 and 89; the target table above records those corrected measurements.
 Grep has 161 direct tests plus 570 macro-generated tests; daemon has 82
 direct tests plus seven in shared protocol support.
 The shared-fixture step preserves existing scenarios and adds one socket
-regression. The find merge and table conversions remain for subsequent steps.
+regression. The three find files are now `tests/find_cli.rs`, preserving
+all 52 tests (including two extended tests) and their assertions. The extended
+runner follows the renamed target. Grep and daemon table conversions remain.
 
 ### 5. Move the content index to its own repository (decision D143)
 

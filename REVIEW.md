@@ -15,14 +15,14 @@ findings). Each should name the guard that will eventually retire it.
   retained directory handle, never a rebuilt pathname. Ask: if an earlier
   `-exec` renames or replaces an ancestor here, what does this call reach? Seen
   in four separate places across three review rounds (2026-10-03/04). Guard: the
-  `find_review.rs` mutation tests; a lint-style test that rejects pathname
+  `find_cli.rs` mutation tests; a lint-style test that rejects pathname
   `std::fs` calls in `find/walk.rs` and `find/action.rs` would retire this
   check. Not applied yet.
 - **All output commits through one transaction.** A new output primitive, sink,
   batch kind or size class must use the shared commit, through to the final
   flush. Two rounds found records split by a path that bypassed it (batches,
   then short records). Guard: the deterministic CLI interleave tests in
-  `find_review.rs`.
+  `find_cli.rs`.
 - **A change that reverses an answered decision says so.** When a test's
   expected behaviour flips (a renamed test, an inverted assertion), find the
   DECISIONS.md entry that set the old behaviour. If Dave answered it, the change
@@ -83,7 +83,7 @@ findings). Each should name the guard that will eventually retire it.
 - **Guard:** when paths are folded into one helper, test the helper with every
   input form a caller could pass. For find operands that means a trailing slash,
   a repeated slash, `.`, `..`, and a dangling symlink. Applied as
-  `find_review.rs` tests for the trailing-slash case.
+  `find_cli.rs` tests for the trailing-slash case.
 
 ### 2026-10-04 — a regression test that passed on the unfixed code
 
