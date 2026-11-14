@@ -242,6 +242,12 @@ host GNU find only tries `/usr/share/zoneinfo`, which is absent: use
 `TZDIR=/etc/zoneinfo` to give both commands the same named zone. No Nix store
 path is embedded.
 
+Relative day units (`yesterday`, `N days ago`, `-N days`, `now-N days`) are
+elapsed 24-hour durations, including across DST transitions. Relative dates,
+age tests, `-daystart` and `-ls`/`-fls` share the query's captured start time.
+The listing actions print a clock for timestamps from exactly 180 days before
+that instant through one hour after it, inclusive; otherwise they print a year.
+
 Leap-bearing TZif files, including `/etc/zoneinfo/right/*`, are unsupported. A
 plan needing local time fails with exit 1 and a "leap-second TZif zones are
 unsupported" diagnostic before walking or printing; it does not fall back to

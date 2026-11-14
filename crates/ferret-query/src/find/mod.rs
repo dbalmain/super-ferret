@@ -464,7 +464,7 @@ impl Plan {
                 // -daystart alone is positional state; only a time test that
                 // captured it reads the zone.
                 Expression::Test(test::Test::Time { daystart: true, .. }) => true,
-                Expression::Action(action::Action::List(_)) => true,
+                Expression::Action(action::Action::List(..)) => true,
                 Expression::Action(action::Action::Output(_, format)) => format.needs_local_time(),
                 _ => false,
             };
@@ -599,7 +599,7 @@ fn effectful(leaf: &Expression) -> bool {
             action::Action::Exec(_)
                 | action::Action::Delete
                 | action::Action::Output(action::Target::File(..), _)
-                | action::Action::List(action::Target::File(..))
+                | action::Action::List(action::Target::File(..), _)
         )
     )
 }
@@ -625,7 +625,7 @@ fn prepare_expression(
 ) -> io::Result<()> {
     expression.try_visit_mut(&mut |leaf| match leaf {
         Expression::Test(test) => test.resolve_reference(catalog, options),
-        Expression::Action(action::Action::Output(target, _) | action::Action::List(target)) => {
+        Expression::Action(action::Action::Output(target, _) | action::Action::List(target, _)) => {
             target.open(options)
         }
         _ => Ok(()),

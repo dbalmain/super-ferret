@@ -431,7 +431,7 @@ impl<'a> Parser<'a> {
                 let target = self.target(&primary)?;
                 self.action = true;
                 if primary == "-fls" {
-                    Expression::Action(Action::List(target))
+                    Expression::Action(Action::List(target, self.now))
                 } else {
                     let format = if primary == "-fprintf" {
                         self.format(&primary)?
@@ -448,7 +448,7 @@ impl<'a> Parser<'a> {
             }
             b"-ls" => {
                 self.action = true;
-                Expression::Action(Action::List(Target::Stdout))
+                Expression::Action(Action::List(Target::Stdout, self.now))
             }
             b"-delete" => {
                 self.action = true;

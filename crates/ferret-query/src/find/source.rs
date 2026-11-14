@@ -171,7 +171,7 @@ fn expression_fields(expression: &Expression, out: &mut Fields) {
     expression.visit(&mut |leaf| match leaf {
         Expression::Test(test) => *out |= test.fields(),
         Expression::Action(action::Action::Output(_, format)) => *out |= format.fields(),
-        Expression::Action(action::Action::List(_)) => {
+        Expression::Action(action::Action::List(..)) => {
             *out |= Fields::IDENTITY
                 | Fields::SIZE
                 | Fields::MODE

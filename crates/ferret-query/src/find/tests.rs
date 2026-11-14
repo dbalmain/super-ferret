@@ -105,7 +105,11 @@ impl Effects for Output {
 }
 
 fn run(args: &[OsString]) -> (Outcome, Output) {
-    let plan = Plan::parse(args, &crate::find::process_options()).unwrap();
+    run_at(args, std::time::SystemTime::now())
+}
+
+fn run_at(args: &[OsString], started: std::time::SystemTime) -> (Outcome, Output) {
+    let plan = Plan::parse_started(args, started, &crate::find::process_options()).unwrap();
     assert!(plan.unsupported().is_none());
     let mut output = Output::default();
     let outcome = plan.run(&mut plan.live_source(), &mut output).unwrap();
@@ -126,8 +130,8 @@ impl Effects for ParallelOutput {
     }
 }
 
-fn run_parallel(args: &[OsString]) -> (Outcome, ParallelOutput) {
-    let plan = Plan::parse(args, &crate::find::process_options()).unwrap();
+fn run_parallel(args: &[OsString], started: std::time::SystemTime) -> (Outcome, ParallelOutput) {
+    let plan = Plan::parse_started(args, started, &crate::find::process_options()).unwrap();
     let output = ParallelOutput::default();
     let outcome = plan
         .run_parallel(plan.live_source(), output.clone(), 16)
@@ -744,6 +748,8 @@ fn differential_against_pinned_gnu() {
     fs::set_permissions(tree.0.join("denied"), fs::Permissions::from_mode(0o000)).unwrap();
     super::action::tests::differential();
     timezones::differential();
+    let now = timezones::OBSERVED[0];
+    let started = std::time::UNIX_EPOCH + std::time::Duration::from_secs(now);
     for template in expressions::EXPRESSIONS {
         let expression = template
             .iter()
@@ -764,7 +770,7 @@ fn differential_against_pinned_gnu() {
         )
         .unwrap();
         let gnu = gnu::output(
-            gnu::command()
+            timezones::oracle_at(now)
                 .arg(&tree.0)
                 .args(&expression)
                 .env("LC_ALL", "C")
@@ -774,7 +780,7 @@ fn differential_against_pinned_gnu() {
             .into_iter()
             .chain(expression.iter().cloned())
             .collect();
-        let (outcome, output) = run_parallel(&args);
+        let (outcome, output) = run_parallel(&args, started);
         let output = output.0.lock().unwrap();
         let delimiter = if expression.iter().any(|arg| arg == "-print0") {
             0
@@ -788,7 +794,7 @@ fn differential_against_pinned_gnu() {
         );
         if quitting {
             let all: Vec<_> = expression.iter().filter(|arg| *arg != "-quit").collect();
-            let all = gnu::output(gnu::command().arg(&tree.0).args(all));
+            let all = gnu::output(timezones::oracle_at(now).arg(&tree.0).args(all));
             let candidates = records(&all.stdout, delimiter);
             for record in records(&output.bytes, delimiter) {
                 assert!(candidates.contains(&record));
@@ -1203,7 +1209,17 @@ fn newer_spellings_compare_their_own_time_fields() {
 fn local_zone_routing_comes_from_date_parsing_and_compiled_output() {
     for (args, expected) in [
         (vec!["-newermt", "2024-01-01 10:00"], true),
-        (vec!["-newermt", "1 day ago"], true),
+        // Elapsed relative dates need no zone until a later local argument
+        // consumes the offset guess they leave behind.
+        (vec!["-newermt", "now"], false),
+        (vec!["-newermt", "today"], false),
+        (vec!["-newermt", "yesterday"], false),
+        (vec!["-newermt", "1 day ago"], false),
+        (vec!["-newermt", "1 hour ago"], false),
+        (
+            vec!["-newermt", "yesterday", ",", "-newermt", "2024-04-07 02:30"],
+            true,
+        ),
         (vec!["-daystart", "-mtime", "0"], true),
         (vec!["-daystart", "-print"], false),
         (vec!["-mtime", "0", "-daystart"], false),

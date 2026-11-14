@@ -11,12 +11,37 @@ use crate::find::zone::{
 pub(in crate::find) struct DateContext {
     pub offset: i32,
     pub local_time: bool,
+    guess: Option<OffsetGuess>,
+}
+
+enum OffsetGuess {
+    Instant(i64),
+    Wall(i64),
 }
 
 impl DateContext {
     fn zone(&mut self) -> &'static crate::find::zone::Zone {
         self.local_time = true;
-        local()
+        let zone = local();
+        match self.guess.take() {
+            Some(OffsetGuess::Instant(stamp)) => self.offset = zone.offset(stamp),
+            Some(OffsetGuess::Wall(wall)) => {
+                // Explicit offsets bypass local conversion themselves, but
+                // GNU's successful local wall guess still seeds a later date.
+                let _ = zone.resolve(wall, &mut self.offset);
+            }
+            None => {}
+        }
+        zone
+    }
+
+    fn elapsed(&mut self, now_ns: i128, delta: i64) -> i128 {
+        // GNU seeds a later ambiguous local date from the reference instant's
+        // offset, not the relative result's. Defer the zone read until needed.
+        self.guess = i64::try_from(now_ns.div_euclid(1_000_000_000))
+            .ok()
+            .map(OffsetGuess::Instant);
+        now_ns - i128::from(delta) * 1_000_000_000
     }
 }
 
@@ -28,14 +53,10 @@ pub(super) fn parse_date(
 ) -> Option<i128> {
     let text = std::str::from_utf8(value.as_bytes()).ok()?.trim();
     let now_ns = now.duration_since(UNIX_EPOCH).ok()?.as_nanos() as i128;
-    let timestamp_ns = if text == "now" {
-        return Some(now_ns);
-    } else if text == "today" || text == "yesterday" {
-        if text == "today" {
-            now_ns
-        } else {
-            relative_stamp("1 day", now_ns, context)?
-        }
+    let timestamp_ns = if text == "now" || text == "today" {
+        context.elapsed(now_ns, 0)
+    } else if text == "yesterday" {
+        relative_stamp("1 day", now_ns, context)?
     } else if let Some(epoch) = text.strip_prefix('@') {
         epoch.parse::<i64>().ok()? as i128 * 1_000_000_000
     } else if let Some(relative) = text.strip_prefix("now-") {
@@ -55,18 +76,8 @@ pub(super) fn parse_date(
 }
 
 fn relative_stamp(value: &str, now_ns: i128, context: &mut DateContext) -> Option<i128> {
-    let delta = relative_seconds(value)?;
-    if value.split_whitespace().nth(1)?.trim_end_matches('s') != "day" {
-        return Some(now_ns - i128::from(delta) * 1_000_000_000);
-    }
-    let seconds = i64::try_from(now_ns.div_euclid(1_000_000_000)).ok()?;
-    let zone = context.zone();
-    context.offset = zone.offset(seconds);
-    let wall = zone.wall(seconds).checked_sub(delta)?;
-    Some(
-        i128::from(zone.resolve(wall, &mut context.offset)?) * 1_000_000_000
-            + now_ns.rem_euclid(1_000_000_000),
-    )
+    // GNU's day unit is 24 elapsed hours, even across local DST transitions.
+    Some(context.elapsed(now_ns, relative_seconds(value)?))
 }
 
 fn relative_seconds(value: &str) -> Option<i64> {
@@ -91,11 +102,13 @@ fn parse_local_absolute(value: &str, now: SystemTime, context: &mut DateContext)
     // Explicit ISO offsets and Z bypass the process zone.
     if let Some((date, clock)) = value.split_once('T') {
         if clock.ends_with('Z') {
-            return parse_absolute(
+            let wall = parse_absolute(
                 &format!("{date} {}", clock.strip_suffix('Z')?),
                 now,
                 context,
-            );
+            )?;
+            context.guess = Some(OffsetGuess::Wall(wall));
+            return Some(wall);
         }
         if clock
             .char_indices()
@@ -130,6 +143,7 @@ fn parse_absolute(value: &str, now: SystemTime, context: &mut DateContext) -> Op
             let mut parts = offset[1..].split(':');
             let hours: i64 = parts.next()?.parse().ok()?;
             let minutes: i64 = parts.next()?.parse().ok()?;
+            context.guess = Some(OffsetGuess::Wall(base));
             sign * (hours * 3600 + minutes * 60)
         } else {
             0

@@ -8024,6 +8024,20 @@ A synthetic POSIX transition on today's date also showed that GNU's `-daystart`
 retains the run-start DST offset at midnight; resolving midnight afresh gives
 different selections.
 
+**Clock regression (2026-11-15):** The zone differential now fixes both reference
+clocks, using `Plan::parse_started` for ferret and a test-only realtime preload
+for the GNU executable. At 2026-11-14T22:05Z with `AAA0BBB,317/0,318/0`, GNU's
+`yesterday` is exactly 24 hours earlier; ferret's calendar-day subtraction was
+one hour late. Earlier passing runs were a fixture-sampling gap, confirmed by
+injecting 17:30Z and 21:40Z into the original main test executable. Relative day
+units now use elapsed seconds. Relative arguments seed a later overlap from
+the reference instant's offset; explicit ISO arguments seed it from their local
+wall conversion, deferred so explicit offsets still avoid loading the zone.
+Hourly 48-hour windows cover the fixed synthetic rule and Sydney/New York's
+2024 spring and autumn transitions. The sweep also exposed the `-ls` recent
+window: exactly 180 days before through one hour after the captured query time,
+inclusive, replacing a 182.6-day approximation and a per-entry clock read.
+
 The original UTC differential corpus remains under UTC in a fresh process.
 Additional processes compare real find parsing, evaluation and actions under
 UTC, Sydney, New York, Kolkata, Adelaide, explicit POSIX rules, colon paths,

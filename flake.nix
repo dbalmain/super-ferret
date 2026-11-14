@@ -19,6 +19,9 @@
       pkgs = nixpkgs.legacyPackages.${system};
       ripgrep = assert grep-oracle.legacyPackages.${system}.ripgrep.version == "15.2.0"; grep-oracle.legacyPackages.${system}.ripgrep;
       findutils = assert pkgs.findutils.version == "4.11.0"; pkgs.findutils;
+      find-clock = pkgs.runCommand "ferret-find-clock.so" { nativeBuildInputs = [ pkgs.stdenv.cc ]; } ''
+        cc -shared -fPIC -Wall -Wextra -Werror ${./tests/support/find_clock.c} -ldl -o $out
+      '';
       rustfmt = fenix.packages.${system}.default.rustfmt;
       fmt = pkgs.writeShellApplication {
         name = "fmt";
@@ -72,6 +75,7 @@
         FERRET_PYTHON = "${pkgs.python3}/bin/python3";
         FERRET_RG = "${ripgrep}/bin/rg";
         FERRET_GNU_FIND = "${findutils}/bin/find";
+        FERRET_FIND_CLOCK = "${find-clock}";
       };
       apps.${system}.fmt = { type = "app"; program = "${fmt}/bin/fmt"; };
     };
