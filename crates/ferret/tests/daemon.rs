@@ -5,6 +5,9 @@
 #[path = "support/fixture.rs"]
 mod fixture;
 
+#[path = "support/daemon_protocol.rs"]
+mod protocol_cases;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::OsStringExt;
@@ -819,8 +822,22 @@ fn unchanged_queries_do_not_reopen_and_real_index_publication_is_adopted() {
         ),
         Some(1)
     );
+    reader
+        .get_mut()
+        .write_all(b"{\"id\":\"same\",\"op\":\"reload\"}\n")
+        .unwrap();
+    let reloaded = line(&mut reader);
+    assert!(reloaded.contains("\"event\":\"reload\""), "{reloaded}");
+    assert_eq!(number(&reloaded, "engine_opens"), Some(1));
     fs::write(tree.base.join("src/new.rs"), "new").unwrap();
     assert!(tree.run(&["index", "src"]).status.success());
+    reader
+        .get_mut()
+        .write_all(b"{\"id\":\"changed\",\"op\":\"reload\",\"args\":[]}\n")
+        .unwrap();
+    let reloaded = line(&mut reader);
+    assert!(reloaded.contains("\"event\":\"reload\""), "{reloaded}");
+    assert_eq!(number(&reloaded, "engine_opens"), Some(1));
     assert!(tree.run(&["search", "new.rs"]).status.success());
     assert_eq!(
         number(
@@ -1624,7 +1641,7 @@ fn a_rebuilt_catalog_incarnation_is_confirmed_and_adopted() {
 }
 
 #[test]
-fn socket_request_line_limit_matches_batch_excluding_the_newline() {
+fn socket_request_line_limit_excludes_the_newline() {
     let tree = Tree::new();
     tree.start(&[]);
     let (mut reader, _) = tree.connect();

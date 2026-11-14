@@ -101,7 +101,7 @@ impl<'a> Object<'a> {
 
     /// `"key":null`, `"key":"text"`, or `"key":{"base64":"..."}` — the
     /// scalar counterpart of [`Object::byte_strings`]'s per-item encoding,
-    /// used by the batch protocol's optional byte-valued fields (`cwd`; see
+    /// used by the socket protocol's optional byte-valued fields (`cwd`; see
     /// `protocol.rs`). Not [`Object::bytes`]'s two-key output convention,
     /// which a scalar protocol field doesn't use.
     pub fn opt_byte_value(&mut self, key: &str, value: Option<&[u8]>) -> &mut Self {

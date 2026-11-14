@@ -137,7 +137,7 @@ pub(crate) fn serve(
     };
     // The daemon's shared pool grants `granted` before any pool is sized.
     // Client `options.threads` is only an upper bound, and so is the resident
-    // search-thread cap. A batch host has no pool and passes `None`.
+    // search-thread cap.
     let cap = options.threads.min(pin.search_threads());
     let threads = granted.unwrap_or(cap).min(cap).max(1);
     runtime.descriptors = Some(Arc::new(line_grep::IoBudget::for_request(

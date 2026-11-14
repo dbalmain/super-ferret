@@ -222,7 +222,7 @@ fn field_number(value: &Value, field: &str) -> Option<u64> {
 }
 fn event(reader: &mut BufReader<UnixStream>, line: &mut Vec<u8>) -> io::Result<Value> {
     line.clear();
-    if crate::batch::read_line_bounded(reader, line)? == 0 {
+    if super::query::read_line_bounded(reader, line)? == 0 {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
             "daemon closed the connection",
@@ -418,7 +418,7 @@ impl Relay<'_> {
         reader.get_mut().write_all(request)?;
         loop {
             self.line.clear();
-            if crate::batch::read_line_bounded(reader, &mut self.line)? == 0 {
+            if super::query::read_line_bounded(reader, &mut self.line)? == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
                     "daemon closed the connection",

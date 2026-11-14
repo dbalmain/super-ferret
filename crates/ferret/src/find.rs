@@ -27,7 +27,7 @@ pub(crate) const PERMISSION_WARNING: &str =
 /// names. A local find walks the bare catalog: a plain listing after
 /// checking every section, an action plan with only the sections it reads
 /// (D56 A still runs actions here). `Pinned` is the resident engine of a
-/// batch or socket find, whose name index serves `-name`. `Live` walks the
+/// socket find, whose name index serves `-name`. `Live` walks the
 /// unrestricted tree and selects no view.
 pub(crate) enum FindSource {
     Pinned(Box<QuerySession>),
@@ -218,7 +218,7 @@ pub fn run(args: &[OsString], index: Option<&Path>) -> Exit {
 }
 
 /// Runs `ferret --json find ARGS...`: the CLI's own structured-output host.
-/// Emits the same framed block as a batch or socket find
+/// Emits the same framed block as a socket find
 /// (`find_json::run_block`) under the fixed id `"find"` — there is only ever
 /// one find request in this process, so no id negotiation is needed. The
 /// child's stdin inherits the caller's, as the raw CLI does; `-ok`/`-okdir`

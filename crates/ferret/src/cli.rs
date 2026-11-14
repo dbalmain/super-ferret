@@ -90,7 +90,6 @@ usage:
                                 rg syntax; directories use indexed visibility
   ferret search [--json] [--limit N] [--scan] [--] ATOM...
                                 print each path that matches the query
-  ferret batch [--input FILE]   process sequential JSON-lines requests
   ferret healthcheck [--full] [--json]
                                 read-only installation checks; --full checks stored
                                 index bytes, log history and known scoped policies,
@@ -197,10 +196,6 @@ the query text may itself contain a path (search path:/some/dir).
 pub fn main() -> ExitCode {
     // While the process has one thread, growing the table costs nothing.
     ferret_query::reserve_descriptor_table();
-    let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|arg| arg == "batch") {
-        return crate::batch::main(args).into();
-    }
     run(std::env::args_os().skip(1)).into()
 }
 

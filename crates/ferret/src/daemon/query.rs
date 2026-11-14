@@ -1,7 +1,7 @@
-//! Sequential JSON-lines host for one resident engine.
+//! Socket query execution, tagged events and bounded line framing.
 
 use std::ffi::OsString;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead};
 use std::ops::ControlFlow;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -11,89 +11,13 @@ use ferret_query::find::Plan;
 
 use ferret_query::{Query, Row};
 
-use crate::cli;
-use crate::engine::{Engine, QuerySession};
+use crate::engine::QuerySession;
 use crate::find::FindSource;
 use crate::find_json::{Failure, FrameOutput, RawStdout, generation};
 use crate::json::Object;
-use crate::protocol::{self, Op, Request};
-use crate::search::{self, Run, Summary, json_row};
+use crate::protocol::{self, Request};
+use crate::search::{self, Summary, json_row};
 use crate::transport::Destination;
-use crate::xdg::Dirs;
-
-pub(crate) fn main(args: impl Iterator<Item = OsString>) -> cli::Exit {
-    let mut args = args;
-    let input = match args.next() {
-        None => None,
-        Some(flag) if flag == "--input" => match args.next() {
-            Some(path) if args.next().is_none() => Some(PathBuf::from(path)),
-            _ => return cli::Exit::Usage,
-        },
-        _ => return cli::Exit::Usage,
-    };
-    let file = match input {
-        Some(path) => match std::fs::File::open(path) {
-            Ok(file) => Some(file),
-            Err(error) => {
-                cli::error(&format!("batch: {error}"));
-                return cli::Exit::Error;
-            }
-        },
-        None => None,
-    };
-    let result = match file {
-        Some(file) => process(io::BufReader::new(file), false),
-        None => process(io::stdin().lock(), true),
-    };
-    if let Err(error) = result {
-        cli::error(&format!("batch: {error}"));
-        cli::Exit::Error
-    } else {
-        cli::Exit::Ok
-    }
-}
-
-fn process(reader: impl BufRead, protocol_stdin: bool) -> io::Result<()> {
-    let dirs = Dirs::from_env().ok();
-    let index = crate::xdg::index_dir(None, || dirs.as_ref().map(|dirs| dirs.data.clone()));
-    let mut engine = index.as_deref().and_then(open_engine);
-    let launch_cwd = std::env::current_dir()?;
-    let mut line = Vec::new();
-    let mut reader = reader;
-    loop {
-        line.clear();
-        let count = read_line_bounded(&mut reader, &mut line)?;
-        if count == 0 {
-            break;
-        }
-        if line.last() == Some(&b'\n') {
-            line.pop();
-        }
-        if line.last() == Some(&b'\r') {
-            line.pop();
-        }
-        if line.len() > protocol::MAX_LINE_BYTES {
-            let id = protocol::recover_id(&line);
-            emit_request_error(id.as_deref(), "LineTooLong")?;
-            continue;
-        }
-        match protocol::parse_request(&line) {
-            Ok(request) => handle(
-                &request,
-                &launch_cwd,
-                &mut engine,
-                dirs.as_ref(),
-                protocol_stdin,
-            )?,
-            Err(error) => emit_request_error(error.id.as_deref(), &error.kind.to_string())?,
-        }
-    }
-    Ok(())
-}
-
-fn open_engine(index: &Path) -> Option<Engine> {
-    Engine::open_with_content(index, false).ok().flatten()
-}
 
 pub(crate) fn read_line_bounded(
     reader: &mut impl BufRead,
@@ -119,98 +43,9 @@ pub(crate) fn read_line_bounded(
     }
 }
 
-fn handle(
-    request: &Request,
-    launch_cwd: &Path,
-    engine: &mut Option<Engine>,
-    dirs: Option<&Dirs>,
-    protocol_stdin: bool,
-) -> io::Result<()> {
-    match request.op {
-        Op::Index | Op::IndexRebuild | Op::RootsRemove => request_error(
-            &Destination::Stdout,
-            Some(&request.id),
-            "writer commands require the daemon socket",
-        ),
-        Op::Status => status(request, engine.as_ref()),
-        Op::Reload => reload(request, engine, dirs),
-        Op::Search => search_request(
-            request,
-            engine.as_ref().map(Engine::pin),
-            dirs,
-            &Destination::Stdout,
-            None,
-        ),
-        Op::Grep => grep_request(
-            request,
-            engine.as_ref().map(Engine::pin),
-            &Destination::Stdout,
-            1,
-            None,
-        ),
-        Op::Find => find_request(
-            request,
-            launch_cwd,
-            engine.as_ref().map(Engine::pin),
-            protocol_stdin,
-            &Destination::Stdout,
-            ferret_crawl::default_workers(),
-        ),
-    }
-}
-
-/// Reports the resident engine's generation and size.
-fn status(request: &Request, engine: Option<&Engine>) -> io::Result<()> {
-    let mut line = Vec::new();
-    let mut object = Object::new(&mut line);
-    object.str("id", &request.id).str("event", "status");
-    if let Some(engine) = engine {
-        let session = engine.pin();
-        generation(&mut object, Some(session.generation()));
-        object
-            .int("bytes", session.resident_bytes())
-            .int("engine_opens", Engine::open_count());
-    } else {
-        object
-            .null("generation")
-            .int("bytes", 0)
-            .int("engine_opens", Engine::open_count());
-    }
-    object.end();
-    send(&line)
-}
-
-/// Reopens the engine when the published generation moved, then reports it.
-pub(crate) fn reload(
-    request: &Request,
-    engine: &mut Option<Engine>,
-    dirs: Option<&Dirs>,
-) -> io::Result<()> {
-    let next = crate::xdg::index_dir(None, || dirs.map(|dirs| dirs.data.clone()));
-    if let Some(path) = next.as_deref() {
-        let reloaded = match engine.as_ref() {
-            Some(current) => current.reload_with_content(path),
-            None => Engine::open_with_content(path, false),
-        }
-        .map_err(io::Error::other)?;
-        if let Some(reloaded) = reloaded {
-            *engine = Some(reloaded);
-        }
-    }
-    event(request, "reload", |o| {
-        if let Some(engine) = engine {
-            generation(o, Some(engine.generation()));
-        } else {
-            o.null("generation");
-        }
-        o.int("engine_opens", Engine::open_count());
-    })
-}
-
 pub(crate) fn search_request(
     request: &Request,
     session: Option<QuerySession>,
-    dirs: Option<&Dirs>,
     destination: &Destination,
     workers: Option<usize>,
 ) -> io::Result<()> {
@@ -261,20 +96,6 @@ pub(crate) fn search_request(
         stats: stats.as_ref(),
         error: query_error.as_deref(),
     };
-    if let Some(dirs) = dirs {
-        let run = Run {
-            limit: request.limit,
-            exit: status,
-            rows,
-            first_row_us: first_row,
-            total_us: elapsed,
-        };
-        let line =
-            crate::search::log_line(now, request.args.iter().map(Vec::as_slice), &run, |o| {
-                summary.fields(o);
-            });
-        let _ = crate::log::append(&dirs.state, &line);
-    }
     event_to(destination, request, "end", |o| {
         o.int("exit", status)
             .int("rows", rows)
@@ -488,14 +309,14 @@ pub(crate) fn find_request(
         .cwd
         .as_deref()
         .map(|bytes| PathBuf::from(OsString::from_vec(bytes.to_vec())))
-        .unwrap_or_else(|| launch_cwd.to_owned());
+        .map_or(launch_cwd.to_owned(), |cwd| cwd);
     let args: Vec<_> = request
         .args
         .iter()
         .cloned()
         .map(OsString::from_vec)
         .collect();
-    // The batch host's own authority: a plan the request's capabilities or
+    // The socket host's authority: a plan the request's capabilities or
     // stdin do not permit ends the block refused.
     let plan = match Plan::parse_at(&args, &cwd, now) {
         Ok(plan) => match crate::find_json::refusal(&plan, request, protocol_stdin) {
@@ -522,9 +343,6 @@ pub(crate) fn find_request(
     crate::find_json::run_block(host, source, plan, workers, started).map(drop)
 }
 
-fn event(id: &Request, name: &str, fill: impl FnOnce(&mut Object<'_>)) -> io::Result<()> {
-    event_to(&Destination::Stdout, id, name, fill)
-}
 fn event_to(
     destination: &Destination,
     id: &Request,
@@ -534,9 +352,6 @@ fn event_to(
     crate::find_json::emit_to(destination, &id.id, name, fill)
 }
 
-fn emit_request_error(id: Option<&str>, message: &str) -> io::Result<()> {
-    request_error(&Destination::Stdout, id, message)
-}
 pub(crate) fn request_error(
     destination: &Destination,
     id: Option<&str>,
@@ -549,12 +364,6 @@ pub(crate) fn request_error(
         .str("message", message);
     o.end();
     destination.send(&line)
-}
-fn send(line: &[u8]) -> io::Result<()> {
-    let mut out = io::stdout().lock();
-    out.write_all(line)?;
-    out.write_all(b"\n")?;
-    out.flush()
 }
 /// Grep shares find's byte frames and the connection's cancellation flag.
 pub(crate) fn grep_request(
@@ -576,4 +385,24 @@ pub(crate) fn grep_request(
             o.int("workers", workers as u64);
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_reader_preserves_a_partial_request_at_eof() -> io::Result<()> {
+        let input = br#"{"id":"eof","op":"search""#;
+        let mut reader = input.as_slice();
+        let mut line = Vec::new();
+        assert_eq!(read_line_bounded(&mut reader, &mut line)?, input.len());
+        assert_eq!(line, input);
+        assert!(
+            protocol::parse_request(&line).is_err_and(|error| error.id.as_deref() == Some("eof"))
+        );
+        line.clear();
+        assert_eq!(read_line_bounded(&mut reader, &mut line)?, 0);
+        Ok(())
+    }
 }

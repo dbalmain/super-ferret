@@ -164,6 +164,7 @@ impl Engine {
     /// Refreshes a query-only pair, reusing this catalog when its generation
     /// still matches a manifest read after the new content pin. `None` means
     /// no replacement is needed or no catalog exists; safe old pins survive.
+    #[cfg(test)]
     pub(crate) fn reload_with_content(&self, index: &Path) -> Result<Option<Self>, Error> {
         Self::open_pair(index, false, Some(self))
     }

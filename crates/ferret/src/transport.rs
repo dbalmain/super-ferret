@@ -1,5 +1,6 @@
-//! Event destinations shared by batch, JSON find and the socket host. Encoding
-//! stays in batch/find_json; destinations batch writes at event boundaries.
+//! Event destinations shared by JSON find and the socket host. Encoding
+//! stays in daemon/query and find_json; destinations batch writes at event
+//! boundaries.
 
 use crate::lock;
 use std::io::{self, Write};

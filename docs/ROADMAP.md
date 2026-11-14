@@ -97,7 +97,7 @@ The `$HOME` census:
 ## Re-plan after S1 (2026-09-30)
 
 D46–D49 reorder what follows S1: the daemon is the mode of operation (D46), with
-one engine hosted by `ferretd` or by an in-process batch run; `ferret find`
+one engine hosted by `ferretd`; `ferret find`
 takes find(1) syntax (D47); compaction comes first (D48). The order below runs
 through complete `find` support before S2.
 
@@ -707,6 +707,8 @@ multiple-heap span/ownership handling and query merging. It is a possible later
 optimisation, not part of this measured implementation. No base heap is copied.
 
 ### S1+ M4 — Covered batch recrawl producer (2026-10-04)
+
+The example code this section runs is at tag `batch-host-2026-11`.
 
 M4 is implemented: a resident writer session caches lookups and the checked
 view; the batch CLI appends a deterministic final change set instead of replacing
@@ -1394,6 +1396,8 @@ met and was not held as a requirement.
 
 ## S1b — The engine, batch mode and the daemon
 
+The deleted batch host and example code is at tag `batch-host-2026-11`.
+
 Design and build slices: [S1B.md](S1B.md) (M0, 2026-10-05).
 
 M0 specifies the shared library engine in `ferret`, batch JSON lines first,
@@ -1405,8 +1409,8 @@ The cost model distinguishes query resident bytes from writer caches, kernel
 watches and the measured 2.57–2.78 GiB oversized-rebuild path.
 
 One engine: open the catalog resident (names and inodes read in full, indexes
-mapped) and answer from memory (D46). Hosts: `ferret batch` (many queries in one
-run: CI and the test suites) and `ferretd` (inotify with a re-crawl backstop,
+mapped) and answer from memory (D46). The resident host is `ferretd`
+(inotify with a re-crawl backstop,
 directory entry counts kept current, idle-priority indexing, the politeness
 controller from the research). A one-shot query starts the daemon, or builds the
 engine in process when it cannot (D49).

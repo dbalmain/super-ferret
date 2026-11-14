@@ -1,4 +1,4 @@
-//! The batch request reader: parses one S1B batch-protocol request line
+//! The socket request reader: parses one S1B JSON-protocol request line
 //! (`docs/S1B.md` § Batch protocol) into a [`Request`].
 //!
 //! Hand-written per D58 B: the wire format is JSON lines (D57 A), but the
@@ -12,14 +12,13 @@
 //! daemon over this same codec), so [`parse_request`] never panics and never
 //! allocates without a bound tied to the input it has already validated.
 //!
-//! The batch host calls this reader; the socket host will reuse the codec
-//! unchanged.
+//! The socket host and its clients share this codec.
 
-/// Maximum length of one input line, in bytes, encoded form (S1B's batch
+/// Maximum length of one input line, in bytes, encoded form (S1B's JSON
 /// protocol limit).
 pub const MAX_LINE_BYTES: usize = 1 << 20; // 1 MiB
 
-/// Maximum number of elements in a request's `args` array (S1B's batch
+/// Maximum number of elements in a request's `args` array (S1B's JSON
 /// protocol limit).
 pub const MAX_ARGV_ELEMENTS: usize = 16_384;
 
@@ -38,7 +37,7 @@ mod value;
 use value::Parser;
 pub(crate) use value::{Value, base64_decode, parse_object};
 
-/// One parsed batch request.
+/// One parsed socket request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Request {
     pub id: String,
@@ -203,7 +202,7 @@ impl std::fmt::Display for RequestError {
 
 impl std::error::Error for RequestError {}
 
-/// Parses one batch request line. Strict JSON: every escape, `\u` with
+/// Parses one socket request line. Strict JSON: every escape, `\u` with
 /// surrogate pairs (a lone surrogate is rejected, never substituted), and
 /// numbers, which this schema uses only as unsigned integers (`limit`).
 /// Unknown optional fields are ignored; unknown `op` values and missing

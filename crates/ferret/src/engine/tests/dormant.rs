@@ -760,7 +760,7 @@ fn benign_writes_during_query_open_preserve_default_bound_execution() {
 /// D60 round 1: reload must exercise real engine replacement, including a
 /// second publication during the replacement's open, and reacquire coverage.
 #[test]
-fn batch_replacement_during_a_benign_write_reacquires_safe_coverage() {
+fn engine_replacement_during_a_benign_write_reacquires_safe_coverage() {
     assert!(std::env::var_os("FERRET_INDEX").is_none());
     let (tree, writer) = covered(10);
     let index = tree.0.join("index");
@@ -773,17 +773,8 @@ fn batch_replacement_during_a_benign_write_reacquires_safe_coverage() {
     CATALOG_LOAD_HOOK.set(Some(Box::new(move || {
         racing.compact().unwrap();
     })));
-    let dirs = crate::xdg::Dirs {
-        config: tree.0.join("config"),
-        data: index,
-        state: tree.0.join("state"),
-        cache: tree.0.join("cache"),
-    };
-    let request = crate::protocol::parse_request(br#"{"id":"coverage","op":"reload"}"#).unwrap();
-    let mut reader = Some(reader);
-    crate::batch::reload(&request, &mut reader, Some(&dirs)).unwrap();
+    let reader = reader.reload_with_content(&index).unwrap().unwrap();
     assert!(CATALOG_LOAD_HOOK.with_borrow(Option::is_none));
-    let reader = reader.unwrap();
     assert_ne!(reader.generation(), generation);
     let pin = reader.pin();
     assert_eq!(

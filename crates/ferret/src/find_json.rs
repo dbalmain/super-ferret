@@ -1,5 +1,5 @@
 //! JSON find framing and effects, shared by the CLI's `--json find` and the
-//! batch/socket host. Stdout uses the evaluator's transaction gate; stderr
+//! socket host. Stdout uses the evaluator's transaction gate; stderr
 //! streams independently during capture.
 
 use std::io::{self, BufRead, IsTerminal, Read, Write};
@@ -99,7 +99,7 @@ impl Failure {
 /// Runs one framed find block on `host`'s destination and returns find's
 /// native status: `begin` naming the generation `source` selected, then
 /// diagnostics and output frames, then `end`. Shared by the CLI's `--json
-/// find` and the batch/socket runner so the hosts cannot describe one find
+/// find` and the socket runner so the hosts cannot describe one find
 /// differently. Authority stays with the caller: it parsed and gated the
 /// plan, chose the source, and built `host` with its child stdin. A failed
 /// `plan` still gets its begin/end block; nothing is written after a
@@ -498,7 +498,7 @@ pub(crate) fn emit_to(
 }
 
 /// Writes a `"generation"` field: an object for a pinned engine, else null.
-/// Shared by find's `begin` and batch's `status`/`reload` events.
+/// Shared by find's `begin` and the daemon's `status`/`reload` events.
 pub(crate) fn generation(object: &mut Object<'_>, value: Option<ferret_catalog::Generation>) {
     if let Some(value) = value {
         object.object("generation", |o| {

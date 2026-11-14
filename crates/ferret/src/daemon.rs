@@ -1,7 +1,7 @@
 //! Socket lifecycle and retained writer ownership. Endpoint security lives in
 //! `endpoint`, ordinary CLI fallback/rendering in `client`, query admission
 //! and worker permits in `permits`, and a connection's requests in
-//! `requests`; query events use batch/find_json unchanged. No query holds the
+//! `requests`; query events use query/find_json unchanged. No query holds the
 //! engine-selection mutex during evaluation or socket writes.
 
 #[cfg(panic = "abort")]
@@ -10,6 +10,7 @@ compile_error!("ferretd requires panic unwinding for query isolation");
 mod client;
 mod endpoint;
 mod permits;
+mod query;
 mod requests;
 mod writer;
 pub(crate) use client::{

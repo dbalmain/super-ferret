@@ -322,7 +322,7 @@ cancellation) that at least three of them use, or a finding that they are
 different enough to stay. Do not merge two schedulers whose latency numbers were
 bought separately without re-running those benchmarks.
 
-### 9. Feature cuts (decision D144)
+### 9. Delete the batch host and example binaries (done, D144 A)
 
 Candidates, each measured:
 
@@ -333,6 +333,12 @@ Candidates, each measured:
 - **Example binaries**, 2,214 lines across `ferret-catalog/examples`,
   `ferret-crawl/examples` and `ferret/examples`: early drivers (`recrawl.rs`
   alone is 818). Milestone docs reference them; the product and gates do not.
+
+**Done (2026-11-14).** Deleted the sequential host and seven examples;
+shared query execution and bounded framing now live in `daemon/query.rs`.
+Six protocol tests now drive real sockets; ten host-only or covered tests
+were deleted. The dormant replacement regression keeps its engine race.
+The removed code is at local tag `batch-host-2026-11`.
 
 ### 10. Archive closed docs and raw measurements (decision D145)
 

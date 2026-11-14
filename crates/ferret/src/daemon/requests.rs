@@ -57,7 +57,7 @@ fn read_requests(
     let mut line = Vec::new();
     loop {
         line.clear();
-        match crate::batch::read_line_bounded(&mut reader, &mut line) {
+        match super::query::read_line_bounded(&mut reader, &mut line) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
@@ -184,13 +184,13 @@ fn answer(
 ) -> io::Result<Answer> {
     if line.len() > protocol::MAX_LINE_BYTES {
         let id = protocol::recover_id(line);
-        crate::batch::request_error(destination, id.as_deref(), "LineTooLong")?;
+        super::query::request_error(destination, id.as_deref(), "LineTooLong")?;
         return Ok(Answer::Rejected);
     }
     let request = match protocol::parse_request(line) {
         Ok(request) => request,
         Err(error) => {
-            crate::batch::request_error(destination, error.id.as_deref(), &error.kind.to_string())?;
+            super::query::request_error(destination, error.id.as_deref(), &error.kind.to_string())?;
             return Ok(Answer::Rejected);
         }
     };
@@ -327,7 +327,7 @@ fn select(
     request: &Request,
     destination: &Destination,
 ) -> io::Result<Option<QuerySession>> {
-    // Freshness preparation can itself panic before batch emits begin. Turn
+    // Freshness preparation can itself panic before the query emits begin. Turn
     // that failure into an ordinary null-generation runtime-error block.
     let selected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pin(host)))
         .unwrap_or_else(|_| Err(io::Error::other("engine selection panicked")));
@@ -358,13 +358,8 @@ fn serve_search(
     // verification workers before then, including cancellation, client
     // disconnect and a broken socket write.
     let grant = host.permits.take(session.search_threads());
-    let result = crate::batch::search_request(
-        request,
-        Some(session),
-        None,
-        destination,
-        Some(grant.workers()),
-    );
+    let result =
+        super::query::search_request(request, Some(session), destination, Some(grant.workers()));
     drop(grant);
     result
 }
@@ -384,7 +379,7 @@ fn serve_grep(
         .as_ref()
         .map_or(1, |options| options.threads.min(session.search_threads()));
     let grant = host.permits.take(asked);
-    let result = crate::batch::grep_request(
+    let result = super::query::grep_request(
         request,
         Some(session),
         destination,
@@ -411,7 +406,7 @@ fn serve_find(
         .capabilities
         .retain(|capability| capability == "test-find-panic");
     let grant = host.permits.take(ferret_crawl::default_workers());
-    let result = crate::batch::find_request(
+    let result = super::query::find_request(
         &request,
         Path::new("/"),
         Some(session),
