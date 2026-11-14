@@ -399,6 +399,70 @@ evicted, and index bytes.
 
 See DECISIONS.md D146. No code until it is answered.
 
+## From reading the catalog (2026-11-14)
+
+Read: `lib`, `format`, `read` and its submodules, `build`, `compact`,
+`resident_names`, and the call sites in `ferret-crawl` and `ferret`.
+**Not read:** `log`, `overlay`, `session`, `batch`, `transaction` beyond
+their headers. The overall shape (checkpoint, change log, overlay, two
+writers) is deliberate and I found nothing to cut wholesale.
+
+### 13. One representation of names
+
+**What is there.** Names exist in two forms. On disk the checkpoint holds
+the raw heap and an offset column (D28 A). A resident engine
+(`Engine` with `one_shot == false`, `engine.rs:213`) then calls
+`Catalog::into_resident`, which sorts every name on up to eight threads
+into the interned dictionary D54 B chose, on every open. A one-shot
+command keeps the raw heap. So every name accessor in `read/names.rs` and
+`NameReader` has two branches, and name search has two paths (a pass over
+all names; the resident `NameIndex`).
+
+**Dead already.** `Catalog::name_heap`, `name_start` and `name_at` have no
+caller outside tests and `examples/`. They are the D14 heap-scan interface,
+and they are what the "legacy heap" in item 3 serves. Delete them with
+item 3; that needs no format change.
+
+**The larger change (format bump, allowed).** Write the interned
+dictionary, row keys and row postings into the checkpoint and read them
+from both kinds of engine. That removes the build at open, the raw heap
+and offset column, and one branch of every accessor. Estimate: 500 to 900
+lines, and a faster daemon start.
+
+**Measure before building**, because this could be a regression for
+one-shot commands: time `ferret find` one-shot against the heap today, and
+the dictionary's load cost if it were a section (D38 B loads sections
+lazily; D54's bench in `~/w/name-index-bench` has the build cost). If a
+one-shot name query gets slower, stop and report.
+
+### 14. One checkpoint serializer
+
+`build/write.rs` (from walk batches) and `compact.rs` (from a view with its
+overlay) each implement the whole snapshot format: a sizing pass that
+computes every column's base and width, then a writer per section. Each
+column is therefore described in four places. They have already drifted in
+form: `compact` writes the revealed list inside `write_names` and
+`build` after the tables; `compact::write_dirs` appends search-suppressed
+bits to the traversed section and `build::write_dirs` has no such code.
+
+**First, check that difference.** If a fresh build can never hold a
+suppressed directory, say where that is guaranteed; if it can, this is a
+bug and comes before any refactor.
+
+**Then** put the format behind one writer fed by a row source: a trait
+with the names in order, the directory rows, the inode rows, the string
+tables and the documents; `build::Plan` and `compact::Plan` implement it.
+Estimate: 300 to 400 lines removed. The D40 memory rule (bounded buffers,
+batches freed as sections finish) must survive; `build` frees structures
+between sections and the trait must let it.
+
+### 15. Catalog packing under the D143 rule
+
+Item 6 names `packed`. The catalog has three more hand-rolled packers that
+the same rule covers: `format/encode.rs` `Bits` (a bit writer, which
+`intpack::bits` already is), and in `resident_names.rs` the owned
+fixed-width array and `PackedStrings`. Do them with item 6.
+
 ## Not surveyed in depth
 
 Say so in the done-note if you find something larger than the items above:
