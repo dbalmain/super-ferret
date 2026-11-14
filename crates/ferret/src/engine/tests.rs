@@ -681,36 +681,12 @@ fn an_older_content_publication_cannot_replace_a_newer_sequence() {
     engine.attach_content(&tree.0.join("index")).unwrap();
     engine.follow_content(&Budget::unbounded()).unwrap();
     let older = engine.pin().content.unwrap();
-    let saved = tree.0.join("older/index");
-    fs::create_dir_all(&saved).unwrap();
-    for entry in fs::read_dir(tree.0.join("index/index")).unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_type().unwrap().is_file() {
-            fs::copy(entry.path(), saved.join(entry.file_name())).unwrap();
-        }
-    }
     tree.publish(&engine);
     engine.follow_content(&Budget::unbounded()).unwrap();
     let newer = engine.pin().content.unwrap();
     assert!(newer.manifest().sequence > older.manifest().sequence);
 
     engine.select_content(older);
-    assert!(Arc::ptr_eq(&engine.pin().content.unwrap(), &newer));
-    assert!(
-        engine
-            .reload_with_content(&tree.0.join("older"))
-            .unwrap()
-            .is_none()
-    );
-    assert!(Arc::ptr_eq(&engine.pin().content.unwrap(), &newer));
-    // An absent reader open used to assign None directly, discarding even
-    // a newer view already published for this catalog generation.
-    assert!(
-        engine
-            .reload_with_content(&tree.0.join("absent"))
-            .unwrap()
-            .is_none()
-    );
     assert!(Arc::ptr_eq(&engine.pin().content.unwrap(), &newer));
 }
 

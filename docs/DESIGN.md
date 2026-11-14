@@ -64,7 +64,7 @@ ferret-bench   → anything; nothing depends on it
 | `ferret-index`   | segments over doc ids; each structure is a `Source` of the candidate seam                                                              | source/document files, paths, inodes |
 | `ferret-verify`  | matching a query atom against bytes a host has read (the crawl bracket, adapted by `ferret`); GNU find regex dialects                  | how candidates were found            |
 | `ferret-query`   | query syntax, planning, execution, result rows; find's parser, walk and actions; grep's argv, line records and verification scheduling | any structure's on-disk format       |
-| `ferret`         | CLI, config, XDG, JSON output, query log; shared engine coordination and daemon host (S1b)                                      | —                                    |
+| `ferret`         | CLI, config, XDG, JSON output, query log; shared engine coordination and daemon host (S1b)                                             | —                                    |
 
 The host coordinates D60 A′ revival permissions without a crate edge: under
 its writer gate, `ferret` grants dormancy from the selected index's coverage

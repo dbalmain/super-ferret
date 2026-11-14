@@ -41,7 +41,8 @@ struct Tree {
 }
 impl Tree {
     fn new() -> Self {
-        let base = fixture::reserve("ferret-watch");
+        // Leave room for the socket name under a worktree-local TMPDIR.
+        let base = fixture::reserve("fw");
         for dir in ["src/left/deep", "src/right", "outside", "home/runtime"] {
             fs::create_dir_all(base.join(dir))
                 .unwrap_or_else(|error| panic!("fixture directories: {error:?}"));

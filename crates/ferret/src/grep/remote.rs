@@ -64,10 +64,10 @@ fn temp_dir() -> Option<Vec<u8>> {
 
 pub(crate) fn serve(
     request: &Request,
-    pin: Option<&engine::QuerySession>,
+    pin: &engine::QuerySession,
     destination: &Destination,
     requests: usize,
-    granted: Option<usize>,
+    granted: usize,
 ) -> io::Result<Exit> {
     let start = std::time::Instant::now();
     let record = AtomicU64::new(0);
@@ -132,14 +132,11 @@ pub(crate) fn serve(
         Ok(None) => return Ok(Exit::NoMatch),
         Err(message) => return Ok(runtime.failure(&message)),
     };
-    let Some(pin) = pin else {
-        return Ok(runtime.failure("no index available"));
-    };
     // The daemon's shared pool grants `granted` before any pool is sized.
     // Client `options.threads` is only an upper bound, and so is the resident
     // search-thread cap.
     let cap = options.threads.min(pin.search_threads());
-    let threads = granted.unwrap_or(cap).min(cap).max(1);
+    let threads = granted.min(cap).max(1);
     runtime.descriptors = Some(Arc::new(line_grep::IoBudget::for_request(
         threads, requests,
     )));
@@ -250,7 +247,7 @@ fn request_cwd(request: &Request) -> Result<PathBuf, &'static str> {
 /// Answers `--files` from the pinned catalog.
 fn list(
     plan: &line_grep::Names,
-    pin: Option<&engine::QuerySession>,
+    pin: &engine::QuerySession,
     cwd: &Path,
     tty: bool,
     writer: FrameWriter<'_>,
@@ -259,9 +256,6 @@ fn list(
     if plan.traversal.live || plan.traversal.unrestricted {
         return runtime.failure("socket grep requires indexed directory operands");
     }
-    let Some(pin) = pin else {
-        return runtime.failure("no index available");
-    };
     let block = !plan.presentation.null;
     with_writer(
         writer,

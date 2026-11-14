@@ -34,7 +34,8 @@ struct Tree {
 }
 impl Tree {
     fn new() -> Self {
-        let base = fixture::reserve("ferret-daemon");
+        // Leave room for the socket name under a worktree-local TMPDIR.
+        let base = fixture::reserve("fd");
         fs::create_dir_all(base.join("src/nested")).unwrap();
         fs::create_dir_all(base.join("home/runtime")).unwrap();
         fs::set_permissions(base.join("home/runtime"), fs::Permissions::from_mode(0o700)).unwrap();

@@ -55,7 +55,7 @@ deletions that make every later item smaller.
 | 6   | Port `packed` improvements into intpack; no change here| 0                            | low    | answered   |
 | 7   | One glob engine instead of four                    | 400 to 700 (estimate)        | medium | no         |
 | 8   | One worker-pool primitive instead of six           | 600 to 1,000 (estimate)      | high   | no         |
-| 9   | Delete the batch host and example binaries         | 3,600 (measured)             | low    | answered A |
+| 9   | Delete the batch host and example binaries         | 3,600 (measured)             | low    | done       |
 | 10  | Archive closed docs to a companion repository      | 30,000 non-Rust (estimate)   | low    | answered A |
 | 11  | Build the D66 phrase pair filter (adds code)       | adds about 1,500             | high   | no         |
 | 12  | Regex engine: measure before deciding              | 0 now                        |        | D146       |
@@ -336,8 +336,8 @@ Candidates, each measured:
 
 **Done (2026-11-14).** Deleted the sequential host and seven examples;
 shared query execution and bounded framing now live in `daemon/query.rs`.
-Six protocol tests now drive real sockets; ten host-only or covered tests
-were deleted. The dormant replacement regression keeps its engine race.
+Seven protocol tests now drive real sockets; nine host-only or covered tests
+were deleted. Removed the unused query-only reload path and its regression.
 The removed code is at local tag `batch-host-2026-11`.
 
 ### 10. Archive closed docs and raw measurements (decision D145)

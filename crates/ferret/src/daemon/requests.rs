@@ -358,8 +358,7 @@ fn serve_search(
     // verification workers before then, including cancellation, client
     // disconnect and a broken socket write.
     let grant = host.permits.take(session.search_threads());
-    let result =
-        super::query::search_request(request, Some(session), destination, Some(grant.workers()));
+    let result = super::query::search_request(request, session, destination, grant.workers());
     drop(grant);
     result
 }
@@ -381,10 +380,10 @@ fn serve_grep(
     let grant = host.permits.take(asked);
     let result = super::query::grep_request(
         request,
-        Some(session),
+        session,
         destination,
         host.query_limit,
-        Some(grant.workers()),
+        grant.workers(),
     );
     drop(grant);
     result
@@ -406,14 +405,7 @@ fn serve_find(
         .capabilities
         .retain(|capability| capability == "test-find-panic");
     let grant = host.permits.take(ferret_crawl::default_workers());
-    let result = super::query::find_request(
-        &request,
-        Path::new("/"),
-        Some(session),
-        true,
-        destination,
-        grant.workers(),
-    );
+    let result = super::query::find_request(&request, session, destination, grant.workers());
     drop(grant);
     result
 }

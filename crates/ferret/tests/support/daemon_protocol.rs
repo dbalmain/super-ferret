@@ -296,3 +296,94 @@ fn protocol_grep_refuses_the_cli_refused_colour_multiline_omission() {
     assert_eq!(decoded_frames(&output, "stdout"), b"", "{text}");
     assert_eq!(decoded_frames(&output, "stderr"), cli.stderr, "{text}");
 }
+
+fn assert_json_lines(tree: &Tree, bytes: &[u8]) {
+    let mut child = fixture::command("python3", &tree.base)
+        .args([
+            "-c",
+            "import json,sys; [json.loads(line) for line in sys.stdin.buffer]",
+        ])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(bytes).unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
+// Refusal must precede both exec and output-file preparation (review round 1).
+#[test]
+fn every_host_refusal_precedes_commands_and_output_file_preparation() {
+    for (options, expected_error, prompt) in [
+        (r#""child_stdin":"null""#, "LocalEffectsRequired", "-exec"),
+        (
+            r#""capabilities":["local-effects"],"child_stdin":"null""#,
+            "LocalEffectsRequired",
+            "-ok",
+        ),
+        (
+            r#""capabilities":["local-effects"],"child_stdin":"null""#,
+            "LocalEffectsRequired",
+            "-okdir",
+        ),
+        (
+            r#""capabilities":["local-effects","interactive"],"child_stdin":"null""#,
+            "LocalEffectsRequired",
+            "-ok",
+        ),
+        (
+            r#""capabilities":["local-effects","interactive"],"child_stdin":"null""#,
+            "LocalEffectsRequired",
+            "-okdir",
+        ),
+        (
+            r#""capabilities":["local-effects"],"child_stdin":"inherit""#,
+            "ChildStdinOnProtocol",
+            "-exec",
+        ),
+        (
+            r#""capabilities":["local-effects"]"#,
+            "LocalEffectsRequired",
+            "-exec",
+        ),
+    ] {
+        let tree = Protocol::new();
+        fs::write(tree.0.base.join("result"), b"do not truncate").unwrap();
+        // The unconditional exec and fprint precede the interactive action;
+        // validating only when confirm is reached would already mutate.
+        let mut input = request(
+            "refuse",
+            &[
+                "src",
+                "-exec",
+                "touch",
+                "MARKER",
+                ";",
+                "-fprint",
+                "result",
+                prompt,
+                "touch",
+                "PROMPT_MARKER",
+                ";",
+            ],
+            tree.0.base.to_str().unwrap(),
+        );
+        input.truncate(input.len() - 2);
+        input.extend_from_slice(format!(",{options}}}\n").as_bytes());
+        let output = tree.run(&input);
+        assert_json_lines(&tree.0, &output);
+        assert!(!tree.0.base.join("MARKER").exists());
+        assert!(!tree.0.base.join("src/PROMPT_MARKER").exists());
+        assert!(!tree.0.base.join("PROMPT_MARKER").exists());
+        assert_eq!(
+            fs::read(tree.0.base.join("result")).unwrap(),
+            b"do not truncate"
+        );
+        let lines = event_lines(&output, "refuse");
+        assert_eq!(lines.len(), 2, "{options}: {lines:?}");
+        assert!(
+            lines[1].contains(&format!("\"error\":\"{expected_error}\"")),
+            "{options}: {lines:?}"
+        );
+        assert!(lines[1].contains("\"exit\":1"));
+    }
+}

@@ -224,7 +224,7 @@ pub fn run(args: &[OsString], index: Option<&Path>) -> Exit {
 /// child's stdin inherits the caller's, as the raw CLI does; `-ok`/`-okdir`
 /// still refuse outside a terminal (`FrameOutput::confirm` checks that
 /// itself). There is no protocol caller here to withhold
-/// `local-effects`/`interactive` from, so `find_json::refusal`'s capability
+/// `local-effects`/`interactive` from, so `find_json::socket_refusal`'s effects
 /// gate does not apply; this host runs every action the plan asks for. The
 /// process exit status is find's native status (`Exit::Ok`/`Exit::NoMatch`);
 /// parse and resolution failures are reported as a `diagnostic` plus an `end`

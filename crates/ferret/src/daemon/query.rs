@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::io::{self, BufRead};
 use std::ops::ControlFlow;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
 
 use ferret_query::find::Plan;
@@ -19,7 +19,7 @@ use crate::protocol::{self, Request};
 use crate::search::{self, Summary, json_row};
 use crate::transport::Destination;
 
-pub(crate) fn read_line_bounded(
+pub(super) fn read_line_bounded(
     reader: &mut impl BufRead,
     line: &mut Vec<u8>,
 ) -> io::Result<usize> {
@@ -43,18 +43,18 @@ pub(crate) fn read_line_bounded(
     }
 }
 
-pub(crate) fn search_request(
+pub(super) fn search_request(
     request: &Request,
-    session: Option<QuerySession>,
+    session: QuerySession,
     destination: &Destination,
-    workers: Option<usize>,
+    workers: usize,
 ) -> io::Result<()> {
     let started = Instant::now();
     let now = request.start_unix_ns.map_or_else(SystemTime::now, |ns| {
         SystemTime::UNIX_EPOCH + std::time::Duration::from_nanos(ns)
     });
     event_to(destination, request, "begin", |o| {
-        generation(o, session.as_ref().map(QuerySession::generation))
+        generation(o, Some(session.generation()))
     })?;
     let atoms: Vec<_> = request
         .args
@@ -63,12 +63,9 @@ pub(crate) fn search_request(
         .map(OsString::from_vec)
         .collect();
     let parsed = Query::from_args(atoms.iter().map(|atom| atom.as_bytes()), now);
-    let outcome = match (&parsed, session.as_ref()) {
-        (Ok(query), Some(session)) => {
-            search_session(request, query, session, destination, workers, started)?
-        }
-        (Ok(_), None) => Outcome::failed(3, "cannot open index".to_owned()),
-        (Err(error), _) => Outcome::failed(2, error.to_string()),
+    let outcome = match &parsed {
+        Ok(query) => search_session(request, query, &session, destination, workers, started)?,
+        Err(error) => Outcome::failed(2, error.to_string()),
     };
     let Outcome {
         rows,
@@ -87,12 +84,10 @@ pub(crate) fn search_request(
             |query| search::Plan::new(query, stats.as_ref(), refused.as_ref()),
         ),
         bytes_read,
-        size: session.as_ref().map(|session| {
-            (
-                session.catalog().name_count(),
-                session.catalog().inode_count(),
-            )
-        }),
+        size: Some((
+            session.catalog().name_count(),
+            session.catalog().inode_count(),
+        )),
         stats: stats.as_ref(),
         error: query_error.as_deref(),
     };
@@ -104,13 +99,11 @@ pub(crate) fn search_request(
             .int("elapsed_us", elapsed)
             .opt_int("first_row_us", first_row);
         summary.fields(o);
-        if let Some(workers) = workers {
-            o.int("workers", workers as u64);
-        }
+        o.int("workers", workers as u64);
     })
 }
 
-/// What a search request reports in its `end` event and log line, besides
+/// What a search request reports in its `end` event, besides
 /// the rows it sent.
 struct Outcome {
     rows: u64,
@@ -179,7 +172,7 @@ fn search_session(
     query: &Query,
     session: &QuerySession,
     destination: &Destination,
-    workers: Option<usize>,
+    workers: usize,
     started: Instant,
 ) -> io::Result<Outcome> {
     let catalog = session.catalog();
@@ -209,7 +202,7 @@ fn search_session(
             query,
             &crate::engine::SearchOptions {
                 uncovered_limit: bound,
-                threads: workers,
+                threads: Some(workers),
                 cancelled: destination.cancellation(),
                 ..Default::default()
             },
@@ -293,11 +286,9 @@ impl RowSink<'_> {
     }
 }
 
-pub(crate) fn find_request(
+pub(super) fn find_request(
     request: &Request,
-    launch_cwd: &Path,
-    session: Option<QuerySession>,
-    protocol_stdin: bool,
+    session: QuerySession,
     destination: &Destination,
     workers: usize,
 ) -> io::Result<()> {
@@ -305,11 +296,10 @@ pub(crate) fn find_request(
     let now = request.start_unix_ns.map_or_else(SystemTime::now, |ns| {
         SystemTime::UNIX_EPOCH + std::time::Duration::from_nanos(ns)
     });
-    let cwd = request
-        .cwd
-        .as_deref()
-        .map(|bytes| PathBuf::from(OsString::from_vec(bytes.to_vec())))
-        .map_or(launch_cwd.to_owned(), |cwd| cwd);
+    let cwd = match request.cwd.as_deref() {
+        Some(bytes) => PathBuf::from(OsString::from_vec(bytes.to_vec())),
+        None => PathBuf::from("/"),
+    };
     let args: Vec<_> = request
         .args
         .iter()
@@ -319,7 +309,7 @@ pub(crate) fn find_request(
     // The socket host's authority: a plan the request's capabilities or
     // stdin do not permit ends the block refused.
     let plan = match Plan::parse_at(&args, &cwd, now) {
-        Ok(plan) => match crate::find_json::refusal(&plan, request, protocol_stdin) {
+        Ok(plan) => match crate::find_json::socket_refusal(&plan, request.child_stdin) {
             Some(refusal) => Err(Failure::refused(refusal)),
             None => Ok(plan),
         },
@@ -337,9 +327,7 @@ pub(crate) fn find_request(
             .iter()
             .any(|capability| capability == "test-find-panic"),
     );
-    let source = session.map_or(FindSource::Live, |session| {
-        FindSource::Pinned(Box::new(session))
-    });
+    let source = FindSource::Pinned(Box::new(session));
     crate::find_json::run_block(host, source, plan, workers, started).map(drop)
 }
 
@@ -352,7 +340,7 @@ fn event_to(
     crate::find_json::emit_to(destination, &id.id, name, fill)
 }
 
-pub(crate) fn request_error(
+pub(super) fn request_error(
     destination: &Destination,
     id: Option<&str>,
     message: &str,
@@ -366,24 +354,21 @@ pub(crate) fn request_error(
     destination.send(&line)
 }
 /// Grep shares find's byte frames and the connection's cancellation flag.
-pub(crate) fn grep_request(
+pub(super) fn grep_request(
     request: &Request,
-    session: Option<QuerySession>,
+    session: QuerySession,
     destination: &Destination,
     requests: usize,
-    workers: Option<usize>,
+    workers: usize,
 ) -> io::Result<()> {
     event_to(destination, request, "begin", |o| {
-        generation(o, session.as_ref().map(QuerySession::generation))
+        generation(o, Some(session.generation()))
     })?;
-    let exit =
-        crate::grep::remote::serve(request, session.as_ref(), destination, requests, workers)?;
+    let exit = crate::grep::remote::serve(request, &session, destination, requests, workers)?;
     event_to(destination, request, "end", |o| {
         o.int("exit", exit as u8)
             .bool("cancelled", destination.cancelled());
-        if let Some(workers) = workers {
-            o.int("workers", workers as u64);
-        }
+        o.int("workers", workers as u64);
     })
 }
 

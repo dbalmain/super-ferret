@@ -1,5 +1,6 @@
 //! Fresh disk pins, root probes and durable coverage. Content is pinned before
-//! catalog exactly as in Engine::open_pair; no writer or recovery is opened.
+//! catalog exactly as in Engine::open_with_content; no writer or recovery is
+//! opened.
 
 use std::collections::HashSet;
 use std::ffi::OsStr;

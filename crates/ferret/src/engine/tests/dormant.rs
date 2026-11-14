@@ -87,17 +87,12 @@ fn indexed(engine: &Engine, doc: u32) {
 /// original descriptors, while the later catalog sees the death.
 #[test]
 fn query_only_open_cannot_lose_a_document_purged_after_its_catalog_read() {
-    for (one_shot, reload) in [(false, false), (true, false), (false, true), (true, true)] {
+    for one_shot in [false, true] {
         let (tree, writer) = covered(10);
         let tree = Arc::new(tree);
         let index = tree.0.join("index");
         let generation = writer.generation();
         let sequence = writer.pin().content().unwrap().manifest().sequence;
-        let previous = reload.then(|| {
-            Engine::open_with_content(&index, one_shot)
-                .unwrap()
-                .unwrap()
-        });
         let moved = tree.clone();
         CONTENT_OPEN_HOOK.set(Some(Box::new(move || {
             let path = moved.0.join("root/d0/0.txt");
@@ -111,12 +106,9 @@ fn query_only_open_cannot_lose_a_document_purged_after_its_catalog_read() {
             assert_eq!(merged.purged, 1);
             fs::rename(hidden, path).unwrap();
         })));
-        let reader = match previous {
-            Some(previous) => previous.reload_with_content(&index),
-            None => Engine::open_with_content(&index, one_shot),
-        }
-        .unwrap()
-        .unwrap();
+        let reader = Engine::open_with_content(&index, one_shot)
+            .unwrap()
+            .unwrap();
         let pin = reader.pin();
         let query = Query::from_args([b"text:alpha".as_slice()], SystemTime::now()).unwrap();
         assert_eq!(
@@ -755,51 +747,6 @@ fn benign_writes_during_query_open_preserve_default_bound_execution() {
             10_001
         );
     }
-}
-
-/// D60 round 1: reload must exercise real engine replacement, including a
-/// second publication during the replacement's open, and reacquire coverage.
-#[test]
-fn engine_replacement_during_a_benign_write_reacquires_safe_coverage() {
-    assert!(std::env::var_os("FERRET_INDEX").is_none());
-    let (tree, writer) = covered(10);
-    let index = tree.0.join("index");
-    let reader = Engine::open_with_content(&index, false).unwrap().unwrap();
-    let previous = reader.pin().content.unwrap();
-    let generation = reader.generation();
-    let writer = Arc::new(writer);
-    writer.compact().unwrap();
-    let racing = writer.clone();
-    CATALOG_LOAD_HOOK.set(Some(Box::new(move || {
-        racing.compact().unwrap();
-    })));
-    let reader = reader.reload_with_content(&index).unwrap().unwrap();
-    assert!(CATALOG_LOAD_HOOK.with_borrow(Option::is_none));
-    assert_ne!(reader.generation(), generation);
-    let pin = reader.pin();
-    assert_eq!(
-        writer.pin().content.unwrap().manifest().sequence,
-        previous.manifest().sequence
-    );
-    assert_eq!(previous.lookup(b"alpha").unwrap().len(), 10);
-    assert!(
-        pin.content().is_some(),
-        "replacement must reacquire unchanged coverage"
-    );
-    let query = Query::from_args([b"text:alpha".as_slice()], SystemTime::now()).unwrap();
-    assert_eq!(
-        pin.search(
-            &query,
-            &crate::engine::SearchOptions {
-                uncovered_limit: Some(0),
-                ..Default::default()
-            },
-            |_| ControlFlow::Continue(())
-        )
-        .unwrap()
-        .rows,
-        10
-    );
 }
 
 /// D60: index-first ordering does not replace compatibility checks. A

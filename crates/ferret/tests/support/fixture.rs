@@ -45,8 +45,6 @@ pub fn lock_refusals(base: &Path) -> String {
 #[allow(dead_code)]
 pub fn reserve(prefix: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    // Leave room for runtime socket names under an isolated worktree TMPDIR.
-    let prefix: String = prefix.chars().take(3).collect();
     loop {
         let base = std::env::temp_dir().join(format!(
             "{prefix}-{}-{:08}",

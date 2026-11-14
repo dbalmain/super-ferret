@@ -17,7 +17,7 @@ use ferret_query::find::{Effects, OutputBuffer, Plan, WalkError, mark_output_fai
 use crate::find::FindSource;
 use crate::json::Object;
 use crate::lock;
-use crate::protocol::{ChildStdin, Request};
+use crate::protocol::ChildStdin;
 use crate::transport::Destination;
 
 const PART: usize = 64 * 1024;
@@ -26,9 +26,6 @@ const PART: usize = 64 * 1024;
 pub(crate) enum Refusal {
     ChildStdinOnProtocol,
     LocalEffectsRequired,
-    InteractiveRequired,
-    Noninteractive,
-    ChildStdinRequired,
 }
 
 impl Refusal {
@@ -36,41 +33,17 @@ impl Refusal {
         match self {
             Self::ChildStdinOnProtocol => "ChildStdinOnProtocol",
             Self::LocalEffectsRequired => "LocalEffectsRequired",
-            Self::InteractiveRequired => "InteractiveRequired",
-            Self::Noninteractive => "Noninteractive",
-            Self::ChildStdinRequired => "ChildStdinRequired",
         }
     }
 }
 
-pub(crate) fn refusal(plan: &Plan, request: &Request, protocol_stdin: bool) -> Option<Refusal> {
-    if request.child_stdin == Some(ChildStdin::Inherit) && protocol_stdin {
+/// Socket find never grants effects and cannot lend protocol stdin to a child.
+pub(crate) fn socket_refusal(plan: &Plan, child_stdin: Option<ChildStdin>) -> Option<Refusal> {
+    if child_stdin == Some(ChildStdin::Inherit) {
         return Some(Refusal::ChildStdinOnProtocol);
     }
-    if plan.has_side_effects()
-        && !request
-            .capabilities
-            .iter()
-            .any(|name| name == "local-effects")
-    {
-        return Some(Refusal::LocalEffectsRequired);
-    }
-    if plan.requires_interactive() {
-        if !request
-            .capabilities
-            .iter()
-            .any(|name| name == "interactive")
-        {
-            return Some(Refusal::InteractiveRequired);
-        }
-        if protocol_stdin || !io::stdin().is_terminal() {
-            return Some(Refusal::Noninteractive);
-        }
-    }
-    if plan.runs_commands() && request.child_stdin.is_none() {
-        return Some(Refusal::ChildStdinRequired);
-    }
-    None
+    plan.has_side_effects()
+        .then_some(Refusal::LocalEffectsRequired)
 }
 
 /// Why a find block ends before its walk: the diagnostic code it reports, if

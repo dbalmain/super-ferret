@@ -158,41 +158,11 @@ impl Engine {
     /// An absent or incompatible index leaves all
     /// documents uncovered; no catalog returns `None`.
     pub fn open_with_content(index: &Path, one_shot: bool) -> Result<Option<Self>, Error> {
-        Self::open_pair(index, one_shot, None)
-    }
-
-    /// Refreshes a query-only pair, reusing this catalog when its generation
-    /// still matches a manifest read after the new content pin. `None` means
-    /// no replacement is needed or no catalog exists; safe old pins survive.
-    #[cfg(test)]
-    pub(crate) fn reload_with_content(&self, index: &Path) -> Result<Option<Self>, Error> {
-        Self::open_pair(index, false, Some(self))
-    }
-
-    fn open_pair(
-        index: &Path,
-        one_shot: bool,
-        previous: Option<&Self>,
-    ) -> Result<Option<Self>, Error> {
-        let pin = previous.map(Self::pin);
-        let threads = pin
-            .as_ref()
-            .map_or_else(|| Threads::new(index), |pin| pin.threads.clone());
+        let threads = Threads::new(index);
         let content = ferret_index::View::open_unpaired(&index.join(CONTENT_DIR), threads.get())
             .map_err(Error::Content)?;
         #[cfg(test)]
         tests::content_open_checkpoint();
-        if let Some(pin) = pin
-            && Catalog::published_generation(index).map_err(Error::Catalog)?
-                == Some(pin.generation())
-        {
-            if let Some(content) = content
-                && let Some(previous) = previous
-            {
-                previous.select_content(Arc::new(content));
-            }
-            return Ok(None);
-        }
         let Some(engine) = Self::open_query(index, one_shot, threads).map_err(Error::Catalog)?
         else {
             return Ok(None);
