@@ -488,3 +488,32 @@ fn ignored_names_and_specials_never_become_search_rows() {
         assert_eq!(rows, expected, "{query}");
     }
 }
+
+#[test]
+fn raw_execution_rejects_resident_name_options() {
+    // Options must not disappear when the caller has no resident name index.
+    let scratch = Scratch::new("raw-name-options");
+    let catalog = sample(&scratch);
+    let query = Query::parse("readme", now()).unwrap();
+    let scope = ferret_catalog::Handle {
+        generation: catalog.generation(),
+        id: ferret_catalog::InoId(0),
+    };
+    for scoped in [true, false] {
+        let options = crate::RunOptions {
+            scope: scoped.then_some(scope),
+            forced_plan: (!scoped).then_some(crate::NamePlan::ScopeWalk),
+            ..Default::default()
+        };
+        let error = query
+            .run(&catalog, None, &options, |_| {
+                panic!("unsupported options emitted a row")
+            })
+            .unwrap_err();
+        assert!(matches!(
+            (scoped, error),
+            (true, crate::RunError::ScopeUnavailable)
+                | (false, crate::RunError::ForcedPlanUnavailable)
+        ));
+    }
+}

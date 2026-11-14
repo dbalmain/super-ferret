@@ -104,7 +104,6 @@ fn search(
         query,
         &ferret::engine::SearchOptions {
             uncovered_limit: bound,
-            cancelled: None,
             ..Default::default()
         },
         |row| {
@@ -561,6 +560,13 @@ fn oracle(seed: u64, files: usize, queries: usize) {
     check(&pin, &mut rng, queries, "full");
 }
 
+fn scan() -> ferret::engine::SearchOptions<'static> {
+    ferret::engine::SearchOptions {
+        uncovered_limit: None,
+        ..Default::default()
+    }
+}
+
 #[test]
 fn text_queries_equal_the_oracle_at_every_coverage() {
     for seed in 0..6 {
@@ -807,9 +813,8 @@ fn an_already_cancelled_content_query_reads_no_postings() {
         .search(
             &query(&["text:alpha"]),
             &ferret::engine::SearchOptions {
-                uncovered_limit: None,
                 cancelled: Some(&cancelled),
-                ..Default::default()
+                ..scan()
             },
             |_| panic!("cancelled query emitted a row"),
         )
@@ -846,10 +851,8 @@ fn a_result_callback_cannot_redirect_later_directory_reads() {
         .search(
             &query(&["text:alpha beta"]),
             &ferret::engine::SearchOptions {
-                uncovered_limit: None,
                 threads: Some(1),
-                cancelled: None,
-                ..Default::default()
+                ..scan()
             },
             |row| {
                 rows.push(row.path.to_vec());
@@ -990,9 +993,8 @@ fn an_already_cancelled_query_performs_no_index_io() {
         pin.search(
             &terms,
             &ferret::engine::SearchOptions {
-                uncovered_limit: None,
                 cancelled: Some(&cancelled),
-                ..Default::default()
+                ..scan()
             },
             |_| panic!("cancelled row")
         )
@@ -1537,7 +1539,6 @@ fn output(
             &ferret::engine::SearchOptions {
                 uncovered_limit: bound,
                 threads: Some(threads),
-                cancelled: None,
                 ..Default::default()
             },
             |row| {

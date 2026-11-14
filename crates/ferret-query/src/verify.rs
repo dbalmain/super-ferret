@@ -118,7 +118,11 @@ pub enum Readers<'r, 'a> {
     /// One borrowed reader, used only on the calling thread.
     One(&'r mut Reader<'a>),
     /// One reader per worker, created by a shared factory.
-    Pool(&'r Fork<'a>),
+    Pool {
+        fork: &'r Fork<'a>,
+        /// One verifies on the calling thread.
+        threads: usize,
+    },
 }
 
 /// What verifying the rows did, beside the rows.
@@ -162,11 +166,10 @@ impl Query {
     ) -> Result<(Stats, Tally), RunError> {
         NameTester::load(catalog)?;
         let scan = Scan::new(self, catalog, probed, options.cancelled);
-        let threads = options.threads;
         match readers {
             Readers::One(read) => scan.alone(read, emit),
-            Readers::Pool(fork) if threads <= 1 => scan.alone(&mut *fork(), emit),
-            Readers::Pool(fork) => {
+            Readers::Pool { fork, threads } if threads <= 1 => scan.alone(&mut *fork(), emit),
+            Readers::Pool { fork, threads } => {
                 let stopped = || scan.stopped();
                 let pool = Pool::new(scan.ids.len(), threads);
                 std::thread::scope(|scope| {

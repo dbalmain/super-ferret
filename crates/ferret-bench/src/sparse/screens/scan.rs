@@ -352,10 +352,12 @@ impl Session<'_> {
             catalog,
             &self.names,
             &content,
-            ferret_query::Readers::Pool(&fork),
+            ferret_query::Readers::Pool {
+                fork: &fork,
+                threads,
+            },
             &ferret_query::RunOptions {
                 uncovered_limit: None,
-                threads,
                 ..Default::default()
             },
             |row| {

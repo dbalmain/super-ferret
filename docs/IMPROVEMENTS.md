@@ -495,8 +495,7 @@ remove lines, so judge each by the public functions and parameters it removes.
 the library crates". It holds 22,000 non-test lines. `engine.rs` owns the rule
 that keeps the catalog and the content index consistent: lock `writer` before
 `content`, revoke dormant permissions before a merge, clear them when the
-index resets. That is the system's hardest invariant, and its interface
-was wide:
+index resets. The engine's interface was wide despite owning that invariant:
 
 - five opening paths (`open`, `open_one_shot`, `open_with_content`,
   `reload_with_content`, `from_writer`);
@@ -544,11 +543,11 @@ restarting on each. Gates: 2,221 / 0 / 11.
 **Done (part 2, 2026-11-14).** `QuerySession::search` takes `SearchOptions`
 for scope, uncovered limit, threads and cancellation. `search_in` did exist;
 it, `search_until` and `search_content_threads` are gone. `search_content`
-remains a thin crate-private wrapper solely for the protected `search.rs` caller.
+remains a thin crate-private wrapper for the protected `search.rs` caller.
 `Query::run` and `run_content` take `RunOptions`; the latter remains because
 it needs a pinned content view and checked readers. The indexed, cancellation
-and parallel runner variants are gone; thread policy moved out of `Workers`,
-and the bound out of `Content`, into options. Cancellation retains the atomic
+and parallel runner variants are gone; `Readers::Pool` carries its threads,
+and the bound moved from `Content` into options. Cancellation retains the atomic
 flag: the pooled runner shares it and the planner uses its presence to choose
 cancellable cursor handling; changing that belongs with item 18.
 `open_one_shot` is gone; one-shot loading is already a parameter of

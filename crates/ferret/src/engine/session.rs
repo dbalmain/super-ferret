@@ -12,7 +12,8 @@ use super::*;
 
 /// Search policy for a pinned catalog and content view.
 pub struct SearchOptions<'a> {
-    /// Restrict names to this checked directory (name queries only).
+    /// Restrict names to this checked directory. Content queries return
+    /// [`RunError::ScopeUnavailable`] when this is set.
     pub scope: Option<ferret_catalog::Handle<ferret_catalog::InoId>>,
     /// Most uncovered documents to verify; `None` permits any number.
     pub uncovered_limit: Option<u32>,
@@ -96,7 +97,8 @@ impl QuerySession {
     /// Streams rows against this pin, stopping at cancellation or a callback
     /// break. Content queries verify at most `uncovered_limit` uncovered
     /// documents; `None` permits a scan. Multiple threads may read ahead of
-    /// callbacks. A cancelled derived-state build leaves nothing cached.
+    /// callbacks. A cancelled query returns no rows and default stats.
+    /// A cancelled derived-state build leaves nothing cached.
     pub fn search(
         &self,
         query: &Query,
@@ -118,6 +120,9 @@ impl QuerySession {
                 },
                 emit,
             );
+        }
+        if options.scope.is_some() {
+            return Err(RunError::ScopeUnavailable);
         }
         let catalog = &self.catalog;
         let Some(docs) = self.doc_names_until(stopped)? else {
@@ -145,13 +150,15 @@ impl QuerySession {
             catalog,
             self.name_index(),
             &content,
-            ferret_query::Readers::Pool(&fork),
-            &ferret_query::RunOptions {
-                uncovered_limit: options.uncovered_limit,
+            ferret_query::Readers::Pool {
+                fork: &fork,
                 threads: match options.threads {
                     Some(n) => n,
                     None => self.search_threads(),
                 },
+            },
+            &ferret_query::RunOptions {
+                uncovered_limit: options.uncovered_limit,
                 cancelled: options.cancelled,
                 ..Default::default()
             },

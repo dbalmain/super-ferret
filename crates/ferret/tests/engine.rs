@@ -112,6 +112,13 @@ fn lines(bytes: &[u8]) -> Vec<Vec<u8>> {
     rows
 }
 
+fn scan() -> ferret::engine::SearchOptions<'static> {
+    ferret::engine::SearchOptions {
+        uncovered_limit: None,
+        ..Default::default()
+    }
+}
+
 #[test]
 fn search_and_find_match_current_hosts_and_two_queries_share_one_load() {
     let tree = Tree::new();
@@ -1427,15 +1434,7 @@ fn standalone_dormancy_handoff(reset: bool) {
     let query = Query::from_args([b"text:alpha".as_slice()], SystemTime::now()).unwrap();
     let rows = engine
         .pin()
-        .search(
-            &query,
-            &ferret::engine::SearchOptions {
-                uncovered_limit: None,
-                cancelled: None,
-                ..Default::default()
-            },
-            |_| ControlFlow::Continue(()),
-        )
+        .search(&query, &scan(), |_| ControlFlow::Continue(()))
         .unwrap()
         .rows;
     assert_eq!(

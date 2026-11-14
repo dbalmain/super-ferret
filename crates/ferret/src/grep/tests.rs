@@ -5,6 +5,13 @@ use ferret_query::{ReadFault, ReadOperation, ReadOutcome, ReadRequest, ReadVersi
 
 use super::*;
 
+fn scan() -> crate::engine::SearchOptions<'static> {
+    crate::engine::SearchOptions {
+        uncovered_limit: None,
+        ..Default::default()
+    }
+}
+
 // A shrinking input retries once; neither path may publish an unstable
 // attempt as a search result.
 #[test]
@@ -673,15 +680,7 @@ fn indexed_grep_keeps_each_selected_name_without_building_doc_names() {
                 .unwrap();
             resident
                 .pin()
-                .search(
-                    &query,
-                    &crate::engine::SearchOptions {
-                        uncovered_limit: None,
-                        cancelled: None,
-                        ..Default::default()
-                    },
-                    |_| std::ops::ControlFlow::Continue(()),
-                )
+                .search(&query, &scan(), |_| std::ops::ControlFlow::Continue(()))
                 .unwrap();
             let previous = resident.pin().generation();
             resident.compact().unwrap();

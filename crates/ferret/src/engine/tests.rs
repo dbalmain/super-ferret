@@ -131,6 +131,13 @@ impl Drop for Tree {
     }
 }
 
+fn scan() -> crate::engine::SearchOptions<'static> {
+    crate::engine::SearchOptions {
+        uncovered_limit: None,
+        ..Default::default()
+    }
+}
+
 /// A predecessor whose caches were never built does not trigger eager work
 /// during publication, and cancellation still leaves the new view cold.
 #[test]
@@ -166,17 +173,9 @@ fn cancelled_cold_query_after_publication_does_not_publish_derived_caches() {
         "cancelled cold live build was published"
     );
     assert!(
-        cold.search(
-            &query,
-            &crate::engine::SearchOptions {
-                uncovered_limit: None,
-                cancelled: None,
-                ..Default::default()
-            },
-            |_| ControlFlow::Continue(())
-        )
-        .unwrap()
-        .rows
+        cold.search(&query, &scan(), |_| ControlFlow::Continue(()))
+            .unwrap()
+            .rows
             > 0
     );
 }
@@ -406,15 +405,7 @@ fn a_new_checkpoint_epoch_leaves_derived_sets_unbuilt() {
 fn warm(session: &QuerySession) {
     let query = Query::from_args([b"text:alpha".as_slice()], SystemTime::now()).unwrap();
     session
-        .search(
-            &query,
-            &crate::engine::SearchOptions {
-                uncovered_limit: None,
-                cancelled: None,
-                ..Default::default()
-            },
-            |_| ControlFlow::Continue(()),
-        )
+        .search(&query, &scan(), |_| ControlFlow::Continue(()))
         .unwrap();
     assert!(session.derived.live.get().is_some());
     assert!(session.derived.docs.get().is_some());
@@ -491,15 +482,7 @@ fn cancelling_partway_through_a_derived_build_leaves_the_cache_empty() {
     // The next, uncancelled query builds and publishes both in full.
     let query = Query::from_args([b"text:alpha".as_slice()], SystemTime::now()).unwrap();
     let stats = cold
-        .search(
-            &query,
-            &crate::engine::SearchOptions {
-                uncovered_limit: None,
-                cancelled: None,
-                ..Default::default()
-            },
-            |_| ControlFlow::Continue(()),
-        )
+        .search(&query, &scan(), |_| ControlFlow::Continue(()))
         .unwrap();
     assert_eq!(stats.rows, FILES as u64);
     assert_eq!(cold.derived.live.get().unwrap().len() as usize, FILES);
@@ -679,18 +662,10 @@ fn a_corrupt_settings_file_falls_back_without_failing_the_search() {
     let pin = engine.pin();
     let query = Query::from_args([b"text:alpha".as_slice()], SystemTime::now()).unwrap();
     let mut rows = 0;
-    pin.search(
-        &query,
-        &crate::engine::SearchOptions {
-            uncovered_limit: None,
-            cancelled: None,
-            ..Default::default()
-        },
-        |_| {
-            rows += 1;
-            ControlFlow::Continue(())
-        },
-    )
+    pin.search(&query, &scan(), |_| {
+        rows += 1;
+        ControlFlow::Continue(())
+    })
     .unwrap();
     assert_eq!(rows, 4);
     assert_eq!(pin.search_threads(), expected_threads(None));
@@ -813,15 +788,7 @@ fn refresh_and_direct_verification_proceed_beside_a_held_merge() {
                 Query::from_args([b"text:uncoveredneedle".as_slice()], SystemTime::now()).unwrap();
             engine
                 .pin()
-                .search(
-                    &query,
-                    &crate::engine::SearchOptions {
-                        uncovered_limit: None,
-                        cancelled: None,
-                        ..Default::default()
-                    },
-                    |_| ControlFlow::Continue(()),
-                )
+                .search(&query, &scan(), |_| ControlFlow::Continue(()))
                 .unwrap()
                 .rows
         });
@@ -1034,7 +1001,7 @@ fn a_one_shot_engine_answers_name_queries_as_the_resident_one_does() {
     drop(writer);
     let index = tree.0.join("index");
     let resident = Engine::open(&index).unwrap().unwrap().pin();
-    let one_shot = Engine::open_query(&index, true, Threads::new(&index))
+    let one_shot = Engine::open_with_content(&index, true)
         .unwrap()
         .unwrap()
         .pin();
@@ -1149,4 +1116,26 @@ fn backstop_retry_never_waits_for_content_and_empty_sets_skip_writer() {
             assert!(engine.writer.try_lock().is_ok());
         });
     }
+}
+
+#[test]
+fn a_content_search_rejects_directory_scope() {
+    // A scope used to be ignored here, exposing rows outside that directory.
+    let tree = Tree::with_files(4);
+    let engine = tree.engine();
+    let pin = engine.pin();
+    let query = Query::parse("text:alpha", SystemTime::now()).unwrap();
+    let options = SearchOptions {
+        scope: Some(ferret_catalog::Handle {
+            generation: pin.generation(),
+            id: ferret_catalog::InoId(0),
+        }),
+        ..Default::default()
+    };
+    assert!(matches!(
+        pin.search(&query, &options, |_| panic!(
+            "scoped content query emitted a row"
+        )),
+        Err(ferret_query::RunError::ScopeUnavailable)
+    ));
 }

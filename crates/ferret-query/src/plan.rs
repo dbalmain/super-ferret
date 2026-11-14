@@ -185,7 +185,7 @@ impl ContentReport {
 impl Query {
     /// Runs with a pinned content view and checked readers. Rows arrive in
     /// name order, as with `run`. A single reader verifies on the caller;
-    /// a factory uses `options.threads` workers. For unchanged inputs and
+    /// a factory supplies an explicit worker count. For unchanged inputs and
     /// without cancellation, either gives the same rows, order, break point
     /// and counts, apart from times and thread count. Workers may read ahead
     /// of callbacks; callbacks that affect later reads need one thread.
@@ -220,6 +220,7 @@ impl Query {
         if !self.has_content() {
             return self.run(catalog, Some(index), options, emit);
         }
+        options.reject_name_options()?;
         let pinned = content.pinned;
         let live = pinned.live().len();
         let uncovered = pinned.uncovered().len();

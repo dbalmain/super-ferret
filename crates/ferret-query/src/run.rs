@@ -12,13 +12,12 @@ use crate::query::{Cmp, MetaTest, NameTest, Query, Strategy};
 
 /// Execution policy shared by name and content queries.
 pub struct RunOptions<'a> {
-    /// Restrict resident name execution to this checked directory.
+    /// Restrict resident name execution to this checked directory. Other
+    /// execution paths return [`RunError::ScopeUnavailable`].
     pub scope: Option<ferret_catalog::Handle<InoId>>,
     /// Override the resident name candidate plan, for strategy comparisons.
+    /// Other execution paths return [`RunError::ForcedPlanUnavailable`].
     pub forced_plan: Option<crate::NamePlan>,
-    /// Verifying threads when readers are supplied by a factory; one runs
-    /// on the calling thread. A single borrowed reader always runs there.
-    pub threads: usize,
     /// Most uncovered documents to verify; `None` also permits a Maybe scan.
     pub uncovered_limit: Option<u32>,
     /// Host cancellation, checked before candidates and during content work.
@@ -30,10 +29,22 @@ impl Default for RunOptions<'_> {
         Self {
             scope: None,
             forced_plan: None,
-            threads: 1,
             uncovered_limit: Some(crate::UNCOVERED_BOUND),
             cancelled: None,
         }
+    }
+}
+
+impl RunOptions<'_> {
+    /// Rejects name-only policy on execution paths that cannot apply it.
+    pub(crate) fn reject_name_options(&self) -> Result<(), RunError> {
+        if self.scope.is_some() {
+            return Err(RunError::ScopeUnavailable);
+        }
+        if self.forced_plan.is_some() {
+            return Err(RunError::ForcedPlanUnavailable);
+        }
+        Ok(())
     }
 }
 
@@ -95,6 +106,10 @@ pub enum RunError {
     /// A query with a content atom was run without the content index and a
     /// reader ([`Query::run_content`] runs it).
     NoContent,
+    /// Directory scope requires a name query with a resident name index.
+    ScopeUnavailable,
+    /// A forced name plan requires a name query with a resident name index.
+    ForcedPlanUnavailable,
 }
 
 impl fmt::Display for RunError {
@@ -112,6 +127,12 @@ impl fmt::Display for RunError {
             ),
             Self::Index(error) => write!(f, "content index: {error}"),
             Self::NoContent => f.write_str("a text: query needs the content index"),
+            Self::ScopeUnavailable => {
+                f.write_str("directory scope requires resident name execution")
+            }
+            Self::ForcedPlanUnavailable => {
+                f.write_str("a forced name plan requires resident name execution")
+            }
         }
     }
 }
@@ -178,6 +199,9 @@ impl Query {
         options: &RunOptions<'_>,
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<Stats, RunError> {
+        if index.is_none() {
+            options.reject_name_options()?;
+        }
         self.with_residual(catalog, emit, |emit| match index {
             Some(index) => self.s1_indexed(
                 catalog,

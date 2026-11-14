@@ -216,11 +216,13 @@ fn run(
             catalog,
             &fx.names,
             &plan,
-            crate::Readers::Pool(&fork),
+            crate::Readers::Pool {
+                fork: &fork,
+                threads,
+            },
             &crate::RunOptions {
                 uncovered_limit: None,
                 cancelled,
-                threads,
                 ..Default::default()
             },
             |row: &Row<'_>| {
@@ -885,4 +887,43 @@ fn an_overlay_name_below_its_documents_checkpoint_name_reads_it_once() {
     assert_eq!(output, expected);
     assert_eq!(pool.requests("included.rs"), ["stat"]);
     assert_eq!(pool.requests("old.rs"), ["read"]);
+}
+
+#[test]
+fn content_execution_rejects_resident_name_options() {
+    // Content-driven execution cannot silently discard a name restriction.
+    let fx = fixture("name-options", &[("a", 5, 1)]);
+    let query = Query::parse("text:alpha", now()).unwrap();
+    let pinned = Pinned::new(None, &fx.live);
+    let content = Plan {
+        pinned: &pinned,
+        docs: &fx.docs,
+    };
+    let scope = ferret_catalog::Handle {
+        generation: fx.catalog.generation(),
+        id: ferret_catalog::InoId(0),
+    };
+    for scoped in [true, false] {
+        let options = crate::RunOptions {
+            scope: scoped.then_some(scope),
+            forced_plan: (!scoped).then_some(crate::NamePlan::ScopeWalk),
+            uncovered_limit: None,
+            ..Default::default()
+        };
+        let error = query
+            .run_content(
+                &fx.catalog,
+                &fx.names,
+                &content,
+                crate::Readers::One(&mut |_, _| panic!("unsupported options read content")),
+                &options,
+                |_| panic!("unsupported options emitted a row"),
+            )
+            .unwrap_err();
+        assert!(matches!(
+            (scoped, error),
+            (true, crate::RunError::ScopeUnavailable)
+                | (false, crate::RunError::ForcedPlanUnavailable)
+        ));
+    }
 }
