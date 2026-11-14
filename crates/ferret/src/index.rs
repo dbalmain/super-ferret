@@ -25,6 +25,7 @@ use ferret_policy::DEFAULT_IGNORE;
 
 use crate::cli::{Context, Exit, error, note, print, warn};
 use crate::config_file::{self, Contents};
+use crate::engine::Pass;
 use crate::setup::{self, Written};
 
 /// At most this many faults of each kind are printed; the rest are counted.
@@ -97,23 +98,7 @@ pub fn rebuild(context: &Context) -> Exit {
     let result = (|| {
         let session = ferret_catalog::WriterSession::open(&context.index)
             .map_err(|error| error.to_string())?;
-        let engine = crate::engine::Engine::from_writer(session);
-        engine
-            .attach_content(&context.index)
-            .map_err(|error| error.to_string())?;
-        let budget = ferret_index::Budget {
-            segments: usize::MAX,
-            ..ferret_index::Budget::unbounded()
-        };
-        engine
-            .rebuild_content(&budget)
-            .map_err(|error| error.to_string())?;
-        while engine
-            .merge_closing_content(&budget)
-            .map_err(|error| error.to_string())?
-            > 0
-        {}
-        Ok::<_, String>(())
+        build_content(session, &context.index, Pass::Rebuild).map_err(|error| error.to_string())
     })();
     if result.is_ok() {
         crate::daemon::spawn_resident(&context.index);
@@ -351,7 +336,12 @@ fn run(context: &Context, command: &str, change: RootChange<'_>, refresh: Refres
         if creating {
             write_settings(&context.index);
         }
-        follow_committed(session, &context.index, command == "index")
+        let pass = if command == "index" {
+            Pass::Full
+        } else {
+            Pass::Follow
+        };
+        build_content(session, &context.index, pass).map_err(|error| error.to_string())
     });
     // `index_change_then` drops its writer lock before returning, including
     // on the paths that publish nothing. Spawning earlier races ferretd for
@@ -745,39 +735,20 @@ fn write_settings(index: &Path) {
     }
 }
 
-fn follow_committed(
+/// A one-shot command's content work under the writer lock it holds:
+/// attach, the pass, then closing merges. Unpaced, and each full buffer's
+/// files are written while the next is read.
+fn build_content(
     session: ferret_catalog::WriterSession,
     path: &Path,
-    retry: bool,
-) -> Result<(), String> {
+    pass: Pass,
+) -> Result<(), crate::engine::Error> {
     let engine = crate::engine::Engine::from_writer(session);
-    engine
-        .attach_content(path)
-        .map_err(|error| error.to_string())?;
-    if retry {
-        engine.retry_content().map_err(|error| error.to_string())?;
-    }
-    complete_content(&engine)
-}
-
-fn complete_content(engine: &crate::engine::Engine) -> Result<(), String> {
-    use ferret_index::Budget;
-    // Each full buffer's files are written while the next is read. Engine
-    // owns reset clearing and every merge's revoke-before-pin protocol.
-    let budget = Budget {
+    engine.attach_content(path)?;
+    let budget = ferret_index::Budget {
         segments: usize::MAX,
-        ..Budget::unbounded()
+        ..ferret_index::Budget::unbounded()
     };
-    while engine
-        .follow_content(&budget, None)
-        .map_err(|error| error.to_string())?
-        .remaining
-        > 0
-    {}
-    while engine
-        .merge_closing_content(&budget)
-        .map_err(|error| error.to_string())?
-        > 0
-    {}
-    Ok(())
+    engine.complete_content(pass, &budget)?;
+    engine.close_content(&budget)
 }

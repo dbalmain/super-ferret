@@ -530,7 +530,7 @@ fn oracle(seed: u64, files: usize, queries: usize) {
         bytes: total * (1 + rng.below(3) as u64) / 4,
         ..Budget::unbounded()
     };
-    engine.follow_content(&budget, None).unwrap();
+    engine.follow_content(&budget).unwrap();
     check(&engine.pin(), &mut rng, queries, "partial");
 
     // Rewrite, add and delete files the index has seen; the catalog
@@ -546,7 +546,7 @@ fn oracle(seed: u64, files: usize, queries: usize) {
     tree.refresh(&engine);
     check(&engine.pin(), &mut rng, queries, "stale");
 
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let pin = engine.pin();
     let live = ferret::engine::live_documents(pin.catalog());
     assert!(pin.content().unwrap().uncovered(&live).is_empty());
@@ -612,7 +612,7 @@ fn not_text_on_an_uncovered_document_is_settled_by_verification() {
     let b = tree.write("sub/b.txt", b"beta\n");
     let engine = tree.engine();
     engine.attach_content(&tree.index()).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let u = tree.write("u.txt", b"zeta\n");
     tree.refresh(&engine);
     let pin = engine.pin();
@@ -642,7 +642,7 @@ fn changed_files_use_current_bytes_only_when_the_snapshot_yields_maybe() {
     let b = tree.write("b.txt", b"gamma delta\n");
     let engine = tree.engine();
     engine.attach_content(&tree.index()).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     tree.write("a.txt", b"zeta beta, longer now\n");
     let pin = engine.pin();
 
@@ -725,7 +725,7 @@ fn the_uncovered_bound_refuses_and_none_lifts_it() {
         );
     }
     tree.write("d.txt", b"delta\n");
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     tree.refresh(&engine);
     let pin = engine.pin();
     assert!(matches!(
@@ -747,7 +747,7 @@ fn every_name_of_a_matching_document_is_a_row() {
     tree.write("other.txt", b"elsewhere\n");
     let engine = tree.engine();
     engine.attach_content(&tree.index()).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let pin = engine.pin();
     for args in [
         &["text:shared"][..],
@@ -784,7 +784,7 @@ fn an_already_cancelled_content_query_reads_no_postings() {
     tree.write("a.txt", b"alpha beta");
     let engine = tree.engine();
     engine.attach_content(&tree.index()).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let pin = engine.pin();
     for segment in &pin.content().unwrap().manifest().segments {
         fs::OpenOptions::new()
@@ -825,7 +825,7 @@ fn a_result_callback_cannot_redirect_later_directory_reads() {
     fs::write(replacement.join("b.txt"), b"unrelated bytes").unwrap();
     let engine = tree.engine();
     engine.attach_content(&tree.index()).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let mut rows = Vec::new();
     engine
         .pin()
@@ -856,7 +856,7 @@ fn a_failed_copy_does_not_suppress_an_unchanged_copy() {
     let b = tree.write("b.txt", b"alpha beta");
     let engine = tree.engine();
     engine.attach_content(&tree.index()).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     fs::remove_file(a).unwrap();
     let pin = engine.pin();
     assert_eq!(
@@ -879,7 +879,7 @@ fn a_matching_copy_does_not_vouch_for_a_changed_copy() {
     tree.write("b.txt", b"alpha beta");
     let engine = tree.engine();
     engine.attach_content(&tree.index()).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     tree.write("b.txt", b"zeta other longer");
     assert_eq!(
         search(&engine.pin(), &query(&["case:text:alpha"]), None)
@@ -897,7 +897,7 @@ fn current_copy_answers_do_not_enter_the_document_cache() {
     let b = tree.write("b.txt", b"alpha beta");
     let engine = tree.engine();
     engine.attach_content(&tree.index()).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     tree.write("a.txt", b"Alpha beta longer");
     let pin = engine.pin();
     assert_eq!(
@@ -922,7 +922,7 @@ fn vanished_maybe_paths_are_dropped_in_both_polarities() {
     let a = tree.write("a.txt", b"alpha beta");
     let engine = tree.engine();
     engine.attach_content(&tree.index()).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     fs::remove_file(a).unwrap();
     let pin = engine.pin();
     for args in [
@@ -957,7 +957,7 @@ fn an_already_cancelled_query_performs_no_index_io() {
     }
     let engine = tree.engine();
     engine.attach_content(&tree.index()).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let pin = engine.pin();
     let terms = query(&["text:alpha"; 16]);
     assert_eq!(search(&pin, &terms, None).unwrap().0.len(), 100);
@@ -986,7 +986,7 @@ fn oversized_current_replacements_are_unverifiable_in_both_polarities() {
     let path = tree.write("a.txt", b"alpha");
     let engine = tree.engine();
     engine.attach_content(&tree.index()).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let mut replacement = fs::File::create(&path).unwrap();
     replacement.write_all(b"ALPHA").unwrap();
     // Large enough to exceed the shared 8 MiB policy cap, but safe even when
@@ -1037,7 +1037,7 @@ fn grep_refusal_table_and_scan_override() {
     }
     let engine = tree.engine();
     engine.attach_content(&tree.index()).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let pin = engine.pin();
     let cases: &[(&[&str], bool)] = &[
         (&[r"grep:\d+"], true),
@@ -1079,7 +1079,7 @@ fn grep_case_defaults_verify_folded_candidates() {
     for covered in [false, true] {
         if covered {
             engine.attach_content(&tree.index()).unwrap();
-            engine.follow_content(&Budget::unbounded(), None).unwrap();
+            engine.follow_content(&Budget::unbounded()).unwrap();
         }
         for (arg, expected) in [
             ("grep:Foo", paths(&[&upper])),
@@ -1114,7 +1114,7 @@ fn operator_cases_content_alias_and_phrases_reach_real_documents() {
     for covered in [false, true] {
         if covered {
             engine.attach_content(&tree.index()).unwrap();
-            engine.follow_content(&Budget::unbounded(), None).unwrap();
+            engine.follow_content(&Budget::unbounded()).unwrap();
         }
         let pin = engine.pin();
         for op in ["or", "Or", "oR", "OR"] {
@@ -1183,7 +1183,7 @@ fn grep_unicode_raw_bytes_anchors_and_uncovered_negation() {
     for covered in [false, true] {
         if covered {
             engine.attach_content(&tree.index()).unwrap();
-            engine.follow_content(&Budget::unbounded(), None).unwrap();
+            engine.follow_content(&Budget::unbounded()).unwrap();
         }
         let pin = engine.pin();
         for (args, expected) in [
@@ -1316,7 +1316,7 @@ fn not_grep_verifies_the_only_match_past_the_frontier() {
     let old = tree.write("old.txt", b"unrelated content\n");
     let engine = tree.engine();
     engine.attach_content(&tree.index()).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     tree.write("new.txt", b"rareliteral\n");
     tree.refresh(&engine);
     let (got, report) = search(&engine.pin(), &query(&["NOT", "grep:rareliteral"]), None).unwrap();
@@ -1444,7 +1444,7 @@ fn t1_blobs_route_through_trigrams_and_words_inside_them_are_lost() {
     let prose = tree.write("c.txt", b"a quiet harbour at dawn\n");
     let engine = tree.engine();
     engine.attach_content(&tree.index()).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let blob_arg = format!("text:{BLOB}");
     let check = |engine: &Engine| {
         let pin = engine.pin();
@@ -1481,7 +1481,7 @@ fn t1_blobs_route_through_trigrams_and_words_inside_them_are_lost() {
     engine.attach_content(&tree.index()).unwrap();
     let (_, report) = search(&engine.pin(), &query(&["text:harbour"]), None).unwrap();
     assert_eq!(report.unwrap().uncovered, 3, "the old index was discarded");
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     check(&engine);
 }
 
@@ -1543,7 +1543,7 @@ fn mixed_tree(tree: &Tree) -> Engine {
     }
     let engine = tree.engine();
     engine.attach_content(&tree.index()).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let pin = engine.pin();
     let catalog = pin.catalog();
     let doc = |i: usize| {

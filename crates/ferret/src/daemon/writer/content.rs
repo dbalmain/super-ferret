@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use ferret_catalog::bulk::Control;
 
 use super::{Host, Operation};
-use crate::engine::Engine;
+use crate::engine::{Engine, Pass};
 use crate::lock;
 
 #[derive(Default)]
@@ -103,7 +103,7 @@ fn follow(
     };
     let operation = Operation::start(host, "follow");
     let followed = engine
-        .try_follow_content(&budget, Some(limiter.clone()))
+        .try_follow_content(&budget, limiter.clone())
         .map_err(io::Error::other)?;
     drop(operation);
     let Some(followed) = followed else {
@@ -200,7 +200,7 @@ fn merge(
         pace: &pace,
         cancelled: &interrupted,
     };
-    match engine.merge_content_at(pin, &budget) {
+    match engine.merge_content(Some(pin), &budget) {
         Ok(_) | Err(crate::engine::Error::Content(ferret_index::Error::Cancelled)) => Ok(()),
         Err(error) => Err(io::Error::other(error)),
     }
@@ -263,65 +263,41 @@ pub(super) fn retry_backstop(
     }
 }
 
-pub(super) enum Explicit {
-    Follow,
-    Full,
-    Rebuild,
-}
-
-/// Follows every uncovered document for an explicit command. No byte pacing.
-/// Drain and shutdown stop the pass. If documents remain, that is a content
+/// An explicit command's content pass, in the engine's order. No byte
+/// pacing. Drain and shutdown stop it. If documents remain, that is a content
 /// error: the catalog change is already published, and the reply tells the
-/// user to run `ferret index` again. A finished follow (`remaining == 0`) is
-/// success even when the same check also fired. A merge this makes due stays
-/// on the background merge worker.
+/// user to run `ferret index` again. A finished follow is success even when
+/// the same check also fired. A merge this makes due stays on the background
+/// merge worker.
 ///
 /// Debug builds share [`content_checkpoint`] on the `explicit` phase, which
-/// is not the background `follow` gate.
-pub(super) fn follow_explicit(host: &Host, engine: &Engine, mode: Explicit) -> Result<(), String> {
-    if matches!(mode, Explicit::Full) {
-        engine.retry_content().map_err(|error| error.to_string())?;
-    }
-    loop {
-        let stop = || host.stop.load(Ordering::Acquire) || lock(&host.lifecycle).draining;
-        // A fresh counter per pass. The background follow's gate is a
-        // different phase, and this command must not park in it.
+/// is not the background `follow` gate, with one counter for the command.
+pub(super) fn follow_explicit(host: &Host, engine: &Engine, pass: Pass) -> Result<(), String> {
+    let stop = || host.stop.load(Ordering::Acquire) || lock(&host.lifecycle).draining;
+    #[cfg(debug_assertions)]
+    let checks = std::sync::atomic::AtomicU64::new(0);
+    let cancelled = || {
         #[cfg(debug_assertions)]
-        let checks = std::sync::atomic::AtomicU64::new(0);
-        let cancelled = || {
-            #[cfg(debug_assertions)]
-            {
-                let checks = checks.fetch_add(1, Ordering::Relaxed) + 1;
-                content_checkpoint(host, "explicit", checks, &stop);
+        {
+            let checks = checks.fetch_add(1, Ordering::Relaxed) + 1;
+            content_checkpoint(host, "explicit", checks, &stop);
+        }
+        stop()
+    };
+    let pace = |_bytes: usize| Ok(());
+    let budget = ferret_index::Budget {
+        bytes: u64::MAX,
+        buffer: ferret_index::BUFFER,
+        segments: 1,
+        pace: &pace,
+        cancelled: &cancelled,
+    };
+    engine
+        .complete_content(pass, &budget)
+        .map_err(|error| match error {
+            crate::engine::Error::Content(ferret_index::Error::Cancelled) => {
+                "interrupted (daemon stopping); run ferret index again".to_owned()
             }
-            stop()
-        };
-        let pace = |_bytes: usize| Ok(());
-        let budget = ferret_index::Budget {
-            bytes: u64::MAX,
-            buffer: ferret_index::BUFFER,
-            segments: 1,
-            pace: &pace,
-            cancelled: &cancelled,
-        };
-        if matches!(mode, Explicit::Rebuild) {
-            return engine
-                .rebuild_content(&budget)
-                .map_err(|error| match error {
-                    crate::engine::Error::Content(ferret_index::Error::Cancelled) => {
-                        "interrupted (daemon stopping); run ferret index again".to_owned()
-                    }
-                    other => other.to_string(),
-                });
-        }
-        let followed = engine
-            .follow_content(&budget, None)
-            .map_err(|error| error.to_string())?;
-        if followed.remaining == 0 {
-            return Ok(());
-        }
-        if followed.stopped == ferret_index::Stopped::Asked {
-            return Err("interrupted (daemon stopping); run ferret index again".to_owned());
-        }
-    }
+            other => other.to_string(),
+        })
 }

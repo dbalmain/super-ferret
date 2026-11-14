@@ -1129,7 +1129,7 @@ fn a_pin_pairs_its_catalog_view_with_the_content_view_published_beside_it() {
     let engine = writer_engine(&tree);
     assert!(engine.pin().content().is_none());
     assert!(matches!(
-        engine.follow_content(&Budget::unbounded(), None),
+        engine.follow_content(&Budget::unbounded()),
         Err(ferret::engine::Error::NoContentIndex)
     ));
     engine.attach_content(&tree.index()).unwrap();
@@ -1137,7 +1137,7 @@ fn a_pin_pairs_its_catalog_view_with_the_content_view_published_beside_it() {
     let live = ferret::engine::live_documents(empty.catalog());
     assert_eq!(empty.content().unwrap().uncovered(&live).len(), 2);
 
-    let followed = engine.follow_content(&Budget::unbounded(), None).unwrap();
+    let followed = engine.follow_content(&Budget::unbounded()).unwrap();
     assert_eq!((followed.docs, followed.unreadable), (2, 0));
     let first = engine.pin();
     let alpha = content_docs(&first, b"alpha");
@@ -1156,7 +1156,7 @@ fn a_pin_pairs_its_catalog_view_with_the_content_view_published_beside_it() {
         "a.txt is dead"
     );
 
-    let followed = engine.follow_content(&Budget::unbounded(), None).unwrap();
+    let followed = engine.follow_content(&Budget::unbounded()).unwrap();
     assert_eq!(followed.docs, 1);
     let last = engine.pin();
     assert_eq!(content_docs(&last, b"alpha"), uncovered);
@@ -1206,10 +1206,13 @@ fn a_pin_pairs_its_catalog_view_with_the_content_view_published_beside_it() {
                 Ok(())
             };
             engine
-                .merge_content(&Budget {
-                    pace: &pace,
-                    ..Budget::unbounded()
-                })
+                .merge_content(
+                    None,
+                    &Budget {
+                        pace: &pace,
+                        ..Budget::unbounded()
+                    },
+                )
                 .unwrap()
                 .unwrap()
         };
@@ -1364,7 +1367,7 @@ fn standalone_dormancy_handoff(reset: bool) {
         pin.catalog().doc(inode).unwrap()
     };
     let engine = open();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let old = document(&engine);
     for n in 0..4 {
         fs::remove_file(tree.root().join(format!("{n}.txt"))).unwrap();
@@ -1416,13 +1419,7 @@ fn standalone_dormancy_handoff(reset: bool) {
     );
     assert_ne!(document(&engine), old);
     assert!(document(&engine) >= DocId(10));
-    assert_eq!(
-        engine
-            .follow_content(&Budget::unbounded(), None)
-            .unwrap()
-            .docs,
-        1
-    );
+    assert_eq!(engine.follow_content(&Budget::unbounded()).unwrap().docs, 1);
 }
 
 #[test]

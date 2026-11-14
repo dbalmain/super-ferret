@@ -151,7 +151,7 @@ fn run_explicit(
     options: &mut IndexOptions,
 ) -> CommandReply {
     if request.op == Op::IndexRebuild {
-        let content = content::follow_explicit(host, engine, content::Explicit::Rebuild);
+        let content = content::follow_explicit(host, engine, crate::engine::Pass::Rebuild);
         return CommandReply {
             result: Ok(ferret_crawl::Report::default()),
             content,
@@ -176,9 +176,9 @@ fn run_explicit(
             host,
             engine,
             if request.op == Op::Index {
-                content::Explicit::Full
+                crate::engine::Pass::Full
             } else {
-                content::Explicit::Follow
+                crate::engine::Pass::Follow
             },
         )
     } else {

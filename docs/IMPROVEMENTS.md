@@ -527,6 +527,25 @@ holds the index, paced or unpaced.
    remaining entry point. No assertion changes.
 5. Correct the `lib.rs` paragraph to say what the crate holds.
 
+**Done so far (2026-11-14, steps 1, 2 and half of 4).** The content writer
+went from eleven operations to seven. `Engine::complete_content(Pass, budget)`
+owns retry, then rebuild or follow-until-covered; `ferret index`,
+`ferret index --rebuild` and the daemon's explicit commands all call it.
+`close_content` owns the closing-merge loop. `merge_content` takes the admitted
+pin as an option, replacing `merge_content_at`; `merge_all_content` is
+test-only; `retry_content` and `rebuild_content` are private. The policy is two
+named functions, not a value, because the return types differ: an explicit
+`follow_content(budget)` always runs, and `try_follow_content(budget, limiter)`
+may skip. The invalid combinations (paced and waiting, unpaced and skipping)
+no longer type-check. One behaviour change: the daemon's debug checkpoint
+counter for the `explicit` phase now runs across a command's passes instead of
+restarting on each. Gates: 2,221 / 0 / 11.
+
+**Still to do:** step 3 (one search entry point with an options struct, in the
+engine and in `ferret-query`), the five constructors, and step 5 (the `lib.rs`
+paragraph). Run the extended gate after step 3; it was not run for the part
+above.
+
 Do not move the engine to a new crate: it would add a crate and a graph edge
 and remove nothing. Risk is medium: the lock order and the D60 A′ dormant
 rules must come through unchanged, and `engine/tests/dormant.rs` is the check.

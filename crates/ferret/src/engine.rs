@@ -27,6 +27,18 @@ pub(crate) use session::GrepCandidates;
 
 static OPEN_COUNT: AtomicU64 = AtomicU64::new(0);
 
+/// What an explicit command asks of the content index
+/// ([`Engine::complete_content`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pass {
+    /// Cover the documents the index has not read.
+    Follow,
+    /// Retry unreadable documents once, then follow.
+    Full,
+    /// Reset the index and build it again from nothing.
+    Rebuild,
+}
+
 /// A checked, fully loaded query engine. A query-only engine takes no writer
 /// lock; attaching a writer shares its already loaded catalog buffers.
 pub struct Engine {
@@ -432,29 +444,27 @@ impl Engine {
         Ok(())
     }
 
-    /// One follow pass over the current catalog view, reading documents
-    /// through the crawl's checked reader: paced by `limiter` when given,
-    /// unpaced for an explicit `ferret index`. Publishes the new index view
-    /// to later pins.
-    pub fn follow_content(
-        &self,
-        budget: &Budget,
-        limiter: Option<Arc<ferret_catalog::bulk::Limiter>>,
-    ) -> Result<Followed, Error> {
+    /// One explicit follow pass over the current catalog view, reading
+    /// documents through the crawl's checked reader. It waits for a merge
+    /// that owns the content index and reads unpaced, with a reader per walk
+    /// worker. Publishes the new index view to later pins.
+    /// An explicit command repeats it until nothing remains.
+    pub fn follow_content(&self, budget: &Budget) -> Result<Followed, Error> {
         let writer = self.writer.lock().map_err(|_| Error::WriterPanicked)?;
         let view = writer.as_ref().ok_or(Error::ReadOnly)?.view();
         let mut content = self.content.lock().map_err(|_| Error::WriterPanicked)?;
         let index = content.as_mut().ok_or(Error::NoContentIndex)?;
-        self.follow_locked(&view, index, budget, limiter, true)
+        self.follow_locked(&view, index, budget, None, true)
     }
 
-    /// Like [`Engine::follow_content`], but skips without waiting while a
-    /// merge owns the content index. The caller must retry after the merge;
-    /// catalog refreshes still publish uncovered documents for verification.
+    /// One background follow pass: one reader, paced by `limiter`. It skips
+    /// without waiting (`None`) while a merge owns the content index. The
+    /// caller must retry after the merge; catalog refreshes still publish
+    /// uncovered documents for verification.
     pub fn try_follow_content(
         &self,
         budget: &Budget,
-        limiter: Option<Arc<ferret_catalog::bulk::Limiter>>,
+        limiter: Arc<ferret_catalog::bulk::Limiter>,
     ) -> Result<Option<Followed>, Error> {
         let writer = self.writer.lock().map_err(|_| Error::WriterPanicked)?;
         let view = writer.as_ref().ok_or(Error::ReadOnly)?.view();
@@ -464,7 +474,7 @@ impl Engine {
             Err(std::sync::TryLockError::Poisoned(_)) => return Err(Error::WriterPanicked),
         };
         let index = content.as_mut().ok_or(Error::NoContentIndex)?;
-        self.follow_locked(&view, index, budget, limiter, true)
+        self.follow_locked(&view, index, budget, Some(limiter), true)
             .map(Some)
     }
 
@@ -510,10 +520,35 @@ impl Engine {
         followed.map_err(Error::Content)
     }
 
-    /// Retries unreadables once for an explicit full pass, waiting for any
-    /// merge.
-    pub(crate) fn retry_content(&self) -> Result<(), Error> {
-        self.retry_content_with(&Budget::unbounded(), None, true)
+    /// An explicit command's content work, in the one order that is correct:
+    /// [`Pass::Full`] first retries unreadable documents once, then follow
+    /// passes repeat until every document is covered. [`Pass::Rebuild`]
+    /// instead resets the index and builds it again while queries keep the
+    /// old postings. Each step waits for a merge that owns the index.
+    ///
+    /// `budget` shapes each follow pass. When its `cancelled` stops a pass
+    /// with documents remaining, this is
+    /// [`ferret_index::Error::Cancelled`]: committed coverage stays, and the
+    /// same command run again resumes from it. Merges are separate
+    /// ([`Engine::close_content`] for a one-shot build, the daemon's merge
+    /// worker otherwise).
+    pub(crate) fn complete_content(&self, pass: Pass, budget: &Budget) -> Result<(), Error> {
+        match pass {
+            Pass::Rebuild => return self.rebuild_content(budget),
+            // The retry is one bounded step over a short list, so it is not
+            // cancellable and takes no pacing from `budget`.
+            Pass::Full => self.retry_content_with(&Budget::unbounded(), None, true)?,
+            Pass::Follow => {}
+        }
+        loop {
+            let followed = self.follow_content(budget)?;
+            if followed.remaining == 0 {
+                return Ok(());
+            }
+            if followed.stopped == ferret_index::Stopped::Asked {
+                return Err(Error::Content(ferret_index::Error::Cancelled));
+            }
+        }
     }
 
     /// Background full-pass retry: skips a busy merge until the next full pass.
@@ -610,7 +645,7 @@ impl Engine {
     /// descriptors. Holds writer→content throughout, so no merge or revival
     /// can interleave with the reset. Disk readers may use partial coverage;
     /// resident queries adopt the replacement only when this call finishes.
-    pub(crate) fn rebuild_content(&self, budget: &Budget) -> Result<(), Error> {
+    fn rebuild_content(&self, budget: &Budget) -> Result<(), Error> {
         let mut writer = self.writer.lock().map_err(|_| Error::WriterPanicked)?;
         let writer = writer.as_mut().ok_or(Error::ReadOnly)?;
         let mut content = self.content.lock().map_err(|_| Error::WriterPanicked)?;
@@ -666,29 +701,32 @@ impl Engine {
 
     /// One policy merge, revoking permissions before pinning current liveness.
     /// Streaming retains content ownership while refresh can take writer.
-    pub fn merge_content(&self, budget: &Budget) -> Result<Option<Merged>, Error> {
-        self.merge_content_inner(None, budget, false)
+    /// `None` when no merge is due or another holds the index.
+    ///
+    /// `admitted` is the pin the daemon's advisory resource admission was
+    /// decided on. The merge runs only if the exact current inputs are still
+    /// the ones that pin selected, and is otherwise `None`. The admitted
+    /// pin's older catalog never filters the output.
+    pub fn merge_content(
+        &self,
+        admitted: Option<&QuerySession>,
+        budget: &Budget,
+    ) -> Result<Option<Merged>, Error> {
+        self.merge_content_inner(admitted, budget, false)
     }
 
-    /// One bounded wave of explicit-build closing merges, with D60 revocation
-    /// before the filtering pin and content ownership through publication.
-    pub(crate) fn merge_closing_content(&self, budget: &Budget) -> Result<usize, Error> {
-        prepared::closing(self, budget)
+    /// The tail of an explicit one-shot build: closing merges, in bounded
+    /// waves, until none is due. Each wave revokes dormant permissions before
+    /// its filtering pin and keeps content ownership through publication.
+    pub(crate) fn close_content(&self, budget: &Budget) -> Result<(), Error> {
+        while prepared::closing(self, budget)? > 0 {}
+        Ok(())
     }
 
     /// Forced full merge under the same permission protocol as policy merges.
-    pub fn merge_all_content(&self, budget: &Budget) -> Result<Option<Merged>, Error> {
+    #[cfg(test)]
+    fn merge_all_content(&self, budget: &Budget) -> Result<Option<Merged>, Error> {
         self.merge_content_inner(None, budget, true)
-    }
-
-    /// Revalidates the daemon's advisory resource admission against the exact
-    /// current inputs. Its older catalog pin must never filter the output.
-    pub(crate) fn merge_content_at(
-        &self,
-        admitted: &QuerySession,
-        budget: &Budget,
-    ) -> Result<Option<Merged>, Error> {
-        self.merge_content_inner(Some(admitted), budget, false)
     }
 
     fn merge_content_inner(

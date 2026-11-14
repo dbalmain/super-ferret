@@ -7,7 +7,7 @@ fn covered(files: usize) -> (Tree, Engine) {
     let tree = Tree::with_files(files);
     let engine = tree.engine();
     engine.attach_content(&tree.0.join("index")).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     (tree, engine)
 }
 fn remove(tree: &Tree, engine: &Engine, docs: std::ops::Range<usize>) {
@@ -59,7 +59,7 @@ fn while_merging(
             if all {
                 engine.merge_all_content(&budget)
             } else {
-                engine.merge_content(&budget)
+                engine.merge_content(None, &budget)
             }
         });
         wait(&held);
@@ -151,12 +151,12 @@ fn returning_content_and_empty_success_reuse_ids_without_follow_reads() {
     let tree = Tree::with_files(10);
     let engine = tree.compacted_engine();
     engine.attach_content(&tree.0.join("index")).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     warm(&engine.pin());
     let old = id(&engine, 0);
     fs::write(tree.0.join("root/empty"), []).unwrap();
     tree.refresh(&engine);
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let empty = document_named(engine.pin().catalog(), b"empty");
     let next = engine.pin().catalog().next_doc();
     remove(&tree, &engine, 0..1);
@@ -168,13 +168,7 @@ fn returning_content_and_empty_success_reuse_ids_without_follow_reads() {
     assert_eq!(document_named(engine.pin().catalog(), b"empty"), empty);
     assert_eq!(engine.pin().catalog().next_doc(), next);
     assert_adopted_and_fresh(&engine.pin());
-    assert_eq!(
-        engine
-            .follow_content(&Budget::unbounded(), None)
-            .unwrap()
-            .docs,
-        0
-    );
+    assert_eq!(engine.follow_content(&Budget::unbounded()).unwrap().docs, 0);
     indexed(&engine, old);
 }
 
@@ -194,7 +188,7 @@ fn revival_between_daemon_admission_and_setup_uses_the_fresh_filter_pin() {
     restore(&tree, &engine, 0);
     assert_eq!(id(&engine, 0), old);
     let merged = engine
-        .merge_content_at(&admitted, &Budget::unbounded())
+        .merge_content(Some(&admitted), &Budget::unbounded())
         .unwrap()
         .unwrap();
     assert_eq!(merged.purged, 3);
@@ -245,13 +239,7 @@ fn revocation_wins_and_a_return_during_streaming_allocates_above_the_frontier() 
                 .unwrap()
                 .contains(&old)
         );
-        assert_eq!(
-            engine
-                .follow_content(&Budget::unbounded(), None)
-                .unwrap()
-                .docs,
-            1
-        );
+        assert_eq!(engine.follow_content(&Budget::unbounded()).unwrap().docs, 1);
         indexed(&engine, next);
     }
 }
@@ -273,13 +261,7 @@ fn live_at_pin_death_revival_death_can_refresh_during_streaming() {
     assert_eq!(merged.purged, 4);
     restore(&tree, &engine, 0);
     assert_eq!(id(&engine, 0), old);
-    assert_eq!(
-        engine
-            .follow_content(&Budget::unbounded(), None)
-            .unwrap()
-            .docs,
-        0
-    );
+    assert_eq!(engine.follow_content(&Budget::unbounded()).unwrap().docs, 0);
     indexed(&engine, old);
 }
 
@@ -289,7 +271,7 @@ fn dead_fraction_retry_is_rechecked_after_eight_seven_eight_live_churn() {
     remove(&tree, &engine, 0..2);
     assert!(
         engine
-            .merge_content(&Budget::unbounded())
+            .merge_content(None, &Budget::unbounded())
             .unwrap()
             .is_none()
     );
@@ -310,13 +292,13 @@ fn dead_fraction_retry_is_rechecked_after_eight_seven_eight_live_churn() {
     restore(&tree, &engine, 2);
     assert!(
         engine
-            .merge_content_at(&admitted, &Budget::unbounded())
+            .merge_content(Some(&admitted), &Budget::unbounded())
             .unwrap()
             .is_none()
     );
     assert!(
         engine
-            .merge_content(&Budget::unbounded())
+            .merge_content(None, &Budget::unbounded())
             .unwrap()
             .is_none()
     );
@@ -327,7 +309,10 @@ fn all_dead_merge_revokes_before_removing_its_inputs() {
     let (tree, engine) = covered(10);
     remove(&tree, &engine, 0..10);
     assert_eq!(engine.pin().catalog().dormant_docs().count(), 10);
-    let merged = engine.merge_content(&Budget::unbounded()).unwrap().unwrap();
+    let merged = engine
+        .merge_content(None, &Budget::unbounded())
+        .unwrap()
+        .unwrap();
     assert!(merged.segment.is_none());
     assert_eq!(merged.purged, 10);
     assert_eq!(engine.pin().catalog().dormant_docs().count(), 0);
@@ -344,16 +329,13 @@ fn unreadable_deaths_never_revive_before_or_after_global_marker_pruning() {
         let old = id(&engine, 0);
         fs::remove_file(tree.0.join("root/d0/0.txt")).unwrap();
         let followed = engine
-            .follow_content(
-                &Budget {
-                    bytes: 35,
-                    ..Budget::unbounded()
-                },
-                None,
-            )
+            .follow_content(&Budget {
+                bytes: 35,
+                ..Budget::unbounded()
+            })
             .unwrap();
         assert_eq!(followed.unreadable, 1);
-        engine.follow_content(&Budget::unbounded(), None).unwrap();
+        engine.follow_content(&Budget::unbounded()).unwrap();
         let content = engine.pin().content.unwrap();
         assert_eq!(content.manifest().segments.len(), 2);
         assert!(content.manifest().unreadable.contains(&old));
@@ -363,7 +345,10 @@ fn unreadable_deaths_never_revive_before_or_after_global_marker_pruning() {
         remove(&tree, &engine, 6..9);
         if death_before_pin {
             remove(&tree, &engine, 0..1);
-            engine.merge_content(&Budget::unbounded()).unwrap().unwrap();
+            engine
+                .merge_content(None, &Budget::unbounded())
+                .unwrap()
+                .unwrap();
             assert!(
                 !engine
                     .pin()
@@ -408,7 +393,7 @@ fn death_before_follow_is_not_retroactively_retained_when_the_frontier_advances(
     engine.attach_content(&tree.0.join("index")).unwrap();
     let old = id(&engine, 0);
     remove(&tree, &engine, 0..1);
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     assert!(old < engine.pin().content().unwrap().manifest().frontier);
     assert!(
         engine
@@ -439,13 +424,10 @@ fn follow_holds_writer_until_its_content_publication_precedes_death() {
                 }
                 Ok(())
             };
-            engine.follow_content(
-                &Budget {
-                    pace: &pace,
-                    ..Budget::unbounded()
-                },
-                None,
-            )
+            engine.follow_content(&Budget {
+                pace: &pace,
+                ..Budget::unbounded()
+            })
         });
         wait(&held);
         assert!(matches!(
@@ -485,13 +467,10 @@ fn size_tier_merge_uses_current_liveness_and_revokes_its_exact_ranges() {
     engine.attach_content(&tree.0.join("index")).unwrap();
     for _ in 0..10 {
         engine
-            .follow_content(
-                &Budget {
-                    bytes: 1,
-                    ..Budget::unbounded()
-                },
-                None,
-            )
+            .follow_content(&Budget {
+                bytes: 1,
+                ..Budget::unbounded()
+            })
             .unwrap();
     }
     assert_eq!(
@@ -525,8 +504,11 @@ fn cancellation_after_revocation_loses_only_cache_opportunities() {
     ));
     restore(&tree, &engine, 0);
     assert_ne!(id(&engine, 0), old);
-    engine.merge_content(&Budget::unbounded()).unwrap().unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine
+        .merge_content(None, &Budget::unbounded())
+        .unwrap()
+        .unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     indexed(&engine, id(&engine, 0));
 }
 
@@ -634,10 +616,13 @@ fn merge_crash_child() {
         }
         Ok(())
     };
-    let result = engine.merge_content(&Budget {
-        pace: &pace,
-        ..Budget::unbounded()
-    });
+    let result = engine.merge_content(
+        None,
+        &Budget {
+            pace: &pace,
+            ..Budget::unbounded()
+        },
+    );
     assert!(result.is_err(), "crash injection was not reached");
 }
 
@@ -689,7 +674,7 @@ fn merge_publication_crash_cuts_preserve_exactly_the_valid_revival_permissions()
                 live_at_pin,
                 "{point}, live={live_at_pin}"
             );
-            engine.follow_content(&Budget::unbounded(), None).unwrap();
+            engine.follow_content(&Budget::unbounded()).unwrap();
             indexed(&engine, id(&engine, 0));
         }
     }
@@ -712,7 +697,7 @@ fn failed_reattach_or_reset_disables_the_old_writer_before_any_revival() {
         assert!(result.is_err());
         assert!(engine.pin().content().is_none());
         assert!(matches!(
-            engine.follow_content(&Budget::unbounded(), None),
+            engine.follow_content(&Budget::unbounded()),
             Err(Error::NoContentIndex)
         ));
         restore(&tree, &engine, 0);
@@ -865,7 +850,7 @@ fn closing_wave_revokes_all_ranges_before_streaming_and_refresh() {
         bytes: 100,
         ..Budget::unbounded()
     };
-    while engine.follow_content(&budget, None).unwrap().remaining > 0 {}
+    while engine.follow_content(&budget).unwrap().remaining > 0 {}
     let old: Vec<_> = (0..40).map(|doc| id(&engine, doc)).collect();
     // Leave one live id per segment: multiple dead-fraction runs still stream.
     let pin = engine.pin();
@@ -918,10 +903,13 @@ fn closing_wave_revokes_all_ranges_before_streaming_and_refresh() {
         };
         let engine = &engine;
         let merge = scope.spawn(move || {
-            engine.merge_closing_content(&Budget {
-                pace: &pace,
-                ..Budget::unbounded()
-            })
+            crate::engine::prepared::closing(
+                engine,
+                &Budget {
+                    pace: &pace,
+                    ..Budget::unbounded()
+                },
+            )
         });
         wait(&held);
         // Every permission actually revoked in this wave is absent durably.
@@ -938,7 +926,7 @@ fn closing_wave_revokes_all_ranges_before_streaming_and_refresh() {
         release.send(()).unwrap();
         assert!(merge.join().unwrap().unwrap() > 0);
     });
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     for doc in 0..40 {
         if tree.0.join(format!("root/d0/{doc}.txt")).exists() {
             assert!(

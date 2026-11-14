@@ -315,7 +315,7 @@ fn a_catalog_publication_keeps_a_content_view_published_after_its_pin() {
     let tree = Tree::with_files(4);
     let engine = tree.engine();
     engine.attach_content(&tree.0.join("index")).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let pinned = engine.pin();
     let newer = Arc::new(
         ferret_index::View::open_with_threads(
@@ -561,7 +561,7 @@ fn the_uncovered_build_stops_in_an_empty_bitmap() {
     let tree = Tree::with_files(100);
     let engine = tree.engine();
     engine.attach_content(&tree.0.join("index")).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     tree.add(100, 4 * DocSet::CHECK_EVERY);
     tree.refresh(&engine);
     tree.delete_all_but_the_first_hundred();
@@ -664,7 +664,7 @@ fn an_older_content_publication_cannot_replace_a_newer_sequence() {
     let tree = Tree::with_files(4);
     let engine = tree.engine();
     engine.attach_content(&tree.0.join("index")).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let older = engine.pin().content.unwrap();
     let saved = tree.0.join("older/index");
     fs::create_dir_all(&saved).unwrap();
@@ -675,7 +675,7 @@ fn an_older_content_publication_cannot_replace_a_newer_sequence() {
         }
     }
     tree.publish(&engine);
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let newer = engine.pin().content.unwrap();
     assert!(newer.manifest().sequence > older.manifest().sequence);
 
@@ -707,7 +707,7 @@ fn refresh_and_direct_verification_proceed_beside_a_held_merge() {
     let tree = Tree::with_files(100);
     let engine = tree.engine();
     engine.attach_content(&tree.0.join("index")).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     for i in 0..40 {
         fs::remove_file(tree.0.join(format!("root/d0/{i}.txt"))).unwrap();
     }
@@ -730,10 +730,13 @@ fn refresh_and_direct_verification_proceed_beside_a_held_merge() {
                 }
                 Ok(())
             };
-            engine.merge_content(&Budget {
-                pace: &pace,
-                ..Budget::unbounded()
-            })
+            engine.merge_content(
+                None,
+                &Budget {
+                    pace: &pace,
+                    ..Budget::unbounded()
+                },
+            )
         });
         held.recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
@@ -756,7 +759,13 @@ fn refresh_and_direct_verification_proceed_beside_a_held_merge() {
         let verified = completed.is_ok().then(|| {
             assert!(
                 engine
-                    .try_follow_content(&Budget::unbounded(), None)
+                    .try_follow_content(
+                        &Budget::unbounded(),
+                        Arc::new(ferret_catalog::bulk::Limiter::new(
+                            0,
+                            Arc::new(ferret_catalog::bulk::Monotonic::default()),
+                        )),
+                    )
                     .unwrap()
                     .is_none()
             );
@@ -777,7 +786,7 @@ fn refresh_and_direct_verification_proceed_beside_a_held_merge() {
         );
         assert_eq!(verified, Some(1));
     });
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let pin = engine.pin();
     assert!(
         Pinned::new(pin.content(), pin.live())
@@ -794,15 +803,15 @@ fn an_overtaken_merge_admission_cannot_reconcile_newer_content_backwards() {
     let tree = Tree::with_files(4);
     let engine = tree.engine();
     engine.attach_content(&tree.0.join("index")).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let admitted = engine.pin();
     tree.publish(&engine);
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let newer = engine.pin().content.unwrap();
     assert!(newer.manifest().high_water > admitted.catalog.next_doc().0);
     assert!(
         engine
-            .merge_content_at(&admitted, &Budget::unbounded())
+            .merge_content(Some(&admitted), &Budget::unbounded())
             .unwrap()
             .is_none()
     );
@@ -1015,7 +1024,7 @@ fn grep_candidates_outside_the_probe_decode_every_candidate() {
     tree.reindex();
     let engine = tree.engine();
     engine.attach_content(&tree.0.join("index")).unwrap();
-    engine.follow_content(&Budget::unbounded(), None).unwrap();
+    engine.follow_content(&Budget::unbounded()).unwrap();
     let session = engine.pin();
     let catalog = session.catalog();
     let doc = |name: &[u8]| document_named(catalog, name).0;

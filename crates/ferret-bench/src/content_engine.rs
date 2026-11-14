@@ -174,7 +174,7 @@ pub(crate) fn verify(smoke: bool) -> Result<()> {
     }
 
     engine.attach_content(&tree.index())?;
-    while engine.follow_content(&Budget::unbounded(), None)?.remaining > 0 {}
+    while engine.follow_content(&Budget::unbounded())?.remaining > 0 {}
     let (mut follow_cpu, mut follow_wall, mut changed) = (0u64, 0u128, 0u64);
     for round in 1..=rounds {
         for file in 0..8 {
@@ -187,7 +187,7 @@ pub(crate) fn verify(smoke: bool) -> Result<()> {
         let before_cpu = cpu()?;
         let started = std::time::Instant::now();
         loop {
-            let followed = engine.follow_content(&Budget::unbounded(), None)?;
+            let followed = engine.follow_content(&Budget::unbounded())?;
             changed += followed.bytes;
             if followed.remaining == 0 {
                 break;
@@ -229,8 +229,8 @@ pub(crate) fn follow(smoke: bool) -> Result<()> {
     let engine = tree.writer()?;
     tree.refresh(&engine)?;
     engine.attach_content(&tree.index())?;
-    while engine.follow_content(&Budget::unbounded(), None)?.remaining > 0 {}
-    while engine.merge_content(&Budget::unbounded())?.is_some() {}
+    while engine.follow_content(&Budget::unbounded())?.remaining > 0 {}
+    while engine.merge_content(None, &Budget::unbounded())?.is_some() {}
     let (mut nanos, mut chars, mut device, mut changed, mut wall) =
         (0u64, 0u64, 0u64, 0u64, Duration::ZERO);
     for round in 1..=rounds {
@@ -247,7 +247,7 @@ pub(crate) fn follow(smoke: bool) -> Result<()> {
         let before_cpu = cpu()?;
         let started = std::time::Instant::now();
         loop {
-            let followed = engine.follow_content(&Budget::unbounded(), None)?;
+            let followed = engine.follow_content(&Budget::unbounded())?;
             changed += followed.bytes;
             if followed.remaining == 0 {
                 break;
@@ -257,7 +257,7 @@ pub(crate) fn follow(smoke: bool) -> Result<()> {
         nanos += cpu()? - before_cpu;
         chars += counter("/proc/self/io", "rchar:")? - before_chars;
         device += counter("/proc/self/io", "read_bytes:")? - before_device;
-        while engine.merge_content(&Budget::unbounded())?.is_some() {}
+        while engine.merge_content(None, &Budget::unbounded())?.is_some() {}
     }
     let before_rss = counter("/proc/self/status", "VmRSS:")?;
     let pins: Vec<_> = (0..128).map(|_| engine.pin()).collect();
