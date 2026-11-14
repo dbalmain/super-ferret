@@ -1,7 +1,8 @@
-//! The `ferret` command-line tool: argument parsing, the commands, human and
-//! JSON-lines output, and the local query log. Wiring only; behaviour lives
-//! in the library crates. [`engine`] coordinates resident query generations
-//! and writer adoption for the CLI, batch and daemon hosts.
+//! The `ferret` crate holds the CLI hosts for search, grep and find, their
+//! output and query log, and the resident daemon. Its engine owns the rule
+//! that keeps the catalog and content index consistent: lock writer before
+//! content, revoke dormant permissions before merging, and clear them when
+//! the index resets.
 //!
 //! - [`cli`]: the entry point, exit statuses, where the index is, usage.
 //! - `batch`: resident query executor and the sequential S1B JSON-lines host.

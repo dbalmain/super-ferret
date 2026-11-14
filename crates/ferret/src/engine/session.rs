@@ -67,7 +67,7 @@ impl QuerySession {
     }
 
     /// Compatibility wrapper for the CLI host in `search.rs`.
-    pub fn search_content(
+    pub(crate) fn search_content(
         &self,
         query: &Query,
         bound: Option<u32>,
@@ -85,7 +85,7 @@ impl QuerySession {
         )
     }
 
-    /// Threads [`QuerySession::search_content`] verifies on, from
+    /// Threads [`QuerySession::search`] verifies on, from
     /// `FERRET_SEARCH_THREADS`, the index's settings file and
     /// `available_parallelism` ([`search_threads`]). Resolved once per
     /// engine, by the first call.

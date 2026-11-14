@@ -491,14 +491,14 @@ remove lines, so judge each by the public functions and parameters it removes.
 
 ### 16. Give the engine one writer interface
 
-`crates/ferret/src/lib.rs` says the crate is "wiring only; behaviour lives in
+`crates/ferret/src/lib.rs` said the crate was "wiring only; behaviour lives in
 the library crates". It holds 22,000 non-test lines. `engine.rs` owns the rule
 that keeps the catalog and the content index consistent: lock `writer` before
 `content`, revoke dormant permissions before a merge, clear them when the
-index resets. That is the system's hardest invariant, and its interface is
-wide:
+index resets. That is the system's hardest invariant, and its interface
+was wide:
 
-- five constructors (`open`, `open_one_shot`, `open_with_content`,
+- five opening paths (`open`, `open_one_shot`, `open_with_content`,
   `reload_with_content`, `from_writer`);
 - `follow_content` and `try_follow_content`; `retry_content` and
   `try_retry_content`; `merge_content`, `merge_closing_content`,
@@ -541,10 +541,25 @@ no longer type-check. One behaviour change: the daemon's debug checkpoint
 counter for the `explicit` phase now runs across a command's passes instead of
 restarting on each. Gates: 2,221 / 0 / 11.
 
-**Still to do:** step 3 (one search entry point with an options struct, in the
-engine and in `ferret-query`), the five constructors, and step 5 (the `lib.rs`
-paragraph). Run the extended gate after step 3; it was not run for the part
-above.
+**Done (part 2, 2026-11-14).** `QuerySession::search` takes `SearchOptions`
+for scope, uncovered limit, threads and cancellation. `search_in` did exist;
+it, `search_until` and `search_content_threads` are gone. `search_content`
+remains a thin crate-private wrapper solely for the protected `search.rs` caller.
+`Query::run` and `run_content` take `RunOptions`; the latter remains because
+it needs a pinned content view and checked readers. The indexed, cancellation
+and parallel runner variants are gone; thread policy moved out of `Workers`,
+and the bound out of `Content`, into options. Cancellation retains the atomic
+flag: the pooled runner shares it and the planner uses its presence to choose
+cancellable cursor handling; changing that belongs with item 18.
+`open_one_shot` is gone; one-shot loading is already a parameter of
+`open_with_content`. `open` and `open_with_content` retain the signatures used
+by the protected CLI caller; reload can update the existing engine without
+returning a new one, and `from_writer` adopts an owned writer and its lock.
+The original five "constructors" were five opening paths: reload is
+crate-private. Nine public entry points were removed. `lib.rs` now states that
+this crate owns the engine's consistency rule, daemon and CLI hosts.
+Each step's gates: 2,221 passed / 0 failed / 11 ignored, zero Rust warnings;
+extended after step 3b and at the end: 10 passed each.
 
 Do not move the engine to a new crate: it would add a crate and a graph edge
 and remove nothing. Risk is medium: the lock order and the D60 A′ dormant
