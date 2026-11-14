@@ -8428,3 +8428,78 @@ first and unreadable documents stay rare.
 the measured remedy above. Change to B if a catalog needs a from-scratch
 rebuild in practice.
 
+
+## D143 — Whether the content index and the packed columns leave this repository
+
+**Status: open.** Raised 2026-11-14 with [IMPROVEMENTS.md](IMPROVEMENTS.md)
+items 5 and 6.
+
+**Question:** Should `ferret-index` (with `ferret-text`) become its own
+repository now, and should the catalog's bit-packed columns move into
+intpack?
+
+Facts, measured at `76c9a6fc`: `ferret-index` plus `ferret-text` are 7,200
+product and 7,400 test lines, depending only on intpack and blake3; the
+product uses about twenty of their public items. `ferret-index` took 75
+commits in the last month; intpack needed two rev bumps here in the same
+period. The catalog's `packed` module is 851 lines with tests and knows
+nothing about the catalog.
+
+- **A. Extract both now.** About 15,000 lines leave this repository. Every
+  index change then costs a commit there, a rev bump here and two gate
+  runs; at last month's rate that is two or three bumps a day.
+- **B. Move `packed` into intpack now; prepare the index and extract it
+  when it settles.** Preparation is IMPROVEMENTS items 2 and 3 plus
+  renaming `CatalogView`. Extract once a month passes with under ten index
+  commits. 850 lines leave now, 14,000 later, and no churn tax meanwhile.
+- **C. Extract neither.** One repository, one gate. The index stays
+  reusable in principle only.
+
+**Recommendation: B.** `packed` is stable and intpack is where integer
+packing lives; the index is still the most-changed library crate we have.
+Change to A if you want the index usable by another project now, or if
+D60-style index work is finished.
+
+## D144 — Whether the batch host and the example binaries stay
+
+**Status: open.** Raised 2026-11-14 with [IMPROVEMENTS.md](IMPROVEMENTS.md)
+item 9.
+
+**Question:** Now that `ferretd` serves the JSON protocol over a socket,
+should `ferret batch` and the seven example binaries be deleted?
+
+- **A. Delete both.** Removes 577 product and 853 test lines for batch and
+  2,214 lines of examples. An agent wanting many queries on one engine uses
+  the daemon. Forecloses a resident engine with no socket and no daemon,
+  which `FERRET_NO_DAEMON` setups would otherwise use.
+- **B. Delete the examples, keep batch.** Removes 2,214 lines. Batch stays
+  as the daemon-free resident host.
+- **C. Keep both.**
+
+**Recommendation: B**, because I have not measured who calls `ferret
+batch`. Change to A if no agent skill or script of yours uses it; the query
+log will show whether it has run since the daemon shipped.
+
+## D145 — Whether closed docs and raw measurements leave the tree
+
+**Status: open.** Raised 2026-11-14 with [IMPROVEMENTS.md](IMPROVEMENTS.md)
+item 10.
+
+**Question:** Should closed milestone docs, research pages and raw result
+files move out of main?
+
+- **A. Move them to an `archive` branch or a docs repository.** About
+  30,000 lines leave main: `docs/measurements/**/results.json` (15,000),
+  `docs/research/` (11,000 of HTML), S1B, S1PLUS, S2 and S3 (5,800). Links
+  from DECISIONS.md and DESIGN.md must be rewritten to the archive, and
+  code comments citing `docs/S2.md §…` need a new target.
+- **B. Split DECISIONS.md only:** answered decisions to
+  `DECISIONS-ARCHIVE.md`, open briefs stay. Nothing leaves the tree, but
+  the file agents read most often shrinks from 8,430 lines to a few
+  hundred.
+- **C. Leave docs alone.**
+
+**Recommendation: B.** It is the cheap half of the benefit; code comments
+cite the milestone docs by section, so A breaks many references for no
+build-time gain. Change to A if repository size or grep noise bothers you
+in practice.
