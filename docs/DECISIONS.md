@@ -8541,3 +8541,54 @@ verification time inside the engine, and of that, setup against matching.
 Take B if engine setup is over about 15% of verification time or the
 caches cost more than about 100 MB at 16 threads. Nothing measured so far
 supports C.
+
+### D146 measurement (2026-11-14): keep `regex`
+
+**Result: A. Neither threshold is met.** Measured on msa2 at `20990007`,
+release build.
+
+**Workload.** `ferret search` has no real regex queries in msa2's query
+log: all 370 logged ones are a 320-document test fixture. The real regex
+workload is agents' `rg` calls through the stand-in. The shadow log holds
+2,452 of them from 2026-10-26 to 2026-11-14; 285 are distinct pattern
+searches that `ferret grep` answers identically and whose directory still
+exists. Those 285 were replayed warm, best of three, output discarded.
+Patterns stay on the machine.
+
+| Who answers                   | Sum    | p50     | p90     | Max    |
+| ----------------------------- | ------ | ------- | ------- | ------ |
+| `rg`                          | 4.9 s  | 4.8 ms  | 11.3 ms | 674 ms |
+| `ferret grep` via the daemon  | 4.2 s  | 5.4 ms  | 10.4 ms | 630 ms |
+| `ferret grep`, no daemon      | 6.4 s  | 17.8 ms | 21.9 ms | 626 ms |
+
+Exit statuses matched on all 285. Ferret was faster than `rg` on 149, and
+never more than twice as slow by over 20 ms.
+
+**Profile** (perf, cycles, user callchains, 4,999 Hz, three passes of the
+285 with no daemon; shares are of ferret's CPU):
+
+| Where                                              | Share |
+| -------------------------------------------------- | ----- |
+| Regex engine, matching (`hybrid::search::find_fwd`) | 15.9% |
+| Regex engine, compiling the pattern                | 0.8%  |
+| Regex engine, cache building and pool              | 0.0%  |
+| `memchr` and `aho-corasick` (line ends, literals)  | 15.0% |
+| Opening the catalog one-shot (overlay replay, checksums) | 22.2% |
+| Our line grep, scheduling and rendering            | 12.1% |
+| Kernel, libc and the rest                          | 34.0% |
+
+Per-document setup, which option B would remove, is under 1% against the
+15% threshold. The engine's share is its matching loop, where regex-lab
+found no win. The whole real workload is under five seconds of search over
+nineteen days.
+
+**Not measured:** the caches' memory at 16 threads. No sign of it mattering
+appeared (the daemon's resident size is 29 MB idle), but it was not
+profiled under a 16-thread search.
+
+**Side findings.** A one-shot open spends 22% of this workload's CPU
+replaying the catalog overlay and checksumming, which is why the no-daemon
+p50 is 17.8 ms against 5.4 ms; the daemon path does not pay it. Reopen
+this decision if real `ferret search` regex queries appear in the log, or
+if a search over a much larger index than msa2's 13,194 documents becomes
+the common case.
