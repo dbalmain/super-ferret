@@ -8573,9 +8573,9 @@ never more than twice as slow by over 20 ms.
 | Regex engine, compiling the pattern                | 0.8%  |
 | Regex engine, cache building and pool              | 0.0%  |
 | `memchr` and `aho-corasick` (line ends, literals)  | 15.0% |
-| Opening the catalog one-shot (overlay replay, checksums) | 22.2% |
+| Opening the catalog one-shot (overlay replay, checksums) | 20.7% |
 | Our line grep, scheduling and rendering            | 12.1% |
-| Kernel, libc and the rest                          | 34.0% |
+| Kernel, libc and the rest                          | 35.5% |
 
 Per-document setup, which option B would remove, is under 1% against the
 15% threshold. The engine's share is its matching loop, where regex-lab
@@ -8586,7 +8586,7 @@ nineteen days.
 appeared (the daemon's resident size is 29 MB idle), but it was not
 profiled under a 16-thread search.
 
-**Side findings.** A one-shot open spends 22% of this workload's CPU
+**Side findings.** A one-shot open spends 21% of this workload's CPU
 replaying the catalog overlay and checksumming, which is why the no-daemon
 p50 is 17.8 ms against 5.4 ms; the daemon path does not pay it. Reopen
 this decision if real `ferret search` regex queries appear in the log, or

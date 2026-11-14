@@ -1,0 +1,231 @@
+# The phrase pair filter: design
+
+Written 2026-11-14 against main at `1284e8b9`. This is the design for
+[IMPROVEMENTS.md](IMPROVEMENTS.md) item 11, which builds what
+[D66](DECISIONS.md) decided on 2026-10-11 and nobody built: a Bloom filter per
+document over its adjacent-unit pairs, probed before a phrase candidate is read
+and verified.
+
+Nothing here is implemented. Facts marked **checked** were read from the code at
+that commit. Sizes and timings are D66's, measured in the private
+`pair-fp-bench` repository, not re-measured here.
+
+## What D66 fixed
+
+- One Bloom filter per document: 8 bits per distinct pair, six probes.
+- A pair is two adjacent units; a pair key is 64 bits.
+- Pairs only, no triples. Bloom, not binary fuse.
+- Measured p90 on 200 real multi-word patterns: 0.9 to 2.5 s falls to 19 to 61
+  ms warm with agent transcripts out of the index, for 236 MB beside a 392 MB
+  index.
+
+## The one property that matters
+
+**Soundness:** if `TextMatcher` accepts a document for a phrase, every adjacent
+pair of the phrase's units probes positive in that document's filter. A
+violation is a silently missing result, and no gate notices it unless a test
+compares against the unfiltered answer. Every rule below exists to keep that
+property.
+
+## Rule 1: the unit stream is the verifier's
+
+**Checked** in `ferret-verify/src/text.rs`: a document's units are, per run, the
+run's parts, or the whole run when it has none, in order, ignoring what
+separates runs. The matcher compares each unit's lowercase token
+(`token.bytes == unit.token`), or the raw bytes for `case:text:`. Tokens are
+never capped there.
+
+**Checked** in `ferret-index/src/extract.rs`: indexing tokenizes with
+`tokenize_terms`, which leaves out base64-like spans, and caps each term.
+
+So the pair stream must not come from the term extraction. A base64-like span is
+found from the document's bytes around a run, so a run the document treats as
+part of a blob can equal a query unit that is no blob on its own. If pairs
+skipped blob spans, that phrase would lose its pair.
+
+**Rule.** Pair extraction runs `ferret_text::tokenize` over the whole document
+and forms units exactly as `text.rs` does. Share the unit-forming code: move it
+to `ferret-text` as one function both call, so the two cannot drift. Do not
+restate it.
+
+## Rule 2: the key is a function of the unit's token bytes alone
+
+```text
+unit_hash(u)  = H(cap(u.token))              u.token is the lowercase token
+pair_key(a,b) = mix(unit_hash(a), unit_hash(b))      64 bits
+```
+
+- **Cap.** `ferret_text::cap` truncates to `MAX_TOKEN_BYTES` (64). Equal tokens
+  have equal caps, so capping keeps soundness and bounds hashing. The query side
+  applies the same `cap` to its units before hashing.
+- **Case.** A `case:text:` match compares raw bytes. Equal raw units have equal
+  lowercase tokens only if lowercasing depends on nothing outside the unit.
+  **Checked** in `ferret-text/src/lib.rs:318`: a part is lowercased on its own,
+  not sliced from its run, because of Final_Sigma. So the token is a function of
+  the unit's bytes, and one folded key serves both `text:` and `case:text:`.
+  Keep a test for it (see Tests): this is the assumption most likely to be
+  broken by a later tokenizer change.
+- **Hash.** Fix `H` and `mix` in `ferret-text` beside the tokenizer and version
+  them with a `PAIR_VERSION` constant, as `TERM_VERSION` is. A tokenizer change
+  that alters any unit bumps it, and a filter of another version reads as
+  absent.
+- **Streaming.** D66: hash each unit as it is produced and keep only the
+  previous unit's hash. No per-unit allocation.
+
+## Rule 3: absent means Maybe, never No
+
+A probe has three answers: every key present (keep the candidate), some key
+missing (drop it), and **no filter for this document** (keep it). The third must
+be distinguishable from an empty filter, which belongs to a document with fewer
+than two units and correctly drops every phrase.
+
+A document has no filter when:
+
+- its pair file is missing or of another `PAIR_VERSION`;
+- it is outside every segment's range (an uncovered document: today these join a
+  plan as Maybe through `Pinned::atom`, and must not pass through the filter as
+  No);
+- its distinct pairs exceed a bound (see Size);
+- a merge or a retry could not carry its filter.
+
+## Where the filter applies in a plan
+
+**Checked** in `ferret-query/src/content.rs` (the table in its header):
+
+```text
+one token, no parts     term(whole)                                 Yes
+one run with parts      Or(term(whole) Yes, Maybe(And(term(part)…)))
+several runs            Maybe(And(term(unit)…))
+holds a base64-like run the trigram screen of its units             Maybe
+```
+
+The filter wraps only the `Maybe(And(units))` arm:
+
+```text
+one run with parts      Or(term(whole), Filter(Maybe(And(parts)), pairs))
+several runs            Filter(Maybe(And(units)), pairs)
+```
+
+- **The whole-token arm stays outside.** `text:HttpRequest` holds in a document
+  that contains the run `httprequest` with no parts; that document has no
+  `(http, request)` pair. Filtering the `Or` would lose it.
+- **A phrase answered by trigrams is not filtered** in the first cut. It has no
+  term postings to drive, and Rule 1 already makes its pairs present, so adding
+  the filter later is sound; it is left out only to keep the first cut small.
+- The result stays Maybe. The verifier still decides.
+
+`Cursor::Filter(cursor, probe)` and its Kleene rule already exist
+(`ferret-index/src/cursor.rs`), and `Estimate::enumerable` already anticipates
+"a per-document filter cannot; it can only be probed". The new pieces are a
+`Probe` arm for pairs and a `Source::Pairs`.
+
+## Storage
+
+**A third file per segment pair**, `<n>.pair` beside `<n>.seg` and `<n>.tri`, in
+the existing segment container (head, section table, chunk checksums).
+
+| Section   | Content                                                                                                                                                                         |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Offsets` | Per DocId in the pair's range: where its filter starts, plus a marker for "absent". An intpack Elias-Fano sequence (D143: use intpack, do not hand-roll). Resident once loaded. |
+| `Filters` | The filters' bytes, concatenated in DocId order, in 4,096-byte checksummed chunks like postings.                                                                                |
+
+- A filter is `8 × distinct pairs` bits rounded up to whole bytes. Probe
+  positions come from the 64-bit key by double hashing: `h1` the low half, `h2`
+  the high half forced odd, position `(h1 + i·h2) mod bits` for `i = 0..6`. This
+  is what D66 measured (1.00 byte per key); a cache-blocked variant is a
+  different filter with a different false-positive rate and would need its own
+  measurement.
+- The manifest entry gains the pair file's length and digest: manifest
+  version 4. A reindex on deploy is acceptable (Dave, 2026-11-14).
+- **Why a separate file**, not a section of `.seg`: a merge copies it without
+  touching postings; it can be absent, which gives an opt-out setting and makes
+  Rule 3 the natural failure mode; and it keeps the option D66 named (a hard
+  index-size budget) one deletion away.
+
+## Writing
+
+- **Follow.** `extract.rs` workers already hold the whole document (**checked**:
+  `read(doc, &mut self.bytes)`). Each computes the pair keys, sorts and dedups
+  them, builds the filter, and hands the bytes to the writer with the terms.
+  Count the key vector in `Extracted::bytes` so the `HELD` bound still holds.
+  The writer appends in DocId order, so the file is the same bytes with any
+  number of readers, as segments are today.
+- **Merge.** Concatenate the inputs' filter bytes and rebuild `Offsets`. No
+  document is re-read. The filter of a document follows its postings: where the
+  merge keeps a dead document's postings (`merge::restore` with `live = None`,
+  and D60 A′ dormant ids), it keeps the filter; where it drops the postings, it
+  drops the filter. Stated as an invariant: **a document that can be a postings
+  candidate has its filter or reads as absent.**
+- **Retry (D142).** `store/retry.rs` writes a replacement pair holding the
+  recovered document's postings. It writes that document's filter into the
+  replacement's pair file in the same publication.
+- **Rebuild.** `ferret index --rebuild` already rebuilds content from nothing;
+  it gains the pair file with no extra code path.
+- **Crash safety.** The pair file is a third output of the same temporary, sync,
+  rename and manifest publication sequence. The fault points in
+  `FERRET_INDEX_TEST_FAIL` gain it.
+
+## Reading
+
+For a candidate DocId: find its segment by range, read its `Offsets` entry, then
+read the filter. A filter of at most one chunk is read whole; a larger one is
+read a word at a time, one positional read per probe, stopping at the first
+missing bit. No `unsafe` and no memory map, as elsewhere.
+
+D66 measured probing at under 0.6 ms a query with filters in memory. Here each
+candidate costs one or more positional reads, so the number to watch is
+candidates per phrase query. Measure it before optimising.
+
+## Size
+
+D66's 236 MB was measured on a unit stream I have not compared with Rule 1's.
+Blob-heavy documents may add many distinct pairs.
+
+- **M0 measures this first** (below), before any storage code.
+- A per-document bound on distinct pairs makes a pathological document's filter
+  absent, which is sound by Rule 3. Choose the bound from M0's distribution, not
+  in advance.
+
+## Tests
+
+The property is the test. In `ferret-verify` or `ferret-query`, with a generator
+and a table of named cases:
+
+```text
+for every document D and phrase P:
+    TextMatcher(P).find(D) is a match  ⇒  every pair of P probes positive in filter(D)
+```
+
+Cases the generator must reach, each named in the table so a failure says which:
+a unit longer than 64 bytes on either side; `Σ` at the end of a part that is not
+the end of its run, with `text:` and with `case:text:`; `İ` and the Kelvin sign;
+a phrase whose units sit inside a base64-like span in the document; a one-run
+argument with parts against a document holding only the whole token; a document
+with zero or one unit; a repeated unit (`a a a`).
+
+Then, end to end: for a generated corpus and phrase set, the filtered query
+returns exactly the rows the unfiltered query does, with merges, a D142 retry, a
+dormant revival and a missing pair file each in the history of at least one
+case.
+
+One mutation check per rule: break the cap on one side, skip blob spans, filter
+the whole-token arm, treat absent as No. Each must fail a named case.
+
+## Milestones
+
+| Step | Work                                                                                                                                        | Stops if                                                                  |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| M0   | A `ferret-bench` census over the real index: distinct pairs per document from Rule 1's stream, total bytes at 8 bits a pair, build ns/byte. | Total is far above D66's 60% of the index: back to Dave with the numbers. |
+| M1   | Shared unit stream in `ferret-text`, `pair_key`, in-memory filter, the property test and its mutations. No storage.                         | The property cannot be made to hold.                                      |
+| M2   | The pair file: write on follow, read, merge, retry, crash points. Manifest version 4.                                                       |                                                                           |
+| M3   | `Source::Pairs`, the `Probe` arm, the two plan shapes, end-to-end differential tests.                                                       |                                                                           |
+| M4   | D66's workload against the real index: p90 warm and evicted, before and after; candidates probed and dropped; index bytes. Extended gate.   | p90 does not improve: report, do not tune blind.                          |
+
+M1 is the step to give the most review: it decides correctness, and it is about
+300 lines.
+
+## Open points for Dave
+
+None block M0 or M1. One will need an answer at M2: whether the pair file is on
+by default with an opt-out setting, or opt-in. D66 accepted the size, so the
+design assumes on by default.

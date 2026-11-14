@@ -355,6 +355,9 @@ These override the item text above where they differ.
 
 ### 11. Build the D66 phrase pair filter
 
+**The design is [PAIRFILTER.md](PAIRFILTER.md)** and supersedes the
+notes below where they differ. Build it milestone by milestone from there.
+
 **Why.** D66 was answered on 2026-10-11: a per-document Bloom filter of
 adjacent-unit pairs, 8 bits per distinct pair, six probes. It was measured
 in the private `pair-fp-bench` repository and never built here: no crate
@@ -397,7 +400,8 @@ evicted, and index bytes.
 
 ### 12. Regex engine: measure before deciding (D146)
 
-See DECISIONS.md D146. No code until it is answered.
+Answered and measured (DECISIONS.md D146, 2026-11-14): keep `regex`.
+Nothing to build.
 
 ## From reading the catalog (2026-11-14)
 
