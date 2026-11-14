@@ -381,7 +381,7 @@ impl Listing<'_> {
         let flush_each = self.flush_each();
         let stopped = || cancelled.load(Ordering::Acquire);
         let mut descend = true;
-        while let Some(entry) = source.next_with_cancel(descend, &mut || Ok(()), &mut || {
+        while let Some(entry) = source.next_with_cancel(descend, &mut || Ok(()), &|| {
             cancelled.load(Ordering::Acquire)
         }) {
             descend = false;

@@ -24,7 +24,7 @@
 //! checked reader; this crate opens no file.
 
 use std::ops::ControlFlow;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use ferret_catalog::{Catalog, NameId, Section};
@@ -262,7 +262,7 @@ impl Query {
                     &stopped,
                 )?
             }
-            None => self.name_candidates(catalog, index, cancelled, &stopped)?,
+            None => self.name_candidates(catalog, index, &stopped)?,
         };
         let width = read_atoms.len();
         let table = probe(
@@ -381,11 +381,10 @@ impl Query {
         &self,
         catalog: &Catalog,
         index: &NameIndex,
-        cancelled: Option<&AtomicBool>,
-        stopped: &impl Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<(Vec<NameId>, Vec<u32>), RunError> {
         let (mut ids, mut docs) = (Vec::new(), Vec::new());
-        self.s1_indexed(catalog, index, None, None, cancelled, |row| {
+        self.s1_indexed(catalog, index, None, None, stopped, |row| {
             ids.push(row.name);
             if let Some(doc) = catalog.doc(row.inode) {
                 docs.push(doc.0);
@@ -488,7 +487,7 @@ fn content_candidates(
     names: &DocNames,
     cancellable: bool,
     advance: &mut Advance<'_>,
-    stopped: &impl Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<(Vec<NameId>, Vec<u32>), RunError> {
     let (mut ids, mut docs) = (Vec::new(), Vec::new());
     let mut target = 0;
@@ -527,7 +526,7 @@ fn probe(
     pinned: &Pinned<'_>,
     cancellable: bool,
     advance: &mut Advance<'_>,
-    stopped: &impl Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<Vec<Option<Certainty>>, RunError> {
     let width = atoms.len();
     checked(stopped)?;
@@ -561,7 +560,7 @@ fn probe(
 }
 
 /// `Cancelled` once `stopped` holds.
-fn checked(stopped: &impl Fn() -> bool) -> Result<(), RunError> {
+fn checked(stopped: &dyn Fn() -> bool) -> Result<(), RunError> {
     if stopped() {
         Err(RunError::Index(ferret_index::ReadError::Cancelled))
     } else {
@@ -596,13 +595,13 @@ fn compile<'a>(
     tree: &Node<Test>,
     atoms: &'a [ReadAtom],
     pinned: &'a Pinned<'_>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<Cursor<'a>, ferret_index::ReadError> {
-    if cancelled() {
+    if stopped() {
         return Err(ferret_index::ReadError::Cancelled);
     }
     Ok(match tree {
-        Node::Leaf(Test::Content(i)) => atoms[*i].cursor_until(pinned, cancelled)?,
+        Node::Leaf(Test::Content(i)) => atoms[*i].cursor_until(pinned, stopped)?,
         // A driving tree is content-only; a name test never gets here.
         Node::Leaf(_) => Cursor::bits(pinned.live(), Certainty::Maybe),
         Node::And(all) => {
@@ -614,7 +613,7 @@ fn compile<'a>(
                 Cursor::and(
                     positive
                         .iter()
-                        .map(|n| compile(n, atoms, pinned, cancelled))
+                        .map(|n| compile(n, atoms, pinned, stopped))
                         .collect::<Result<_, _>>()?,
                 )
             };
@@ -624,22 +623,22 @@ fn compile<'a>(
             let exclusions = negated
                 .into_iter()
                 .filter_map(|node| match node {
-                    Node::Not(inner) => Some(compile(inner, atoms, pinned, cancelled)),
+                    Node::Not(inner) => Some(compile(inner, atoms, pinned, stopped)),
                     _ => None,
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Cursor::and_not(
                 cursor,
-                Cursor::or_until(exclusions, pinned.live().bound(), cancelled)?,
+                Cursor::or_until(exclusions, pinned.live().bound(), stopped)?,
             )
         }
         Node::Or(any) => Cursor::or_until(
             any.iter()
-                .map(|n| compile(n, atoms, pinned, cancelled))
+                .map(|n| compile(n, atoms, pinned, stopped))
                 .collect::<Result<_, _>>()?,
             pinned.live().bound(),
-            cancelled,
+            stopped,
         )?,
-        Node::Not(inner) => pinned.not(compile(inner, atoms, pinned, cancelled)?),
+        Node::Not(inner) => pinned.not(compile(inner, atoms, pinned, stopped)?),
     })
 }

@@ -289,7 +289,7 @@ impl QuerySession {
         }
         #[cfg(test)]
         DOC_NAMES_BUILDS.with(|builds| builds.set(builds.get() + 1));
-        let Some(built) = DocNames::new_until(&self.catalog, cancelled)? else {
+        let Some(built) = DocNames::new_until(&self.catalog, &cancelled)? else {
             return Ok(None);
         };
         Ok(Some(self.derived.docs.get_or_init(|| built)))

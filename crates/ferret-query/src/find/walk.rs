@@ -557,8 +557,9 @@ pub trait EntrySource {
         &mut self,
         descend: bool,
         before_directory: &mut dyn FnMut() -> io::Result<()>,
-        _cancelled: &mut dyn FnMut() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Option<Result<&Entry, WalkError>> {
+        let _ = stopped;
         self.next_with(descend, before_directory)
     }
 }
@@ -581,9 +582,9 @@ impl<S: EntrySource + ?Sized> EntrySource for &mut S {
         &mut self,
         descend: bool,
         before_directory: &mut dyn FnMut() -> io::Result<()>,
-        cancelled: &mut dyn FnMut() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Option<Result<&Entry, WalkError>> {
-        (**self).next_with_cancel(descend, before_directory, cancelled)
+        (**self).next_with_cancel(descend, before_directory, stopped)
     }
 }
 

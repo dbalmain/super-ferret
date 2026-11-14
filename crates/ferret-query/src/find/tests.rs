@@ -255,14 +255,16 @@ fn live_walk_cancels_within_one_directory_check_interval() {
     const CANCEL_AFTER: usize = 1_000;
     let cancel = AtomicBool::new(false);
     let mut checked_entries = 0;
-    let mut cancelled = || {
-        checked_entries += walk::CANCELLATION_INTERVAL;
-        if checked_entries >= CANCEL_AFTER {
+    let checked = std::cell::RefCell::new(&mut checked_entries);
+    let cancelled = || {
+        let mut checked_entries = checked.borrow_mut();
+        **checked_entries += walk::CANCELLATION_INTERVAL;
+        if **checked_entries >= CANCEL_AFTER {
             cancel.store(true, Ordering::Relaxed);
         }
         cancel.load(Ordering::Relaxed)
     };
-    let next = source.next_with_cancel(true, &mut || Ok(()), &mut cancelled);
+    let next = source.next_with_cancel(true, &mut || Ok(()), &cancelled);
 
     assert!(cancel.load(Ordering::Relaxed));
     assert!(
@@ -1033,7 +1035,7 @@ fn check_listing_cancellation(opaque: bool) {
                 batch_at = Some(seen.load(Ordering::Relaxed));
                 Ok(())
             },
-            &mut || flag.load(Ordering::Relaxed),
+            &|| flag.load(Ordering::Relaxed),
         );
         let total = seen.load(Ordering::Relaxed);
         let extra = after.load(Ordering::Relaxed);

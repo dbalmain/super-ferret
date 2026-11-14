@@ -56,22 +56,18 @@ pub fn answered_by_trigrams(text: &Text) -> bool {
 
 impl TextAtom {
     /// Reads the atom's terms from the first of `pinned`'s sources that
-    /// answers terms (S2 has one).
-    pub fn read(text: Text, pinned: &Pinned<'_>) -> Result<Self, ReadError> {
-        Self::read_until(text, pinned, &|| false)
-    }
-
-    /// Like `read`, checking host cancellation at every term and segment.
-    pub fn read_until(
+    /// answers terms (S2 has one). Checks cancellation at every term and
+    /// segment.
+    pub fn read(
         text: Text,
         pinned: &Pinned<'_>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Self, ReadError> {
-        if cancelled() {
+        if stopped() {
             return Err(ReadError::Cancelled);
         }
         if answered_by_trigrams(&text) {
-            let screen = GrepAtom::read_trigrams_until(&text.trigrams(), pinned, cancelled)?;
+            let screen = GrepAtom::read_trigrams_until(&text.trigrams(), pinned, stopped)?;
             return Ok(Self {
                 text,
                 whole: None,
@@ -81,7 +77,7 @@ impl TextAtom {
         }
         let lookup = |term: &[u8]| -> Result<Option<Candidates>, ReadError> {
             for source in pinned.sources() {
-                if let Some(found) = source.read(&Atom::Term(cap(term)), cancelled)? {
+                if let Some(found) = source.read(&Atom::Term(cap(term)), stopped)? {
                     return Ok(Some(found));
                 }
             }
@@ -110,41 +106,36 @@ impl TextAtom {
     /// included, and whether every one it yields from the index is Yes:
     /// read from the dictionaries alone, never a postings list, so that
     /// the planner can choose before it reads one. Dead documents count;
-    /// it is an upper bound.
-    pub fn estimate(text: &Text, pinned: &Pinned<'_>) -> Result<(u64, Certainty), ReadError> {
-        Self::estimate_until(text, pinned, &|| false)
-    }
-
-    /// Like `estimate`, checking cancellation for every unit and segment.
-    pub fn estimate_until(
+    /// it is an upper bound. Checks cancellation for every unit and segment.
+    pub fn estimate(
         text: &Text,
         pinned: &Pinned<'_>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<(u64, Certainty), ReadError> {
-        let (docs, certainty, _) = Self::bounds_until(text, pinned, cancelled)?;
+        let (docs, certainty, _) = Self::bounds_until(text, pinned, stopped)?;
         Ok((docs, certainty))
     }
 
     pub(crate) fn bounds_until(
         text: &Text,
         pinned: &Pinned<'_>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<(u64, Certainty, u64), ReadError> {
-        if cancelled() {
+        if stopped() {
             return Err(ReadError::Cancelled);
         }
         if answered_by_trigrams(text) {
-            let possible = GrepAtom::estimate_trigrams_until(&text.trigrams(), pinned, cancelled)?;
+            let possible = GrepAtom::estimate_trigrams_until(&text.trigrams(), pinned, stopped)?;
             return Ok((possible, Certainty::Maybe, possible));
         }
         let mut sources_exact = true;
         let mut missing = 0;
         let mut df = |term: &[u8]| -> Result<u64, ReadError> {
-            if cancelled() {
+            if stopped() {
                 return Err(ReadError::Cancelled);
             }
             for source in pinned.sources() {
-                if let Some(found) = source.estimate(&Atom::Term(cap(term)), cancelled)? {
+                if let Some(found) = source.estimate(&Atom::Term(cap(term)), stopped)? {
                     return Ok(found.docs);
                 }
             }
@@ -206,13 +197,13 @@ impl TextAtom {
     pub fn cursor_until<'a>(
         &'a self,
         pinned: &'a Pinned<'_>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Cursor<'a>, ReadError> {
-        if cancelled() {
+        if stopped() {
             return Err(ReadError::Cancelled);
         }
         if let Some(screen) = &self.screen {
-            return screen.cursor_until(pinned, cancelled);
+            return screen.cursor_until(pinned, stopped);
         }
         // A term no source answers could hold anywhere.
         let term = |found: &'a Option<Candidates>| match found {
@@ -231,9 +222,7 @@ impl TextAtom {
         let units = || Cursor::maybe(Cursor::and(self.units.iter().map(term).collect()));
         let tree = match whole {
             Some(whole) if self.units.is_empty() => whole,
-            Some(whole) => {
-                Cursor::or_until(vec![whole, units()], pinned.live().bound(), cancelled)?
-            }
+            Some(whole) => Cursor::or_until(vec![whole, units()], pinned.live().bound(), stopped)?,
             None => units(),
         };
         Ok(pinned.atom(tree))
@@ -251,12 +240,12 @@ impl ContentAtom {
     pub(crate) fn estimate_until(
         &self,
         pinned: &Pinned<'_>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<(u64, Certainty, u64), ReadError> {
         match self {
-            Self::Text(text) => TextAtom::bounds_until(text, pinned, cancelled),
+            Self::Text(text) => TextAtom::bounds_until(text, pinned, stopped),
             Self::Grep(grep) => {
-                let possible = GrepAtom::estimate_until(grep, pinned, cancelled)?;
+                let possible = GrepAtom::estimate_until(grep, pinned, stopped)?;
                 Ok((possible, Certainty::Maybe, possible))
             }
         }
@@ -265,16 +254,16 @@ impl ContentAtom {
     pub(crate) fn read_until(
         &self,
         pinned: &Pinned<'_>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
         grep_plan: Option<&crate::GrepReport>,
     ) -> Result<ReadAtom, ReadError> {
         match self {
-            Self::Text(text) => TextAtom::read_until(text.clone(), pinned, cancelled)
+            Self::Text(text) => TextAtom::read(text.clone(), pinned, stopped)
                 .map(|atom| ReadAtom::Text(Box::new(atom))),
             Self::Grep(grep) => match grep_plan {
-                Some(plan) => GrepAtom::read_selected_until(&plan.selected, pinned, cancelled)
+                Some(plan) => GrepAtom::read_selected_until(&plan.selected, pinned, stopped)
                     .map(ReadAtom::Grep),
-                None => GrepAtom::read_until(grep.clone(), pinned, cancelled).map(ReadAtom::Grep),
+                None => GrepAtom::read_until(grep.clone(), pinned, stopped).map(ReadAtom::Grep),
             },
         }
     }
@@ -296,11 +285,11 @@ impl ReadAtom {
     pub(crate) fn cursor_until<'a>(
         &'a self,
         pinned: &'a Pinned<'_>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Cursor<'a>, ReadError> {
         match self {
-            Self::Text(atom) => atom.cursor_until(pinned, cancelled),
-            Self::Grep(atom) => atom.cursor_until(pinned, cancelled),
+            Self::Text(atom) => atom.cursor_until(pinned, stopped),
+            Self::Grep(atom) => atom.cursor_until(pinned, stopped),
         }
     }
 }

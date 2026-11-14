@@ -135,7 +135,7 @@ impl Query {
         index: &NameIndex,
         pinned: &Pinned<'_>,
         atoms: &[(u64, Certainty, u64)],
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<ContentPlan, RunError> {
         let live = u64::from(pinned.live().len());
         let mut estimate = Estimate {
@@ -165,7 +165,7 @@ impl Query {
         let mut greps = Vec::new();
         for atom in &self.atoms {
             if let crate::ContentAtom::Grep(grep) = atom {
-                greps.push(crate::grep::explain(grep, pinned, cancelled).map_err(RunError::Index)?);
+                greps.push(crate::grep::explain(grep, pinned, stopped).map_err(RunError::Index)?);
             }
         }
         let reports = estimate.reports;

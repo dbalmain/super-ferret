@@ -111,9 +111,9 @@ impl Listing {
 
     /// Counts one listed entry and, every `CANCELLATION_INTERVAL` entries,
     /// asks whether the walk was cancelled.
-    fn cancelled_at(&mut self, cancelled: &mut dyn FnMut() -> bool) -> bool {
+    fn cancelled_at(&mut self, stopped: &dyn Fn() -> bool) -> bool {
         self.seen += 1;
-        self.seen.is_multiple_of(CANCELLATION_INTERVAL) && cancelled()
+        self.seen.is_multiple_of(CANCELLATION_INTERVAL) && stopped()
     }
 
     /// Takes this listing's children back off the stack.
@@ -135,7 +135,7 @@ impl LiveWalk {
     pub(super) fn descend(
         &mut self,
         before_directory: &mut dyn FnMut() -> io::Result<()>,
-        cancelled: &mut dyn FnMut() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<(), WalkError> {
         let entry = &mut self.entry;
         if self
@@ -157,9 +157,9 @@ impl LiveWalk {
             && let Some(target @ Target::Inode(dir)) = entry.state.target
             && catalog.contents(target) == Some(Contents::Catalogued)
         {
-            return self.list_catalogued(dir, before_directory, cancelled);
+            return self.list_catalogued(dir, before_directory, stopped);
         }
-        self.list_directory(before_directory, cancelled)
+        self.list_directory(before_directory, stopped)
     }
 
     /// Opens the lent entry's directory to list it. On failure a depth-first
@@ -182,7 +182,7 @@ impl LiveWalk {
         &mut self,
         dir: InoId,
         before_directory: &mut dyn FnMut() -> io::Result<()>,
-        cancelled: &mut dyn FnMut() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<(), WalkError> {
         let handle = if self.options.live_checks {
             Some(self.open_listing()?)
@@ -199,7 +199,7 @@ impl LiveWalk {
             if let Some(listed) = &self.on_listed {
                 listed();
             }
-            if listing.cancelled_at(cancelled) {
+            if listing.cancelled_at(stopped) {
                 // `catalog` is still borrowed here, so cancel_listing's
                 // `&mut self` is out of reach.
                 listing.undo(&mut self.children);
@@ -254,7 +254,7 @@ impl LiveWalk {
             if let Some(listed) = &self.on_listed {
                 listed();
             }
-            if listing.cancelled_at(cancelled) {
+            if listing.cancelled_at(stopped) {
                 return self.cancel_listing(&listing);
             }
             added = true;
@@ -266,7 +266,7 @@ impl LiveWalk {
                 None,
             );
         }
-        if cancelled() {
+        if stopped() {
             return self.cancel_listing(&listing);
         }
         if added {
@@ -304,7 +304,7 @@ impl LiveWalk {
     fn list_directory(
         &mut self,
         before_directory: &mut dyn FnMut() -> io::Result<()>,
-        cancelled: &mut dyn FnMut() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<(), WalkError> {
         let handle = self.open_listing()?;
         let entry = &mut self.entry;
@@ -333,7 +333,7 @@ impl LiveWalk {
             if let Some(listed) = &self.on_listed {
                 listed();
             }
-            if listing.cancelled_at(cancelled) {
+            if listing.cancelled_at(stopped) {
                 return self.cancel_listing(&listing);
             }
             let name = item.file_name().to_bytes();
@@ -366,7 +366,7 @@ impl LiveWalk {
             }
             self.children.push(name, kind, target, None, None);
         }
-        if cancelled() {
+        if stopped() {
             return self.cancel_listing(&listing);
         }
         if self.children.len() > listing.start

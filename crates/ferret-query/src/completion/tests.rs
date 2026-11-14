@@ -578,7 +578,7 @@ fn a_refused_walk_spawn_is_reported() {
     let ran = AtomicBool::new(false);
     let result = lane_groups(
         threads,
-        &AtomicBool::new(false),
+        &|| false,
         |_, _| ran.store(true, Ordering::Relaxed),
         |(): ()| ControlFlow::Continue(()),
     );
@@ -596,7 +596,7 @@ fn a_panicking_reader_releases_its_reservation() {
     }
     lane_groups(
         1,
-        &AtomicBool::new(false),
+        &|| false,
         |lanes, stopped| {
             let lane = &lanes[0];
             let held = lane.reserve(u64::MAX, stopped);
@@ -728,7 +728,7 @@ fn walk_jobs(jobs: Vec<Job>) -> Vec<String> {
     panics(|| {
         let _ = lane_groups(
             2,
-            &AtomicBool::new(false),
+            &|| false,
             |lanes, stopped| {
                 let quit = AtomicBool::new(false);
                 let stop = || lanes[0].stop();
@@ -803,7 +803,7 @@ fn active_lane_streams_release_budget_waiters_and_channel_senders() {
         let seen = panics(|| {
             lane_groups(
                 2,
-                &AtomicBool::new(false),
+                &|| false,
                 |lanes, stopped| {
                     std::thread::scope(|scope| {
                         let _reservation = lanes[0].reserve(u64::MAX, stopped).unwrap();

@@ -51,7 +51,7 @@ pub(in super::super) fn walk<W: Write>(
     };
     let started = ferret_query::lane_groups(
         threads,
-        cancelled,
+        &|| cancelled.load(Ordering::Acquire),
         |lanes, stopped| {
             let walker = |i: usize| Walker {
                 search: &search,
@@ -217,8 +217,7 @@ impl Visitor<LiveWalk, Walked> for Walker<'_, '_> {
         let Some(_descriptors) = self.search.descriptors.acquire(stopped) else {
             return Step::Quit;
         };
-        let Some(entry) = walk.next_with_cancel(task.descend, &mut || Ok(()), &mut || stopped())
-        else {
+        let Some(entry) = walk.next_with_cancel(task.descend, &mut || Ok(()), &|| stopped()) else {
             return if stopped() { Step::Quit } else { Step::Done };
         };
         task.descend = true;

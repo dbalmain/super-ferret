@@ -14,9 +14,9 @@ pub struct GrepAtom {
     lists: Vec<([u8; 3], Option<Candidates>)>,
 }
 
-fn df(key: [u8; 3], pinned: &Pinned<'_>, cancelled: &dyn Fn() -> bool) -> Result<u64, ReadError> {
+fn df(key: [u8; 3], pinned: &Pinned<'_>, stopped: &dyn Fn() -> bool) -> Result<u64, ReadError> {
     for source in pinned.sources() {
-        if let Some(found) = source.estimate(&Atom::Trigram(key), cancelled)? {
+        if let Some(found) = source.estimate(&Atom::Trigram(key), stopped)? {
             return Ok(found.docs);
         }
     }
@@ -29,9 +29,9 @@ fn select(
     tree: &Trigrams,
     frequencies: &BTreeMap<[u8; 3], u64>,
     live: u64,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<(Trigrams, u64), ReadError> {
-    if cancelled() {
+    if stopped() {
         return Err(ReadError::Cancelled);
     }
     Ok(match tree {
@@ -41,7 +41,7 @@ fn select(
         Trigrams::And(parts) | Trigrams::Or(parts) => {
             let mut children = parts
                 .iter()
-                .map(|part| select(part, frequencies, live, cancelled))
+                .map(|part| select(part, frequencies, live, stopped))
                 .collect::<Result<Vec<_>, _>>()?;
             if matches!(tree, Trigrams::And(_)) {
                 children.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
@@ -69,12 +69,12 @@ fn select(
 fn ranked(
     planning: &Trigrams,
     pinned: &Pinned<'_>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<(Trigrams, BTreeMap<[u8; 3], u64>), ReadError> {
     let frequencies = planning
         .keys()
         .into_iter()
-        .map(|key| Ok((key, df(key, pinned, cancelled)?)))
+        .map(|key| Ok((key, df(key, pinned, stopped)?)))
         .collect::<Result<BTreeMap<_, _>, ReadError>>()?;
     Ok((planning.fit_by_frequency(&frequencies), frequencies))
 }
@@ -84,9 +84,9 @@ impl GrepAtom {
     pub fn estimate_until(
         grep: &Grep,
         pinned: &Pinned<'_>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<u64, ReadError> {
-        Self::estimate_trigrams_until(grep.planning_trigrams(), pinned, cancelled)
+        Self::estimate_trigrams_until(grep.planning_trigrams(), pinned, stopped)
     }
 
     /// [`GrepAtom::estimate_until`] for any uncapped trigram query, such as
@@ -94,53 +94,46 @@ impl GrepAtom {
     pub(crate) fn estimate_trigrams_until(
         planning: &Trigrams,
         pinned: &Pinned<'_>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<u64, ReadError> {
-        let (tree, frequencies) = ranked(planning, pinned, cancelled)?;
-        Ok(select(
-            &tree,
-            &frequencies,
-            u64::from(pinned.live().len()),
-            cancelled,
-        )?
-        .1
-        .saturating_add(u64::from(pinned.uncovered().len()))
-        .min(u64::from(pinned.live().len())))
+        let (tree, frequencies) = ranked(planning, pinned, stopped)?;
+        Ok(
+            select(&tree, &frequencies, u64::from(pinned.live().len()), stopped)?
+                .1
+                .saturating_add(u64::from(pinned.uncovered().len()))
+                .min(u64::from(pinned.live().len())),
+        )
     }
 
     /// Reads only the selected keys. Missing sources conservatively admit all.
     pub fn read_until(
         grep: Grep,
         pinned: &Pinned<'_>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Self, ReadError> {
-        Self::read_selected_until(
-            &explain(&grep, pinned, cancelled)?.selected,
-            pinned,
-            cancelled,
-        )
+        Self::read_selected_until(&explain(&grep, pinned, stopped)?.selected, pinned, stopped)
     }
 
     /// [`GrepAtom::read_until`] for any uncapped trigram query.
     pub(crate) fn read_trigrams_until(
         planning: &Trigrams,
         pinned: &Pinned<'_>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Self, ReadError> {
-        let (selected, _) = select_ranked(planning, pinned, cancelled)?;
-        Self::read_selected_until(&selected, pinned, cancelled)
+        let (selected, _) = select_ranked(planning, pinned, stopped)?;
+        Self::read_selected_until(&selected, pinned, stopped)
     }
 
     pub(crate) fn read_selected_until(
         tree: &Trigrams,
         pinned: &Pinned<'_>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Self, ReadError> {
         let mut lists = Vec::new();
         for key in tree.keys() {
             let mut found = None;
             for source in pinned.sources() {
-                if let Some(answer) = source.read(&Atom::Trigram(key), cancelled)? {
+                if let Some(answer) = source.read(&Atom::Trigram(key), stopped)? {
                     found = Some(answer);
                     break;
                 }
@@ -170,28 +163,28 @@ impl GrepAtom {
     pub fn cursor_until<'a>(
         &'a self,
         pinned: &'a Pinned<'_>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Cursor<'a>, ReadError> {
         // With no postings under it, the tree is every live document or
         // none, and every live document is all that adding the uncovered
         // ones (a subset) gives: one bitmap, not a cursor per key. A scan
         // with no content index probes every document through this.
-        if cancelled() {
+        if stopped() {
             return Err(ReadError::Cancelled);
         }
         if whole(&self.tree, &self.lists) == Some(true) {
             return Ok(Cursor::bits(pinned.live(), Certainty::Maybe));
         }
-        self.tree_cursor_until(pinned, cancelled)
+        self.tree_cursor_until(pinned, stopped)
     }
 
     /// [`GrepAtom::cursor_until`] built key by key, whatever the tree.
     pub(crate) fn tree_cursor_until<'a>(
         &'a self,
         pinned: &'a Pinned<'_>,
-        cancelled: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Cursor<'a>, ReadError> {
-        Ok(pinned.atom(compile(&self.tree, &self.lists, pinned, cancelled)?))
+        Ok(pinned.atom(compile(&self.tree, &self.lists, pinned, stopped)?))
     }
 }
 
@@ -200,9 +193,9 @@ fn compile<'a>(
     tree: &Trigrams,
     lists: &'a [([u8; 3], Option<Candidates>)],
     pinned: &'a Pinned<'_>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<Cursor<'a>, ReadError> {
-    if cancelled() {
+    if stopped() {
         return Err(ReadError::Cancelled);
     }
     Ok(match tree {
@@ -219,16 +212,16 @@ fn compile<'a>(
         Trigrams::And(parts) => Cursor::and(
             parts
                 .iter()
-                .map(|p| compile(p, lists, pinned, cancelled))
+                .map(|p| compile(p, lists, pinned, stopped))
                 .collect::<Result<_, _>>()?,
         ),
         Trigrams::Or(parts) => Cursor::or_until(
             parts
                 .iter()
-                .map(|p| compile(p, lists, pinned, cancelled))
+                .map(|p| compile(p, lists, pinned, stopped))
                 .collect::<Result<_, _>>()?,
             pinned.live().bound(),
-            cancelled,
+            stopped,
         )?,
     })
 }
@@ -279,9 +272,9 @@ pub struct GrepReport {
 pub(crate) fn explain(
     grep: &Grep,
     pinned: &Pinned<'_>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<GrepReport, ReadError> {
-    let (selected, frequencies) = select_ranked(grep.planning_trigrams(), pinned, cancelled)?;
+    let (selected, frequencies) = select_ranked(grep.planning_trigrams(), pinned, stopped)?;
     let frequencies = frequencies.into_iter().collect();
     let read_keys = selected.keys().into_iter().collect();
     Ok(GrepReport {
@@ -297,15 +290,9 @@ pub(crate) fn explain(
 fn select_ranked(
     planning: &Trigrams,
     pinned: &Pinned<'_>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<(Trigrams, BTreeMap<[u8; 3], u64>), ReadError> {
-    let (tree, frequencies) = ranked(planning, pinned, cancelled)?;
-    let selected = select(
-        &tree,
-        &frequencies,
-        u64::from(pinned.live().len()),
-        cancelled,
-    )?
-    .0;
+    let (tree, frequencies) = ranked(planning, pinned, stopped)?;
+    let selected = select(&tree, &frequencies, u64::from(pinned.live().len()), stopped)?.0;
     Ok((selected, frequencies))
 }

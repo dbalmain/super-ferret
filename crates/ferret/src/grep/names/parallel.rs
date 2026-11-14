@@ -236,8 +236,7 @@ impl Visitor<LiveWalk, Task> for Lister<'_> {
         if self.stopped() {
             return Step::Quit;
         }
-        let Some(entry) =
-            walk.next_with_cancel(task.descend, &mut || Ok(()), &mut || self.stopped())
+        let Some(entry) = walk.next_with_cancel(task.descend, &mut || Ok(()), &|| self.stopped())
         else {
             return if self.stopped() {
                 Step::Quit

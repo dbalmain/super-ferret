@@ -23,6 +23,8 @@ pub struct RunOptions<'a> {
     /// Most uncovered documents to verify; `None` also permits a Maybe scan.
     pub uncovered_limit: Option<u32>,
     /// Host cancellation, checked before candidates and during content work.
+    /// `None` also selects cursors without internal cancellation bookkeeping;
+    /// an always-false flag still selects checked cursors.
     pub cancelled: Option<&'a AtomicBool>,
 }
 
@@ -204,16 +206,21 @@ impl Query {
         if index.is_none() {
             options.reject_name_options()?;
         }
+        let stopped = || {
+            options
+                .cancelled
+                .is_some_and(|flag| flag.load(Ordering::Acquire))
+        };
         self.with_residual(catalog, emit, |emit| match index {
             Some(index) => self.s1_indexed(
                 catalog,
                 index,
                 options.scope,
                 options.forced_plan,
-                options.cancelled,
+                &stopped,
                 emit,
             ),
-            None => self.s1_run_until(catalog, options.cancelled, emit),
+            None => self.s1_run_until(catalog, &stopped, emit),
         })
     }
 
@@ -224,11 +231,11 @@ impl Query {
         index: &crate::NameIndex,
         scope: Option<ferret_catalog::Handle<InoId>>,
         forced: Option<crate::NamePlan>,
-        cancelled: Option<&AtomicBool>,
+        stopped: &dyn Fn() -> bool,
         mut emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<Stats, RunError> {
         if scope.is_none() && self.names.is_empty() && self.driver.is_none() {
-            return self.s1_run_until(catalog, cancelled, emit);
+            return self.s1_run_until(catalog, stopped, emit);
         }
         let mut selection = self
             .name_selection(catalog, index, scope)
@@ -238,7 +245,7 @@ impl Query {
         }
         let mut run = Run {
             query: self,
-            cancelled,
+            stopped,
             catalog,
             meta_loaded: false,
             stats: Stats::default(),
@@ -299,12 +306,12 @@ impl Query {
     pub(crate) fn s1_run_until(
         &self,
         catalog: &Catalog,
-        cancelled: Option<&AtomicBool>,
+        stopped: &dyn Fn() -> bool,
         mut emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<Stats, RunError> {
         let mut run = Run {
             query: self,
-            cancelled,
+            stopped,
             catalog,
             meta_loaded: false,
             stats: Stats::default(),
@@ -339,12 +346,12 @@ impl<'q, 'c> NameTester<'q, 'c> {
     pub(crate) fn new(
         query: &'q Query,
         catalog: &'c Catalog,
-        cancelled: Option<&'q AtomicBool>,
+        stopped: &'q dyn Fn() -> bool,
     ) -> Self {
         Self {
             run: Run {
                 query,
-                cancelled,
+                stopped,
                 catalog,
                 meta_loaded: false,
                 stats: Stats::default(),
@@ -371,7 +378,7 @@ impl<'q, 'c> NameTester<'q, 'c> {
 
 struct Run<'q, 'c> {
     query: &'q Query,
-    cancelled: Option<&'q AtomicBool>,
+    stopped: &'q dyn Fn() -> bool,
     catalog: &'c Catalog,
     /// Whether [`Run::load_meta`] has loaded the metadata tests' sections.
     meta_loaded: bool,
@@ -459,10 +466,7 @@ impl<'c> Run<'_, 'c> {
         catalog.load(&ROW_SECTIONS)?;
         let (names, mut kinds) = (catalog.name_reader(), catalog.kinds());
         for (id, child) in names.child_ids() {
-            if self
-                .cancelled
-                .is_some_and(|flag| flag.load(Ordering::Acquire))
-            {
+            if (self.stopped)() {
                 break;
             }
             let child = child.0;
@@ -514,10 +518,7 @@ impl<'c> Run<'_, 'c> {
         tested: bool,
         emit: &mut impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> RunResult {
-        if self
-            .cancelled
-            .is_some_and(|flag| flag.load(Ordering::Acquire))
-        {
+        if (self.stopped)() {
             return Ok(ControlFlow::Break(()));
         }
         let catalog = self.catalog;

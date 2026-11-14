@@ -351,14 +351,15 @@ impl<'a> Source<'a> {
             if stopped() {
                 return ControlFlow::Break(None);
             }
-            let mut cancelled = || {
+            let cancelled = std::cell::RefCell::new(|| {
                 #[cfg(test)]
                 if let Some(hook) = &mut self.on_listing_poll {
                     hook();
                 }
                 stopped()
-            };
-            let entry = source.next_with_cancel(self.descend, &mut || Ok(()), &mut cancelled);
+            });
+            let entry =
+                source.next_with_cancel(self.descend, &mut || Ok(()), &|| cancelled.borrow_mut()());
             if stopped() {
                 return ControlFlow::Break(None);
             }

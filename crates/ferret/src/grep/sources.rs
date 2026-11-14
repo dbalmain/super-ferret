@@ -94,13 +94,13 @@ impl EntrySource for Directory {
         &mut self,
         descend: bool,
         before_directory: &mut dyn FnMut() -> io::Result<()>,
-        cancelled: &mut dyn FnMut() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Option<Result<&Entry, WalkError>> {
         match self {
             Self::Catalog(source) => source
-                .next_with_cancel(descend, before_directory, cancelled)
+                .next_with_cancel(descend, before_directory, stopped)
                 .map(grep_error),
-            Self::Live(source) => source.next_with_cancel(descend, before_directory, cancelled),
+            Self::Live(source) => source.next_with_cancel(descend, before_directory, stopped),
         }
     }
 }

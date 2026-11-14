@@ -462,7 +462,7 @@ impl LiveWalk {
     fn visit(
         &mut self,
         before_directory: &mut dyn FnMut() -> io::Result<()>,
-        cancelled: &mut dyn FnMut() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<bool, WalkError> {
         let entry = &mut self.entry;
         if entry.check_directory {
@@ -557,7 +557,7 @@ impl LiveWalk {
         if self.options.xdev && entry.stat().is_ok_and(|stat| stat.dev() != self.root_dev) {
             return Ok(true);
         }
-        self.descend(before_directory, cancelled)?;
+        self.descend(before_directory, stopped)?;
         Ok(false)
     }
 
@@ -565,7 +565,7 @@ impl LiveWalk {
         &mut self,
         descend: bool,
         before_directory: &mut dyn FnMut() -> io::Result<()>,
-        cancelled: &mut dyn FnMut() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Option<Result<&Entry, WalkError>> {
         if self.cancelled {
             return None;
@@ -573,7 +573,7 @@ impl LiveWalk {
         self.suspended = false;
         let mut loaded = match std::mem::replace(&mut self.slot, Slot::Empty) {
             Slot::Pending if descend => {
-                if let Err(error) = self.descend(before_directory, cancelled) {
+                if let Err(error) = self.descend(before_directory, stopped) {
                     return Some(Err(error));
                 }
                 if self.cancelled {
@@ -598,7 +598,7 @@ impl LiveWalk {
             };
             match current {
                 Loaded::Directory => return Some(Ok(&self.entry)),
-                Loaded::Entry => match self.visit(before_directory, cancelled) {
+                Loaded::Entry => match self.visit(before_directory, stopped) {
                     Ok(true) => return Some(Ok(&self.entry)),
                     Ok(false) => {}
                     Err(error) => return Some(Err(error)),
@@ -613,22 +613,22 @@ impl EntrySource for LiveWalk {
         self.catalog.as_deref()
     }
     fn next(&mut self, descend: bool) -> Option<Result<&Entry, WalkError>> {
-        self.next_entry(descend, &mut || Ok(()), &mut || false)
+        self.next_entry(descend, &mut || Ok(()), &|| false)
     }
     fn next_with(
         &mut self,
         descend: bool,
         before_directory: &mut dyn FnMut() -> io::Result<()>,
     ) -> Option<Result<&Entry, WalkError>> {
-        self.next_entry(descend, before_directory, &mut || false)
+        self.next_entry(descend, before_directory, &|| false)
     }
     fn next_with_cancel(
         &mut self,
         descend: bool,
         before_directory: &mut dyn FnMut() -> io::Result<()>,
-        cancelled: &mut dyn FnMut() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Option<Result<&Entry, WalkError>> {
-        self.next_entry(descend, before_directory, cancelled)
+        self.next_entry(descend, before_directory, stopped)
     }
 }
 

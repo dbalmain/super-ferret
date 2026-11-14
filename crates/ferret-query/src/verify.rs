@@ -69,7 +69,7 @@ use std::ops::{ControlFlow, Range};
 use std::sync::Mutex;
 #[cfg(test)]
 use std::sync::atomic::AtomicU64;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::thread::Scope;
 use std::time::Duration;
 
@@ -165,7 +165,12 @@ impl Query {
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<(Stats, Tally), RunError> {
         NameTester::load(catalog)?;
-        let scan = Scan::new(self, catalog, probed, options.cancelled);
+        let stopped = || {
+            options
+                .cancelled
+                .is_some_and(|flag| flag.load(Ordering::Acquire))
+        };
+        let scan = Scan::new(self, catalog, probed, &stopped);
         match readers {
             Readers::One(read) => scan.alone(read, emit),
             Readers::Pool { fork, threads } if threads <= 1 => scan.alone(&mut *fork(), emit),
@@ -208,7 +213,7 @@ struct Scan<'q, 'c, 'p> {
     docs: &'p [u32],
     table: &'p [Option<Certainty>],
     width: usize,
-    cancelled: Option<&'q AtomicBool>,
+    stopped: &'q (dyn Fn() -> bool + Sync),
     /// Who reads each document, when `ids` is not ascending: `first[doc]`
     /// is the first position of a name of `doc`, and `repeated` has a bit
     /// for each document with more. Ascending, a thread asks
@@ -243,7 +248,7 @@ impl<'q, 'c, 'p> Scan<'q, 'c, 'p> {
         query: &'q Query,
         catalog: &'c Catalog,
         probed: &Probed<'p>,
-        cancelled: Option<&'q AtomicBool>,
+        stopped: &'q (dyn Fn() -> bool + Sync),
     ) -> Self {
         let first = (!probed.ids.is_sorted()).then(|| {
             let docs = catalog.next_doc().0 as usize;
@@ -269,7 +274,7 @@ impl<'q, 'c, 'p> Scan<'q, 'c, 'p> {
             docs: probed.docs,
             table: probed.table,
             width: probed.width,
-            cancelled,
+            stopped,
             first,
             found: (0..FOUND_SHARDS).map(|_| Mutex::default()).collect(),
             owners: (0..FOUND_SHARDS).map(|_| Mutex::default()).collect(),
@@ -327,8 +332,7 @@ impl<'q, 'c, 'p> Scan<'q, 'c, 'p> {
     }
 
     fn stopped(&self) -> bool {
-        self.cancelled
-            .is_some_and(|flag| flag.load(Ordering::Acquire))
+        (self.stopped)()
     }
 
     /// Every position on the calling thread, each consumed as soon as it is
@@ -339,7 +343,7 @@ impl<'q, 'c, 'p> Scan<'q, 'c, 'p> {
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<(Stats, Tally), RunError> {
         let mut ledger = Ledger::new(self, read, 1, emit);
-        let mut names = NameTester::new(self.query, self.catalog, self.cancelled);
+        let mut names = NameTester::new(self.query, self.catalog, self.stopped);
         let stopped = || self.stopped();
         let mut batch = Batch::<Item>::default();
         for at in 0..self.ids.len() {
@@ -530,7 +534,7 @@ impl Pool {
         let _lost = LostOnPanic(self);
         let mut read = fork();
         let mut hand = Hand::new(&mut *read, &scan.query.atoms);
-        let mut names = NameTester::new(scan.query, scan.catalog, scan.cancelled);
+        let mut names = NameTester::new(scan.query, scan.catalog, scan.stopped);
         let halt = || self.halted() || stopped();
         let mut paths = Vec::new();
         loop {
@@ -558,11 +562,11 @@ impl Pool {
         hand: &mut Hand<'_, '_>,
         name: NameId,
         size: u64,
-        halt: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Outcome {
-        match self.reserve(size, halt) {
+        match self.reserve(size, stopped) {
             Some(size) => {
-                let outcome = hand.verify(&query.atoms, name, halt);
+                let outcome = hand.verify(&query.atoms, name, stopped);
                 if hand.bytes.capacity() > KEPT_BUFFER {
                     hand.bytes = Vec::new();
                 }

@@ -96,9 +96,9 @@ impl EntrySource for CatalogSource {
         &mut self,
         descend: bool,
         before_directory: &mut dyn FnMut() -> io::Result<()>,
-        cancelled: &mut dyn FnMut() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Option<Result<&Entry, WalkError>> {
         self.walk
-            .next_with_cancel(descend, before_directory, cancelled)
+            .next_with_cancel(descend, before_directory, stopped)
     }
 }

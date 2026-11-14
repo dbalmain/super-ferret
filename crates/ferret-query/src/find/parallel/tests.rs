@@ -502,7 +502,7 @@ fn long_steps_in_one_directory_run_at_once() {
                 }
                 return Step::Next;
             }
-            match walk.next_with_cancel(true, &mut || Ok(()), &mut || false) {
+            match walk.next_with_cancel(true, &mut || Ok(()), &|| false) {
                 None => Step::Done,
                 Some(Ok(entry)) => {
                     if entry.kind().is_ok_and(|kind| kind == FileKind::File) {

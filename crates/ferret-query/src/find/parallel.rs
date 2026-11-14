@@ -46,7 +46,7 @@ impl Task {
                 cancelled,
                 prune: false,
                 quit: false,
-                actions: action::State::new(gate.clone(), quit.clone(), shared),
+                actions: action::State::new(gate.clone(), shared),
             },
             descend: true,
             errors: 0,
@@ -79,13 +79,13 @@ impl Task {
                         self.control.quit = true;
                     })
             };
-            let mut cancelled = || {
+            let stopped = || {
                 if effects.borrow().cancelled() {
                     quit.store(true, Ordering::Release);
                 }
                 quit.load(Ordering::Acquire)
             };
-            walk.next_with_cancel(self.descend, &mut before_directory, &mut cancelled)
+            walk.next_with_cancel(self.descend, &mut before_directory, &stopped)
         };
         let effects = effects.into_inner();
         let Some(item) = item else {
@@ -200,7 +200,7 @@ pub(super) fn run(
         }
     }
     outcome.errors += task.finish(effects)
-        + super::action::flush_shared(&shared, effects, &gate, &quit).unwrap_or_else(|error| {
+        + super::action::flush_shared(&shared, effects, &gate).unwrap_or_else(|error| {
             effects.error(&WalkError {
                 path: ".".into(),
                 error,
@@ -366,15 +366,13 @@ impl Plan {
             |_| Worker::new(self, &expression, effects.clone(), &quit),
         );
         let errors = errors
-            + super::action::flush_shared(&shared, &mut effects, &gate, &quit).unwrap_or_else(
-                |error| {
-                    effects.error(&WalkError {
-                        path: ".".into(),
-                        error,
-                    });
-                    1
-                },
-            );
+            + super::action::flush_shared(&shared, &mut effects, &gate).unwrap_or_else(|error| {
+                effects.error(&WalkError {
+                    path: ".".into(),
+                    error,
+                });
+                1
+            });
         Ok(Outcome { errors })
     }
 }

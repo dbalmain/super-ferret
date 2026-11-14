@@ -871,7 +871,7 @@ fn full_batch_releases_collection_lock_before_running_child() {
     }
     state.flush(&mut effects, false).unwrap();
     assert_eq!(
-        flush_shared(&state.shared, &mut effects, &state.gate, &state.quit).unwrap(),
+        flush_shared(&state.shared, &mut effects, &state.gate).unwrap(),
         0
     );
     assert_eq!(
@@ -973,10 +973,10 @@ fn batch_commit_shares_the_entry_record_gate() {
             Effects::write(&mut output, &vec![b'A'; a_len]).unwrap();
             output.commit(false).unwrap();
         });
-        let (gate2, quit2, mut host2) = (gate.clone(), quit.clone(), host.clone());
+        let (gate2, mut host2) = (gate.clone(), host.clone());
         let batch = scope.spawn(move || {
             let args = [OsString::from("batch-output")];
-            spawn_batch(&args, None, None, &mut host2, &gate2, &quit2).unwrap()
+            spawn_batch(&args, None, None, &mut host2, &gate2).unwrap()
         });
         entry.join().unwrap();
         assert!(batch.join().unwrap());
@@ -1083,7 +1083,6 @@ fn spilled_printf_record_shares_the_entry_record_gate() {
         let printf = scope.spawn(move || {
             let state = State {
                 gate: gate1,
-                quit: quit1,
                 ..State::default()
             };
             let mut record = crate::find::output::Record::default();
@@ -1091,7 +1090,7 @@ fn spilled_printf_record_shares_the_entry_record_gate() {
                 host: &mut host1,
                 record: &mut record,
                 gate: &state.gate,
-                quit: &state.quit,
+                quit: &quit1,
             };
             // The evaluator always captures before committing, including a
             // single output primary.
@@ -1099,10 +1098,10 @@ fn spilled_printf_record_shares_the_entry_record_gate() {
             evaluate(&action, &entry, &mut output, &mut evaluation_state).unwrap();
             output.commit(false).unwrap();
         });
-        let (gate2, quit2, mut host2) = (gate.clone(), quit.clone(), host.clone());
+        let (gate2, mut host2) = (gate.clone(), host.clone());
         let batch = scope.spawn(move || {
             let args = [OsString::from("batch-output")];
-            spawn_batch(&args, None, None, &mut host2, &gate2, &quit2).unwrap()
+            spawn_batch(&args, None, None, &mut host2, &gate2).unwrap()
         });
         printf.join().unwrap();
         assert!(batch.join().unwrap());

@@ -42,8 +42,8 @@ impl Gate {
         self.stop.load(Ordering::SeqCst)
     }
 
-    fn reserve(&self, size: u64, halt: &dyn Fn() -> bool) -> Option<u64> {
-        self.budget.reserve(size, halt, &|| {
+    fn reserve(&self, size: u64, stopped: &dyn Fn() -> bool) -> Option<u64> {
+        self.budget.reserve(size, stopped, &|| {
             #[cfg(test)]
             self.seams.waiting_for_bytes();
         })
@@ -459,6 +459,7 @@ pub fn completion_groups<Task: Send, State, Group: Send>(
 /// the single-thread and spawn-fallback paths handoffs publish synchronously;
 /// callers must not wait for that same task to supply more data in that case.
 /// A failed handoff means the publisher stopped and the task must unwind.
+/// On the serial path it also sets `cancelled`, which the caller can observe.
 pub fn completion_groups_with_handoff<Task: Send, State, Group: Send>(
     schedule: GroupSchedule,
     cancelled: &AtomicBool,
@@ -689,7 +690,7 @@ fn collect<Group>(
 /// whose walk panics should [`Lane::stop`] the run before unwinding further.
 pub fn lane_groups<'g, Group: Send + 'g>(
     threads: usize,
-    cancelled: &AtomicBool,
+    stopped: &(dyn Fn() -> bool + Sync),
     run: impl FnOnce(Vec<Lane<'_, Group>>, &(dyn Fn() -> bool + Sync)) + Send,
     mut emit: impl FnMut(Group) -> ControlFlow<()>,
 ) -> io::Result<()> {
@@ -701,7 +702,7 @@ pub fn lane_groups<'g, Group: Send + 'g>(
         let _stop = HaltOnDrop(&gate);
         let gate = &gate;
         let held = &held;
-        let stopped = move || gate.halted() || cancelled.load(Ordering::Acquire);
+        let stopped = move || gate.halted() || stopped();
         let lanes = (0..threads)
             .map(|i| Lane {
                 slot: &held[i],
@@ -726,11 +727,11 @@ pub fn lane_groups<'g, Group: Send + 'g>(
 /// Emits a handoff's groups in order until the run stops or `emit` breaks.
 fn publish<Group>(
     batch: Vec<Group>,
-    halted: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
     emit: &mut impl FnMut(Group) -> ControlFlow<()>,
 ) -> ControlFlow<()> {
     for group in batch {
-        if halted() {
+        if stopped() {
             return ControlFlow::Break(());
         }
         emit(group)?;

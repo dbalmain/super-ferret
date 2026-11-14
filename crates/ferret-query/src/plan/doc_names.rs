@@ -123,13 +123,13 @@ pub struct DocNames {
 
 impl DocNames {
     pub fn new(catalog: &Catalog) -> Result<Self, OpenError> {
-        match Self::new_until(catalog, || false)? {
+        match Self::new_until(catalog, &|| false)? {
             Some(docs) => Ok(docs),
             None => unreachable!("a build that is never cancelled completes"),
         }
     }
 
-    /// As [`DocNames::new`], `Ok(None)` once `cancelled` answers true. It is
+    /// As [`DocNames::new`], `Ok(None)` once `stopped` answers true. It is
     /// asked at entry, after loading, after every [`DocSet::CHECK_EVERY`]
     /// names the name pass reads, every [`DocSet::CHECK_EVERY`] ids of the
     /// prefix pass, on each side of copying the offsets, and every
@@ -137,14 +137,14 @@ impl DocNames {
     /// caches the result publishes it only when this returns one.
     pub fn new_until(
         catalog: &Catalog,
-        cancelled: impl Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Option<Self>, OpenError> {
-        if cancelled() {
+        if stopped() {
             return Ok(None);
         }
         catalog.load(&Section::INODE)?;
         catalog.load(&[Section::Names, Section::Doc])?;
-        if cancelled() {
+        if stopped() {
             return Ok(None);
         }
         let bound = catalog.next_doc().0 as usize;
@@ -156,7 +156,7 @@ impl DocNames {
         // a document's name until the build returns.
         let mut found = Vec::new();
         for (seen, (id, child)) in catalog.name_reader().child_ids().enumerate() {
-            if (seen + 1).is_multiple_of(DocSet::CHECK_EVERY) && cancelled() {
+            if (seen + 1).is_multiple_of(DocSet::CHECK_EVERY) && stopped() {
                 return Ok(None);
             }
             if let Target::Inode(inode) = Target::from_child(child)
@@ -170,21 +170,21 @@ impl DocNames {
             }
         }
         for d in 0..bound {
-            if d.is_multiple_of(DocSet::CHECK_EVERY) && cancelled() {
+            if d.is_multiple_of(DocSet::CHECK_EVERY) && stopped() {
                 return Ok(None);
             }
             starts[d + 1] += starts[d];
         }
-        if cancelled() {
+        if stopped() {
             return Ok(None);
         }
         let mut fill = starts.clone();
-        if cancelled() {
+        if stopped() {
             return Ok(None);
         }
         let mut names = vec![NameId(0); starts[bound] as usize];
         for (seen, &(doc, id)) in found.iter().enumerate() {
-            if (seen + 1).is_multiple_of(DocSet::CHECK_EVERY) && cancelled() {
+            if (seen + 1).is_multiple_of(DocSet::CHECK_EVERY) && stopped() {
                 return Ok(None);
             }
             names[fill[doc as usize] as usize] = id;
@@ -192,15 +192,13 @@ impl DocNames {
         }
         // The checkpoint's names come in id order, then the overlay's, which
         // may reuse a lower id: then a document's names are sorted here.
-        if cancelled() {
+        if stopped() {
             return Ok(None);
         }
-        if !found.is_sorted_by_key(|&(_, id)| id)
-            && order(&starts, &mut names, &cancelled).is_none()
-        {
+        if !found.is_sorted_by_key(|&(_, id)| id) && order(&starts, &mut names, stopped).is_none() {
             return Ok(None);
         }
-        if cancelled() {
+        if stopped() {
             return Ok(None);
         }
         Ok(Some(Self {
@@ -309,18 +307,18 @@ impl DocNames {
 }
 
 /// Sorts each document's slice of `names`, the documents delimited by
-/// `starts`; `None` once `cancelled` says so. The pass runs over every
-/// document id, holes included, so `cancelled` is asked every
+/// `starts`; `None` once `stopped` says so. The pass runs over every
+/// document id, holes included, so `stopped` is asked every
 /// [`DocSet::CHECK_EVERY`] ids and before any slice that long.
 pub(crate) fn order(
     starts: &[u32],
     names: &mut [NameId],
-    cancelled: &impl Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> Option<()> {
     for (d, doc) in starts.windows(2).enumerate() {
         let names = &mut names[doc[0] as usize..doc[1] as usize];
         if (d.is_multiple_of(DocSet::CHECK_EVERY) || names.len() >= DocSet::CHECK_EVERY)
-            && cancelled()
+            && stopped()
         {
             return None;
         }

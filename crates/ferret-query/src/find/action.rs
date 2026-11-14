@@ -13,7 +13,6 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use super::output::OutputBuffer;
@@ -110,7 +109,6 @@ pub(super) struct State {
     // never split an entry's and vice versa. Set once per task, including
     // donated ones.
     pub gate: Arc<Mutex<()>>,
-    pub quit: Arc<AtomicBool>,
 }
 
 fn flush_files(files: &[SharedFile]) -> io::Result<()> {
@@ -126,7 +124,7 @@ fn flush_files(files: &[SharedFile]) -> io::Result<()> {
 }
 
 impl State {
-    pub(super) fn new(gate: Arc<Mutex<()>>, quit: Arc<AtomicBool>, shared: Shared) -> Self {
+    pub(super) fn new(gate: Arc<Mutex<()>>, shared: Shared) -> Self {
         Self {
             batches: BTreeMap::new(),
             staged: BTreeMap::new(),
@@ -136,7 +134,6 @@ impl State {
             files: Vec::new(),
             errors: 0,
             gate,
-            quit,
         }
     }
 
@@ -156,13 +153,12 @@ impl State {
         if !directories_only && !self.staged.is_empty() {
             let limit = *self.limit.get_or_insert_with(batch_limit);
             for batch in self.staged.values_mut() {
-                self.errors +=
-                    batch.collect(&self.shared, limit, effects, &self.gate, &self.quit)?;
+                self.errors += batch.collect(&self.shared, limit, effects, &self.gate)?;
             }
         }
         for batch in self.batches.values_mut() {
             if !directories_only || batch.exec.directory {
-                self.errors += u64::from(!batch.run(effects, &self.gate, &self.quit)?);
+                self.errors += u64::from(!batch.run(effects, &self.gate)?);
             }
         }
         Ok(())
@@ -184,7 +180,7 @@ impl State {
         }
         for batch in self.batches.values_mut() {
             if batch.exec.directory && batch.directory.as_deref() != Some(&directory) {
-                self.errors += u64::from(!batch.run(effects, &self.gate, &self.quit)?);
+                self.errors += u64::from(!batch.run(effects, &self.gate)?);
             }
         }
         Ok(())
@@ -195,12 +191,11 @@ pub(super) fn flush_shared(
     shared: &Mutex<BTreeMap<usize, Batch>>,
     effects: &mut impl Effects,
     gate: &Mutex<()>,
-    quit: &AtomicBool,
 ) -> io::Result<u64> {
     let mut errors = 0;
     let mut batches = std::mem::take(&mut *lock(shared));
     for batch in batches.values_mut() {
-        errors += u64::from(!batch.run(effects, gate, quit)?);
+        errors += u64::from(!batch.run(effects, gate)?);
     }
     Ok(errors)
 }
@@ -228,7 +223,6 @@ impl Batch {
         limit: Budget,
         effects: &mut impl Effects,
         gate: &Mutex<()>,
-        quit: &AtomicBool,
     ) -> io::Result<u64> {
         if self.paths.is_empty() {
             return Ok(0);
@@ -255,17 +249,12 @@ impl Batch {
         // Workers append to a fresh batch while detached full batches run.
         let mut errors = 0;
         for batch in &mut ready {
-            errors += u64::from(!batch.run(effects, gate, quit)?);
+            errors += u64::from(!batch.run(effects, gate)?);
         }
         Ok(errors)
     }
 
-    fn run(
-        &mut self,
-        effects: &mut impl Effects,
-        gate: &Mutex<()>,
-        quit: &AtomicBool,
-    ) -> io::Result<bool> {
+    fn run(&mut self, effects: &mut impl Effects, gate: &Mutex<()>) -> io::Result<bool> {
         if self.paths.is_empty() {
             return Ok(true);
         }
@@ -278,7 +267,6 @@ impl Batch {
             self.handle.as_deref(),
             effects,
             gate,
-            quit,
         )
     }
 }
@@ -499,7 +487,7 @@ fn stage(exec: &Exec, site: Site, effects: &mut impl Effects, state: &mut State)
     // is immediately collected; only the shared batch partitions argv.
     if batch.paths.len() >= 32 || batch.bytes - command_bytes(&exec.args) >= 4096 {
         flush_files(&state.files)?;
-        state.errors += batch.collect(&state.shared, limit, effects, &state.gate, &state.quit)?;
+        state.errors += batch.collect(&state.shared, limit, effects, &state.gate)?;
     }
     Ok(())
 }
@@ -520,7 +508,7 @@ fn batch_in_directory(
     let bytes = site.path.as_bytes().len() + 1;
     if batch.directory != site.directory || batch.full(bytes, limit) {
         flush_files(&state.files)?;
-        state.errors += u64::from(!batch.run(effects, &state.gate, &state.quit)?);
+        state.errors += u64::from(!batch.run(effects, &state.gate)?);
     }
     batch.directory = site.directory;
     batch.handle = site.handle;
@@ -654,7 +642,6 @@ fn spawn_batch(
     handle: Option<&File>,
     effects: &mut impl Effects,
     gate: &Mutex<()>,
-    _quit: &AtomicBool,
 ) -> io::Result<bool> {
     effects.flush()?;
     let mut command = prepare(args, directory, handle);

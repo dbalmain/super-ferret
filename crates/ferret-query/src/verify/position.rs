@@ -14,12 +14,12 @@ impl<'q, 'c, 'p> Scan<'q, 'c, 'p> {
         names: &mut NameTester<'q, 'c>,
         hand: &mut Hand<'_, '_>,
         pool: Option<&Pool>,
-        stop: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
         paths: &mut Vec<u8>,
     ) -> Item {
         let mut item = Item::Skip;
         let flow = names.test(self.ids[at], &mut |row| {
-            item = self.admit(at, row, hand, pool, stop, paths);
+            item = self.admit(at, row, hand, pool, stopped, paths);
             ControlFlow::Continue(())
         });
         match flow {
@@ -37,7 +37,7 @@ impl<'q, 'c, 'p> Scan<'q, 'c, 'p> {
         row: &Row<'_>,
         hand: &mut Hand<'_, '_>,
         pool: Option<&Pool>,
-        stop: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
         paths: &mut Vec<u8>,
     ) -> Item {
         let doc = self.catalog.doc(row.inode).map(|d| d.0);
@@ -45,9 +45,11 @@ impl<'q, 'c, 'p> Scan<'q, 'c, 'p> {
             (Truth::No, _) | (Truth::Maybe, None) => return Item::Skip,
             (Truth::Yes, _) => How::Holds,
             (Truth::Maybe, Some(doc)) if self.owns(at, doc) => {
-                self.read_owned(row, doc, hand, pool, stop)
+                self.read_owned(row, doc, hand, pool, stopped)
             }
-            (Truth::Maybe, Some(doc)) if pool.is_some() => self.revisit(row, doc, hand, pool, stop),
+            (Truth::Maybe, Some(doc)) if pool.is_some() => {
+                self.revisit(row, doc, hand, pool, stopped)
+            }
             (Truth::Maybe, Some(doc)) => How::Here(doc),
         };
         let start = paths.len();
@@ -85,9 +87,9 @@ impl<'q, 'c, 'p> Scan<'q, 'c, 'p> {
         doc: u32,
         hand: &mut Hand<'_, '_>,
         pool: Option<&Pool>,
-        stop: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> How {
-        let outcome = self.read(row, hand, pool, stop);
+        let outcome = self.read(row, hand, pool, stopped);
         if pool.is_some() && self.is_repeated(doc) {
             let found = match &outcome {
                 Outcome::Read {
@@ -116,7 +118,7 @@ impl<'q, 'c, 'p> Scan<'q, 'c, 'p> {
         doc: u32,
         hand: &mut Hand<'_, '_>,
         pool: Option<&Pool>,
-        stop: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> How {
         let found = lock(self.shard(doc)).get(&doc).cloned();
         // Not read yet, or not cacheable: left to the calling thread.
@@ -129,7 +131,7 @@ impl<'q, 'c, 'p> Scan<'q, 'c, 'p> {
                 holds: holds(self.query, self.catalog, row, &answers),
             },
             Some(ReadVersion::Current) => {
-                let outcome = self.read(row, hand, pool, stop);
+                let outcome = self.read(row, hand, pool, stopped);
                 let holds = self.read_holds(row, &outcome);
                 How::Again {
                     doc,
@@ -155,7 +157,7 @@ impl<'q, 'c, 'p> Scan<'q, 'c, 'p> {
         row: &Row<'_>,
         hand: &mut Hand<'_, '_>,
         pool: Option<&Pool>,
-        stop: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Outcome {
         match pool {
             Some(pool) => pool.read(
@@ -163,9 +165,9 @@ impl<'q, 'c, 'p> Scan<'q, 'c, 'p> {
                 hand,
                 row.name,
                 self.catalog.size(row.inode),
-                stop,
+                stopped,
             ),
-            None => hand.verify(&self.query.atoms, row.name, stop),
+            None => hand.verify(&self.query.atoms, row.name, stopped),
         }
     }
 }

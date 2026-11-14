@@ -2,7 +2,7 @@
 //! post each finished position to its batch's slot of a bounded ring, which
 //! the calling thread takes in order.
 
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Condvar, PoisonError};
 
 use super::*;
@@ -155,8 +155,8 @@ impl<T: Placed> Pool<T> {
     }
 
     /// The budget's [`Budget::reserve`], for a worker of this pool.
-    pub(super) fn reserve(&self, size: u64, halt: &dyn Fn() -> bool) -> Option<u64> {
-        self.budget.reserve(size, halt, &|| {
+    pub(super) fn reserve(&self, size: u64, stopped: &dyn Fn() -> bool) -> Option<u64> {
+        self.budget.reserve(size, stopped, &|| {
             #[cfg(test)]
             self.seams.waiting_for_bytes();
         })

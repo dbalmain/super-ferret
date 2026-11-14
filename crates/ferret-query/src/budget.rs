@@ -24,12 +24,12 @@ pub(crate) struct Budget {
 
 impl Budget {
     /// Waits until `size` bytes (at most the whole budget) fit, and reserves
-    /// them; one reader always proceeds alone. `None` once `halt` says the
+    /// them; one reader always proceeds alone. `None` once `stopped` says the
     /// holder or the query stopped, waiting or not, so no read starts after.
     pub(crate) fn reserve(
         &self,
         size: u64,
-        halt: &dyn Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
         waiting: &dyn Fn(),
     ) -> Option<u64> {
         let size = size.min(IN_FLIGHT_BYTES);
@@ -39,7 +39,7 @@ impl Budget {
             // A [`Budget::wake`] wakes this wait. A cancelled query does not,
             // but a reader holding bytes stops at its next chunk
             // and frees them, which does.
-            if halt() {
+            if stopped() {
                 return None;
             }
             let used = budget.used.load(Ordering::SeqCst);
@@ -55,7 +55,7 @@ impl Budget {
             }
             let guard = lock(&budget.lock);
             budget.waiting.fetch_add(1, Ordering::SeqCst);
-            if !halt() && !fits(budget.used.load(Ordering::SeqCst)) {
+            if !stopped() && !fits(budget.used.load(Ordering::SeqCst)) {
                 waiting();
                 drop(
                     budget
