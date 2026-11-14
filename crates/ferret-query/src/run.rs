@@ -16,7 +16,9 @@ pub struct RunOptions<'a> {
     /// execution paths return [`RunError::ScopeUnavailable`].
     pub scope: Option<ferret_catalog::Handle<InoId>>,
     /// Override the resident name candidate plan, for strategy comparisons.
-    /// Other execution paths return [`RunError::ForcedPlanUnavailable`].
+    /// Paths without a resident name index return
+    /// [`RunError::ForcedPlanUnavailable`]; a query with no name test runs
+    /// without a candidate plan and ignores it.
     pub forced_plan: Option<crate::NamePlan>,
     /// Most uncovered documents to verify; `None` also permits a Maybe scan.
     pub uncovered_limit: Option<u32>,
