@@ -629,12 +629,6 @@ fn pick_terms(view: &View) -> crate::Result<Classes> {
     })
 }
 
-/// [`PER_CLASS`] df = 1 terms of a fully merged codec-1 index, as the df1
-/// class draws them.
-pub(crate) fn pick_singletons(view: &View) -> crate::Result<Vec<Vec<u8>>> {
-    Ok(pick_terms(view)?.singleton)
-}
-
 /// Whether `term`, as `text:term`, is a single-unit term query: under the
 /// cap's ambiguity, and one run with no parts.
 fn term_query(term: &[u8]) -> bool {
@@ -741,7 +735,7 @@ pub(crate) fn run_regex(dir: &Path, index_dir: &Path, snapshot_dir: &Path) -> cr
     let [segment] = view.segments() else {
         return Err("regex-query requires full merge".into());
     };
-    let term_classes = crate::screen::term_classes(segment, PER_CLASS)?;
+    let term_classes = crate::workload::term_classes(segment, PER_CLASS)?;
     // The class generator needs owned handles. Clone pinned descriptors:
     // a merge may already have retired their old pathnames.
     let trigrams = view
@@ -751,7 +745,7 @@ pub(crate) fn run_regex(dir: &Path, index_dir: &Path, snapshot_dir: &Path) -> cr
             ferret_index::segment::Segment::open(segment.source().try_clone()?).map_err(Into::into)
         })
         .collect::<crate::Result<Vec<_>>>()?;
-    let classes = crate::screen::regex_classes(&term_classes, &trigrams, PER_CLASS)?;
+    let classes = crate::workload::regex_classes(&term_classes, &trigrams, PER_CLASS)?;
     let prefix = ferret_query::GREP_PREFIX;
     let mut queries: Vec<(&str, Vec<Vec<String>>)> = classes
         .into_iter()

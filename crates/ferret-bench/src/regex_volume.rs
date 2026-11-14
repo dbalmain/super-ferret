@@ -12,7 +12,7 @@ use ferret_query::GrepAtom;
 use ferret_verify::{Grep, GrepFlags, Matcher};
 
 use crate::content_snapshot::Snapshot;
-use crate::screen::{drain, key_counts, read_terms, trigram_cursor};
+use crate::workload::{drain, key_counts, read_terms, trigram_cursor};
 
 const PER_CLASS: usize = 50;
 const BANDS: [&str; 8] = [
@@ -127,9 +127,9 @@ pub(crate) fn run(catalog_dir: &Path, index_dir: &Path, snapshot_dir: &Path) -> 
         })
         .collect::<crate::Result<Vec<_>>>()?;
     let keys = key_counts(&trigrams, live.bound())?;
-    let classes = crate::screen::term_classes(segment, PER_CLASS)?;
+    let classes = crate::workload::term_classes(segment, PER_CLASS)?;
     let mut samples = Vec::new();
-    for (class, mut greps) in crate::screen::regex_classes(&classes, &trigrams, PER_CLASS)? {
+    for (class, mut greps) in crate::workload::regex_classes(&classes, &trigrams, PER_CLASS)? {
         if class == "identifier pattern" {
             greps = crate::content_query::regex_identifiers(&snapshot, &live)?
                 .iter()

@@ -1,5 +1,6 @@
 # Sparse grams: regex candidate experiment
 
+The code this page describes is at tag `bench-experiments-2026-11`, not on main.
 Complete: all nine experimental layouts and the shipped baseline pass the oracle.
 Bench-only indexes; no product index or query changes. No network sources used.
 
