@@ -445,9 +445,13 @@ form: `compact` writes the revealed list inside `write_names` and
 `build` after the tables; `compact::write_dirs` appends search-suppressed
 bits to the traversed section and `build::write_dirs` has no such code.
 
-**First, check that difference.** If a fresh build can never hold a
-suppressed directory, say where that is guaranteed; if it can, this is a
-bug and comes before any refactor.
+**That difference is known and worked around** (checked 2026-11-14).
+`ferret-crawl/src/coverage/replay.rs:231` says "The legacy full builder
+cannot express an independently suppressed old directory. Refuse that rare
+protected case", and returns `None`, which sends the crawl down a fallback.
+A batch carries one `traversed` flag; the format has two bit planes. So the
+two serializers differ in what they can express, and a caller pays for it.
+One writer removes the refusal as well as the duplicate.
 
 **Then** put the format behind one writer fed by a row source: a trait
 with the names in order, the directory rows, the inode rows, the string
