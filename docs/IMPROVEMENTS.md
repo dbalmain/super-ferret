@@ -156,6 +156,14 @@ deletion.
 directory now gets the ordinary "no index here" or format error. Check the
 message tells the user to run `ferret index`.
 
+**Partly stopped (2026-11-14).** The legacy-heap half stays: the product
+heap scanner in `ferret-query/src/run.rs` uses `name_heap` and `name_start`.
+The v3 importer half (`migrate.rs`, `import_v3`, its CLI caller) does not
+depend on the heap and is still to do. Its tests are two catalog test
+functions plus a CLI test, not three catalog tests. An old v3 catalog already
+gets: "catalog format version 3, expected 6, from another version of ferret;
+run `ferret index DIR...` with your roots to rebuild it".
+
 ### 4. Table-drive the tests
 
 **Why.** Tests are 90,000 of 175,000 lines. The largest files are sequences of
@@ -426,10 +434,9 @@ command keeps the raw heap. So every name accessor in `read/names.rs` and
 `NameReader` has two branches, and name search has two paths (a pass over
 all names; the resident `NameIndex`).
 
-**Dead already.** `Catalog::name_heap`, `name_start` and `name_at` have no
-caller outside tests and `examples/`. They are the D14 heap-scan interface,
-and they are what the "legacy heap" in item 3 serves. Delete them with
-item 3; that needs no format change.
+**Correction (2026-11-14).** The product query runner uses `name_heap` and
+`name_start` for its heap scanner; item 3 stopped at its contiguous-heap check.
+`name_at` has no product caller.
 
 **The larger change (format bump, allowed).** Write the interned
 dictionary, row keys and row postings into the checkpoint and read them
