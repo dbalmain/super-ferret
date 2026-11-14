@@ -117,21 +117,21 @@ impl<K: Ord + Clone, V: Clone> Runs<K, V> {
         rows.dedup_by(|a, b| a.key == b.key);
         rows
     }
-    /// As [`Runs::latest_range`], asking `stop` before each row it reads,
+    /// As [`Runs::latest_range`], asking `stopped` before each row it reads,
     /// superseded ones included, and before sorting: `None` once it answers
     /// true.
     pub(super) fn latest_range_until(
         &self,
         start: K,
         end: K,
-        stop: &mut impl FnMut() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Option<Vec<&Row<K, V>>> {
         let mut rows = Vec::new();
         for run in self.levels.iter().flatten() {
             let first = run.rows.partition_point(|r| r.key < start);
             let last = run.rows.partition_point(|r| r.key < end);
             for row in &run.rows[first..last] {
-                if stop() {
+                if stopped() {
                     return None;
                 }
                 if self.is_latest(row) {
@@ -139,7 +139,7 @@ impl<K: Ord + Clone, V: Clone> Runs<K, V> {
                 }
             }
         }
-        if stop() {
+        if stopped() {
             return None;
         }
         rows.sort_by(|a, b| a.key.cmp(&b.key).then_with(|| b.sequence.cmp(&a.sequence)));

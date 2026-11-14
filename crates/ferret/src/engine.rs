@@ -777,11 +777,12 @@ fn live_documents_until(view: &Catalog, cancelled: impl Fn() -> bool) -> Option<
         return None;
     }
     let mut live = DocSet::empty(view.next_doc().0);
-    let mut scanned = 0usize;
+    let scanned = std::cell::Cell::new(0usize);
     let finished = view.for_each_doc_until(
-        || {
-            scanned += 1;
-            scanned.is_multiple_of(DocSet::CHECK_EVERY) && cancelled()
+        &|| {
+            let count = scanned.get() + 1;
+            scanned.set(count);
+            count.is_multiple_of(DocSet::CHECK_EVERY) && cancelled()
         },
         |doc| live.insert(doc.0),
     );

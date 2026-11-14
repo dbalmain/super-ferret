@@ -87,16 +87,16 @@ impl Projection {
             .filter(move |r| r.key >> 32 == category)
             .map(|r| r.value.as_ref())
     }
-    /// As `records`, `None` once `stop` answers true; it is asked before
+    /// As `records`, `None` once `stopped` answers true; it is asked before
     /// each row read, superseded ones included.
     pub(crate) fn records_until(
         &self,
         category: u64,
-        stop: &mut impl FnMut() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Option<Vec<&Record>> {
         let rows = self
             .rows
-            .latest_range_until(key(category, 0), key(category + 1, 0), stop)?;
+            .latest_range_until(key(category, 0), key(category + 1, 0), stopped)?;
         Some(
             rows.into_iter()
                 .filter(|r| r.key >> 32 == category)

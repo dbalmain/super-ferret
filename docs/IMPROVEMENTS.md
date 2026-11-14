@@ -622,6 +622,8 @@ named `*_until`, and 19 of them have a twin without the suffix that passes
 "never". The parameter has four spellings: `&dyn Fn() -> bool` (about 150
 uses), `&AtomicBool` (39), `Option<&AtomicBool>` (16) and `impl Fn() -> bool`
 (12), named `stopped`, `cancelled` or `stop`. Each boundary converts.
+Catalog document scans also use `FnMut() -> bool` for stop callbacks;
+callers that count scanned rows need interior mutability when borrowing `Fn`.
 
 **Proposal.** Below the host, one spelling: `stopped: &dyn Fn() -> bool`,
 which is already the common one and needs no shared type or new crate edge.
