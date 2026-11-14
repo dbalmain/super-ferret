@@ -8595,3 +8595,35 @@ p50 is 17.8 ms against 5.4 ms; the daemon path does not pay it. Reopen
 this decision if real `ferret search` regex queries appear in the log, or
 if a search over a much larger index than msa2's 13,194 documents becomes
 the common case.
+
+## D147 — Where the shared glob engine lives
+
+**Status: open (2026-11-14).** Raised with [IMPROVEMENTS.md](IMPROVEMENTS.md)
+item 7, which asks for one tokeniser and matcher, parameterised by a dialect,
+in place of four glob modules. About 1,200 of their 1,737 lines are already in
+`ferret-policy` (gitignore globs, rg `-g` overrides); the other two are in
+`ferret-query` (find's `fnmatch`, search globs). `ferret-query` does not
+depend on `ferret-policy` today, and both `ferret-policy` and `ferret-text`
+are std only.
+
+**Question:** Which crate should own the shared glob engine, and which
+dependency edge should the crate graph gain for it?
+
+- **A. `ferret-policy` owns it; add `ferret-query → ferret-policy`.** Policy
+  already owns two of the four dialects and the "which paths match" concept.
+  No cycle: policy depends on nothing. Costs one edge, and query can then see
+  the gitignore and override APIs too, which it does not need.
+- **B. `ferret-text` owns it; add `ferret-policy → ferret-text`.** Query
+  already reaches text, so only policy gains an edge. But text is "what a
+  token is", versioned by `TERM_VERSION`; globs are a second, unrelated
+  concept in it, and policy stops being std only.
+- **C. A new std-only crate `ferret-glob`; policy and query depend on it.**
+  The cleanest seam and no unrelated API exposed, at the cost of a tenth crate
+  and two edges. Item 16 argued against new crates that remove nothing; this
+  one would hold code that today sits in two crates.
+
+**Recommendation: A.** Most of the code is already there, it is the smallest
+graph change, and query seeing policy's other APIs is harmless because
+`ferret` already links both. Change to C if you want `ferret-query` to stay
+buildable without the ignore machinery, for example if query might ever be
+extracted like the content index (D143).
