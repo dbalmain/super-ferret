@@ -76,7 +76,7 @@ fn follow(
     };
     #[cfg(debug_assertions)]
     let checks = std::sync::atomic::AtomicU64::new(0);
-    let cancelled = || {
+    let stopped = || {
         #[cfg(debug_assertions)]
         {
             let checks = checks.fetch_add(1, Ordering::Relaxed) + 1;
@@ -84,7 +84,7 @@ fn follow(
         }
         should_interrupt() || started.elapsed() >= Duration::from_millis(100)
     };
-    if cancelled() {
+    if stopped() {
         return Ok(Some(Duration::from_secs(1)));
     }
     let limiter = scheduler.limiter();
@@ -99,7 +99,7 @@ fn follow(
         buffer: 1 << 20,
         segments: 1,
         pace: &pace,
-        stopped: &cancelled,
+        stopped: &stopped,
     };
     let operation = Operation::start(host, "follow");
     let followed = engine
@@ -109,7 +109,7 @@ fn follow(
     let Some(followed) = followed else {
         return Ok(Some(Duration::from_millis(100)));
     };
-    if cancelled() || followed.remaining > 0 {
+    if stopped() || followed.remaining > 0 {
         return Ok(Some(Duration::ZERO));
     }
     Ok(None)
@@ -144,7 +144,9 @@ fn start_merge(
             .spawn(move || {
                 let _operation = operation;
                 ferret_crawl::lower_index_priority()?;
-                merge(&host, &engine, &pin, &scheduler, &cancelled)
+                merge(&host, &engine, &pin, &scheduler, &|| {
+                    cancelled.load(Ordering::Acquire)
+                })
             })?,
     );
     Ok(Duration::from_millis(100))
@@ -170,9 +172,9 @@ fn merge(
     engine: &Engine,
     pin: &crate::engine::QuerySession,
     scheduler: &crate::scheduler::Scheduler,
-    cancelled: &AtomicBool,
+    stopped: &(dyn Fn() -> bool + Sync),
 ) -> io::Result<()> {
-    let should_interrupt = || cancelled.load(Ordering::Acquire) || urgent(host, scheduler);
+    let should_interrupt = || stopped() || urgent(host, scheduler);
     #[cfg(debug_assertions)]
     let checks = std::sync::atomic::AtomicU64::new(0);
     let interrupted = || {
@@ -245,7 +247,7 @@ pub(super) fn retry_backstop(
     scheduler: &crate::scheduler::Scheduler,
 ) -> Result<(), crate::engine::Error> {
     let limiter = scheduler.limiter();
-    let cancelled = || urgent(host, scheduler);
+    let stopped = || urgent(host, scheduler);
     let pace = |bytes: usize| {
         for chunk in (0..bytes).step_by(64 << 10) {
             limiter.transfer((bytes - chunk).min(64 << 10), || Ok(()))?;
@@ -254,7 +256,7 @@ pub(super) fn retry_backstop(
     };
     let budget = ferret_index::Budget {
         pace: &pace,
-        stopped: &cancelled,
+        stopped: &stopped,
         ..ferret_index::Budget::unbounded()
     };
     match engine.try_retry_content(&budget, limiter.clone()) {
@@ -273,16 +275,16 @@ pub(super) fn retry_backstop(
 /// Debug builds share [`content_checkpoint`] on the `explicit` phase, which
 /// is not the background `follow` gate, with one counter for the command.
 pub(super) fn follow_explicit(host: &Host, engine: &Engine, pass: Pass) -> Result<(), String> {
-    let stop = || host.stop.load(Ordering::Acquire) || lock(&host.lifecycle).draining;
+    let should_interrupt = || host.stop.load(Ordering::Acquire) || lock(&host.lifecycle).draining;
     #[cfg(debug_assertions)]
     let checks = std::sync::atomic::AtomicU64::new(0);
-    let cancelled = || {
+    let stopped = || {
         #[cfg(debug_assertions)]
         {
             let checks = checks.fetch_add(1, Ordering::Relaxed) + 1;
-            content_checkpoint(host, "explicit", checks, &stop);
+            content_checkpoint(host, "explicit", checks, &should_interrupt);
         }
-        stop()
+        should_interrupt()
     };
     let pace = |_bytes: usize| Ok(());
     let budget = ferret_index::Budget {
@@ -290,7 +292,7 @@ pub(super) fn follow_explicit(host: &Host, engine: &Engine, pass: Pass) -> Resul
         buffer: ferret_index::BUFFER,
         segments: 1,
         pace: &pace,
-        stopped: &cancelled,
+        stopped: &stopped,
     };
     engine
         .complete_content(pass, &budget)

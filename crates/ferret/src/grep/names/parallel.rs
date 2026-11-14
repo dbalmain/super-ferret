@@ -22,6 +22,7 @@ pub(super) struct Walk<'a> {
     pub threads: usize,
     pub flush_each: bool,
     pub cancelled: &'a AtomicBool,
+    pub stopped: &'a (dyn Fn() -> bool + Sync),
 }
 
 /// How a listing ended.
@@ -182,7 +183,7 @@ impl Walk<'_> {
     }
 
     fn stopped(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
+        (self.stopped)()
     }
 }
 

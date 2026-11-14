@@ -38,7 +38,8 @@ pub(super) fn connection(stream: UnixStream, host: &Arc<Host>) -> io::Result<()>
         let (host, cancelled) = (host.clone(), cancelled.clone());
         std::thread::spawn(move || read_requests(&host, &cancelled, input, send, id))
     };
-    let result = answer_requests(host, &destination, &receive, &cancelled);
+    let stopped = || cancelled.load(Ordering::Acquire);
+    let result = answer_requests(host, &destination, &receive, &stopped);
     drop(receive);
     let _ = stream.shutdown(std::net::Shutdown::Both);
     let _ = reader.join();
@@ -111,9 +112,9 @@ fn answer_requests(
     host: &Host,
     destination: &Destination,
     receive: &mpsc::Receiver<ClientMessage>,
-    cancelled: &AtomicBool,
+    stopped: &dyn Fn() -> bool,
 ) -> io::Result<()> {
-    if !greet(host, destination, cancelled)? {
+    if !greet(host, destination, stopped)? {
         return Ok(());
     }
     loop {
@@ -123,16 +124,16 @@ fn answer_requests(
         let line = match receive.recv() {
             Ok(ClientMessage::Line(line)) => line,
             Ok(ClientMessage::Wake) => {
-                if cancelled.load(Ordering::Acquire) || lock(&host.lifecycle).draining {
+                if stopped() || lock(&host.lifecycle).draining {
                     break;
                 }
                 continue;
             }
             Err(_) => break,
         };
-        match answer(host, destination, cancelled, &line)? {
+        match answer(host, destination, stopped, &line)? {
             Answer::Rejected => continue,
-            Answer::Ran if cancelled.load(Ordering::Acquire) => break,
+            Answer::Ran if stopped() => break,
             Answer::Ran => {}
             Answer::Stop => break,
         }
@@ -142,19 +143,16 @@ fn answer_requests(
 
 /// Says hello, waiting for a loading engine when the first hello could
 /// not; `false` when cancel or drain came first.
-fn greet(host: &Host, destination: &Destination, cancelled: &AtomicBool) -> io::Result<bool> {
+fn greet(host: &Host, destination: &Destination, stopped: &dyn Fn() -> bool) -> io::Result<bool> {
     if !hello(destination, host)? {
         let mut loaded = lock(&host.engine);
-        while matches!(*loaded, Loaded::Loading)
-            && !cancelled.load(Ordering::Acquire)
-            && !lock(&host.lifecycle).draining
-        {
+        while matches!(*loaded, Loaded::Loading) && !stopped() && !lock(&host.lifecycle).draining {
             loaded = host
                 .engine_ready
                 .wait(loaded)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
-        if cancelled.load(Ordering::Acquire) || lock(&host.lifecycle).draining {
+        if stopped() || lock(&host.lifecycle).draining {
             return Ok(false);
         }
         drop(loaded);
@@ -179,7 +177,7 @@ enum Answer {
 fn answer(
     host: &Host,
     destination: &Destination,
-    cancelled: &AtomicBool,
+    stopped: &dyn Fn() -> bool,
     line: &[u8],
 ) -> io::Result<Answer> {
     if line.len() > protocol::MAX_LINE_BYTES {
@@ -195,7 +193,7 @@ fn answer(
         }
     };
     let _permit = if matches!(request.op, Op::Search | Op::Find | Op::Grep) {
-        let Some(permit) = admit(host, cancelled) else {
+        let Some(permit) = admit(host, stopped) else {
             return Ok(Answer::Stop);
         };
         Some(permit)

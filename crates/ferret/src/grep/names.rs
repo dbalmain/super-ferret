@@ -52,7 +52,21 @@ pub(super) fn run(
         // As in `block_stdout`: live policy warnings bypass the writer.
         !plan.presentation.null && !plan.traversal.live,
     );
-    match execute_routed(plan, selection, index, routed, &mut writer, &cancelled) {
+    let stderr = |message: &str| {
+        cli::error(message);
+        Ok(())
+    };
+    let stopped = || cancelled.load(Ordering::Acquire);
+    let runtime = Runtime {
+        cancelled: &cancelled,
+        stopped: &stopped,
+        stderr: &stderr,
+        tty: io::stdout().is_terminal(),
+        warned: AtomicBool::new(false),
+        descriptors: None,
+        defer_stdout: false,
+    };
+    match execute_routed(plan, selection, index, routed, &mut writer, &runtime) {
         Ok(exit) => exit,
         Err(error) => failure(&error),
     }
@@ -100,7 +114,21 @@ fn execute(
         selection.positive(),
     )
     .map_err(Refusal::into_message)?;
-    execute_routed(plan, selection, index, routed, writer, cancelled)
+    let stderr = |message: &str| {
+        cli::error(message);
+        Ok(())
+    };
+    let stopped = || cancelled.load(Ordering::Acquire);
+    let runtime = Runtime {
+        cancelled,
+        stopped: &stopped,
+        stderr: &stderr,
+        tty: io::stdout().is_terminal(),
+        warned: AtomicBool::new(false),
+        descriptors: None,
+        defer_stdout: false,
+    };
+    execute_routed(plan, selection, index, routed, writer, &runtime)
 }
 
 fn execute_routed(
@@ -109,7 +137,7 @@ fn execute_routed(
     index: Option<&Path>,
     routed: routing::Routed,
     writer: &mut impl Write,
-    cancelled: &AtomicBool,
+    runtime: &Runtime<'_>,
 ) -> Result<Exit, String> {
     let routing::Routed {
         inputs,
@@ -121,18 +149,6 @@ fn execute_routed(
         .then(|| open_catalog(index, plan.traversal.rg))
         .transpose()?;
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    let stderr = |message: &str| {
-        cli::error(message);
-        Ok(())
-    };
-    let runtime = Runtime {
-        cancelled,
-        stderr: &stderr,
-        tty: io::stdout().is_terminal(),
-        warned: AtomicBool::new(false),
-        descriptors: None,
-        defer_stdout: false,
-    };
     Listing {
         plan,
         selection,
@@ -141,7 +157,7 @@ fn execute_routed(
         threads: local_threads(live.as_ref()),
         live: live.as_ref(),
         cwd: &cwd,
-        runtime: &runtime,
+        runtime,
     }
     .run(writer)
 }
@@ -215,7 +231,7 @@ impl Listing<'_> {
             held: plan.sort.map(|_| Vec::new()),
         };
         for input in inputs {
-            if cancelled.load(Ordering::Acquire) {
+            if (runtime.stopped)() {
                 break;
             }
             let closed = match input {
@@ -306,7 +322,7 @@ impl Listing<'_> {
         } = *self;
         let cancelled = runtime.cancelled;
         let flush_each = self.flush_each();
-        let stopped = || cancelled.load(Ordering::Acquire);
+        let stopped = runtime.stopped;
         let mut policy = live
             .as_ref()
             .filter(|anchors| anchors.walks(path))
@@ -344,6 +360,7 @@ impl Listing<'_> {
                 threads,
                 flush_each,
                 cancelled,
+                stopped,
             };
             match parallel.run(walk, policy.take(), writer, runtime)? {
                 parallel::Listed::Done {
@@ -379,11 +396,9 @@ impl Listing<'_> {
         let (plan, runtime) = (self.plan, self.runtime);
         let cancelled = runtime.cancelled;
         let flush_each = self.flush_each();
-        let stopped = || cancelled.load(Ordering::Acquire);
+        let stopped = runtime.stopped;
         let mut descend = true;
-        while let Some(entry) = source.next_with_cancel(descend, &mut || Ok(()), &|| {
-            cancelled.load(Ordering::Acquire)
-        }) {
+        while let Some(entry) = source.next_with_cancel(descend, &mut || Ok(()), stopped) {
             descend = false;
             let entry = match entry {
                 Ok(entry) => entry,

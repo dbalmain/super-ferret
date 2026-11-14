@@ -212,7 +212,7 @@ impl Query {
         options: &RunOptions<'_>,
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<Stats, RunError> {
-        let cancelled = options.cancelled;
+        let checked_cursors = options.stopped.is_some();
         let stopped = options.stopped();
         let mut advance = Advance::new(&stopped);
         checked(&stopped)?;
@@ -253,13 +253,7 @@ impl Query {
             Some(tree) => {
                 let top = pinned
                     .top(compile(tree, &read_atoms, pinned, &stopped).map_err(RunError::Index)?);
-                content_candidates(
-                    top,
-                    content.docs,
-                    cancelled.is_some(),
-                    &mut advance,
-                    &stopped,
-                )?
+                content_candidates(top, content.docs, checked_cursors, &mut advance, &stopped)?
             }
             None => self.name_candidates(catalog, index, &stopped)?,
         };
@@ -268,7 +262,7 @@ impl Query {
             &read_atoms,
             &docs,
             pinned,
-            cancelled.is_some(),
+            checked_cursors,
             &mut advance,
             &stopped,
         )?;

@@ -4,7 +4,6 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 
 use ferret_policy::GrepSelection;
 use ferret_query::find::EntrySource;
@@ -42,8 +41,7 @@ impl<'a> Execution<'a> {
             start,
             ..
         } = self;
-        let cancelled = runtime.cancelled;
-        let stopped = || cancelled.load(Ordering::Acquire);
+        let stopped = runtime.stopped;
         let recursive = inputs
             .iter()
             .any(|input| matches!(input, Input::Directory(_)));
@@ -74,7 +72,7 @@ impl<'a> Execution<'a> {
             sent_output: false,
             json_stats: json::Stats::default(),
             errors: false,
-            cancelled: Some(cancelled),
+            stopped,
         };
         // rg diagnoses failed explicit operands before searching, even when an
         // earlier operand supplies a quiet match.
@@ -158,7 +156,7 @@ impl<'a> Execution<'a> {
         let Self {
             plan, pin, runtime, ..
         } = *self;
-        let stopped = || runtime.cancelled.load(Ordering::Acquire);
+        let stopped = runtime.stopped;
         let mut candidates = if !plan.invert {
             pin.map(|pin| pin.grep_candidates(&plan.grep, &stopped))
                 .transpose()
@@ -249,7 +247,7 @@ impl<'a> Execution<'a> {
             runtime,
             ..
         } = *self;
-        let stopped = || runtime.cancelled.load(Ordering::Acquire);
+        let stopped = runtime.stopped;
         for input in inputs {
             if let Input::Directory(path) = input {
                 if let Some(anchors) = live.filter(|anchors| anchors.walks(path)) {
@@ -393,7 +391,7 @@ impl<'a> Execution<'a> {
             runtime,
             ..
         } = *self;
-        let stopped = || runtime.cancelled.load(Ordering::Acquire);
+        let stopped = runtime.stopped;
         let mut source = groups::Source::new(
             operands.into_iter().map(Input::Directory).collect(),
             pin.map(|p| p.catalog()),

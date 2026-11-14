@@ -30,6 +30,7 @@ pub(in super::super) fn walk<W: Write>(
     cancelled: &AtomicBool,
     searched: &mut bool,
 ) -> io::Result<Walk> {
+    let stopped = || cancelled.load(Ordering::Acquire);
     let search = Search::new(host, cancelled, threads);
     let found = AtomicBool::new(false);
     let mut current = None;
@@ -51,7 +52,7 @@ pub(in super::super) fn walk<W: Write>(
     };
     let started = ferret_query::lane_groups(
         threads,
-        &|| cancelled.load(Ordering::Acquire),
+        &stopped,
         |lanes, stopped| {
             let walker = |i: usize| Walker {
                 search: &search,

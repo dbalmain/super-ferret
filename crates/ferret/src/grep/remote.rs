@@ -86,8 +86,11 @@ pub(crate) fn serve(
     };
     let stderr = |message: &str| emit("stderr", format!("ferret: {message}\n").as_bytes());
     let local_cancelled = AtomicBool::new(false);
+    let cancelled = destination.cancellation().unwrap_or(&local_cancelled);
+    let stopped = || cancelled.load(Ordering::Acquire);
     let mut runtime = Runtime {
-        cancelled: destination.cancellation().unwrap_or(&local_cancelled),
+        cancelled,
+        stopped: &stopped,
         stderr: &stderr,
         tty: request.grep.as_ref().is_some_and(|options| options.tty),
         warned: AtomicBool::new(false),

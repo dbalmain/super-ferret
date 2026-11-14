@@ -51,9 +51,9 @@ pub(crate) fn direct(
     path: &std::path::Path,
     cap: Option<u64>,
     each: ferret_query::Consumer<'_>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> ReadOutcome {
-    match ferret_crawl::content::stream_search_file(path, cap, each, cancelled) {
+    match ferret_crawl::content::stream_search_file(path, cap, each, stopped) {
         Ok(_) => ReadOutcome::Stable(ReadVersion::Current),
         Err(error) => fault(error, false),
     }
@@ -84,7 +84,7 @@ pub(crate) fn listed(
     checked: bool,
     cap: Option<u64>,
     each: ferret_query::Consumer<'_>,
-    cancelled: &dyn Fn() -> bool,
+    stopped: &dyn Fn() -> bool,
 ) -> ReadOutcome {
     use std::os::fd::AsFd;
     use std::os::unix::fs::MetadataExt;
@@ -96,10 +96,10 @@ pub(crate) fn listed(
     };
     let reopened;
     let directory = match parent {
-        Parent::Followed if checked => return direct(&cwd.join(path), cap, each, cancelled),
+        Parent::Followed if checked => return direct(&cwd.join(path), cap, each, stopped),
         Parent::Followed => {
             let path = cwd.join(path);
-            return match ferret_crawl::content::stream_file_once(&path, each, cancelled) {
+            return match ferret_crawl::content::stream_file_once(&path, each, stopped) {
                 Ok(()) => ReadOutcome::Stable(ReadVersion::Current),
                 Err(error) => fault(error, false),
             };
@@ -132,9 +132,9 @@ pub(crate) fn listed(
         }
     };
     let read = if checked {
-        ferret_crawl::content::stream_search_listed(directory, name, cap, each, cancelled).map(drop)
+        ferret_crawl::content::stream_search_listed(directory, name, cap, each, stopped).map(drop)
     } else {
-        ferret_crawl::content::stream_listed_once(directory, name, each, cancelled)
+        ferret_crawl::content::stream_listed_once(directory, name, each, stopped)
     };
     match read {
         Ok(()) => ReadOutcome::Stable(ReadVersion::Current),

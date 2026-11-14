@@ -20,7 +20,9 @@ pub struct SearchOptions<'a> {
     /// Verifying threads; `None` uses the engine's configured count.
     pub threads: Option<usize>,
     /// Host cancellation, checked at entry and candidate boundaries.
-    pub cancelled: Option<&'a AtomicBool>,
+    /// `None` selects cursors without internal cancellation bookkeeping;
+    /// even an always-false predicate selects checked cursors.
+    pub stopped: Option<&'a (dyn Fn() -> bool + Sync)>,
 }
 
 impl Default for SearchOptions<'_> {
@@ -29,7 +31,7 @@ impl Default for SearchOptions<'_> {
             scope: None,
             uncovered_limit: Some(UNCOVERED_BOUND),
             threads: None,
-            cancelled: None,
+            stopped: None,
         }
     }
 }
@@ -75,11 +77,12 @@ impl QuerySession {
         cancelled: Option<&AtomicBool>,
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<Stats, RunError> {
+        let stopped = || cancelled.is_some_and(|flag| flag.load(Ordering::Acquire));
         self.search(
             query,
             &SearchOptions {
                 uncovered_limit: bound,
-                cancelled,
+                stopped: cancelled.map(|_| &stopped as &(dyn Fn() -> bool + Sync)),
                 ..Default::default()
             },
             emit,
@@ -105,7 +108,7 @@ impl QuerySession {
         options: &SearchOptions<'_>,
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<Stats, RunError> {
-        let stopped = || is_cancelled(options.cancelled);
+        let stopped = options.stopped.unwrap_or(&|| false);
         if stopped() {
             return Ok(Stats::default());
         }
@@ -115,7 +118,7 @@ impl QuerySession {
                 Some(self.name_index()),
                 &ferret_query::RunOptions {
                     scope: options.scope,
-                    cancelled: options.cancelled,
+                    stopped: options.stopped,
                     ..Default::default()
                 },
                 emit,
@@ -125,7 +128,7 @@ impl QuerySession {
             return Err(RunError::ScopeUnavailable);
         }
         let catalog = &self.catalog;
-        let Some(docs) = self.doc_names_until(stopped)? else {
+        let Some(docs) = self.doc_names(stopped)? else {
             return Ok(Stats::default());
         };
         let Some(pinned) = self
@@ -159,7 +162,7 @@ impl QuerySession {
             },
             &ferret_query::RunOptions {
                 uncovered_limit: options.uncovered_limit,
-                cancelled: options.cancelled,
+                stopped: options.stopped,
                 ..Default::default()
             },
             emit,
@@ -197,13 +200,13 @@ impl QuerySession {
     }
 
     /// As [`QuerySession::live`], publishing only a completed build: `None`
-    /// once `cancelled` answers true, leaving the next caller to build it.
+    /// once `stopped` answers true, leaving the next caller to build it.
     /// Two concurrent builders may both build; the first to finish wins.
-    pub(super) fn live_until(&self, cancelled: impl Fn() -> bool) -> Option<&DocSet> {
+    pub(super) fn live_until(&self, stopped: &dyn Fn() -> bool) -> Option<&DocSet> {
         if let Some(live) = self.derived.live.get() {
             return Some(live);
         }
-        let built = live_documents_until(&self.catalog, cancelled)?;
+        let built = live_documents_until(&self.catalog, stopped)?;
         Some(self.derived.live.get_or_init(|| built))
     }
 
@@ -270,26 +273,19 @@ impl GrepCandidates<'_> {
 }
 
 impl QuerySession {
-    pub(super) fn doc_names(&self) -> Result<&DocNames, OpenError> {
-        match self.doc_names_until(|| false)? {
-            Some(docs) => Ok(docs),
-            None => unreachable!("a build that is never cancelled completes"),
-        }
-    }
-
-    /// As `doc_names`, publishing only a completed build: `Ok(None)` once
-    /// `cancelled` answers true, leaving the next caller to build it. Two
+    /// The document names, publishing only a completed build: `Ok(None)` once
+    /// `stopped` answers true, leaving the next caller to build it. Two
     /// concurrent builders may both build; the first to finish wins.
-    pub(crate) fn doc_names_until(
+    pub(crate) fn doc_names(
         &self,
-        cancelled: impl Fn() -> bool,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Option<&DocNames>, OpenError> {
         if let Some(docs) = self.derived.docs.get() {
             return Ok(Some(docs));
         }
         #[cfg(test)]
         DOC_NAMES_BUILDS.with(|builds| builds.set(builds.get() + 1));
-        let Some(built) = DocNames::new_until(&self.catalog, &cancelled)? else {
+        let Some(built) = DocNames::new_until(&self.catalog, stopped)? else {
             return Ok(None);
         };
         Ok(Some(self.derived.docs.get_or_init(|| built)))

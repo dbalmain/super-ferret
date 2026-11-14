@@ -4,7 +4,6 @@
 
 use std::fmt;
 use std::ops::ControlFlow;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use ferret_catalog::{Catalog, InoId, Kind, Kinds, Name, NameId, OpenError, RUN, Section};
 
@@ -24,8 +23,8 @@ pub struct RunOptions<'a> {
     pub uncovered_limit: Option<u32>,
     /// Host cancellation, checked before candidates and during content work.
     /// `None` also selects cursors without internal cancellation bookkeeping;
-    /// an always-false flag still selects checked cursors.
-    pub cancelled: Option<&'a AtomicBool>,
+    /// an always-false predicate still selects checked cursors.
+    pub stopped: Option<&'a (dyn Fn() -> bool + Sync)>,
 }
 
 impl Default for RunOptions<'_> {
@@ -34,18 +33,15 @@ impl Default for RunOptions<'_> {
             scope: None,
             forced_plan: None,
             uncovered_limit: Some(crate::UNCOVERED_BOUND),
-            cancelled: None,
+            stopped: None,
         }
     }
 }
 
 impl RunOptions<'_> {
-    /// Borrows the host flag as the predicate shared by execution paths.
+    /// The predicate shared by execution paths, or never when absent.
     pub(crate) fn stopped(&self) -> impl Fn() -> bool + Sync + '_ {
-        || {
-            self.cancelled
-                .is_some_and(|flag| flag.load(Ordering::Acquire))
-        }
+        || self.stopped.is_some_and(|stopped| stopped())
     }
 
     /// Rejects name-only policy on execution paths that cannot apply it.

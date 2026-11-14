@@ -651,11 +651,14 @@ sibling of a different contract. Kept on purpose: the cursor
 `next_geq` or `next_geq_until` by whether a flag is present. Gates 2,170 /
 0 / 11; extended 10 passed.
 
-**Still to do: the host.** Convert `crates/ferret`'s own plumbing, including
-the test-only `RefCell` in `grep/groups/source.rs`. `Catalog::CHECK_EVERY`
-and `DocSet::CHECK_EVERY` are separate constants, both 4096, and the live-set
-engine tests size catalogs from the `DocSet` one; make them one constant or
-tie the tests to the one they exercise.
+**Done for the host (2026-11-15).** Host reads pass `stopped`, built at
+flag ownership boundaries; writable and shared state stays atomic. The CLI
+search adapter keeps its signature for `search.rs`. `RunOptions` now takes
+an optional predicate, preserving the presence-based cursor fast path.
+The forwarding `doc_names` twin and listing-hook `RefCell` are gone.
+Catalog-scan tests use `Catalog::CHECK_EVERY`; bitmap and DocNames scans
+use `DocSet::CHECK_EVERY`, with the combined fixture sized for both. Gates
+2,171 / 0 / 11; extended 10 passed.
 
 ### 19. Typed operations in the daemon client
 

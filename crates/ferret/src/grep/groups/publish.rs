@@ -195,6 +195,7 @@ pub(in super::super) fn run<'a, W: Write>(
     threads: usize,
     cancelled: &AtomicBool,
 ) -> io::Result<()> {
+    let stopped = || cancelled.load(Ordering::Acquire);
     let search = Search::new(host, cancelled, threads);
     let mut current = None;
     let shortfall = ferret_query::completion_groups_with_handoff(
@@ -203,7 +204,7 @@ pub(in super::super) fn run<'a, W: Write>(
         } else {
             GroupSchedule::Streaming(threads)
         },
-        &|| cancelled.load(Ordering::Acquire),
+        &stopped,
         |stopped| {
             let _descriptors = search.descriptors.acquire(stopped)?;
             let _publication = search

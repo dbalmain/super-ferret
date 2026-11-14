@@ -98,10 +98,10 @@ impl Drop for Grant<'_> {
         debug_assert!(state.free <= self.permits.budget);
     }
 }
-pub(super) fn admit<'a>(host: &'a Host, cancelled: &AtomicBool) -> Option<QueryPermit<'a>> {
+pub(super) fn admit<'a>(host: &'a Host, stopped: &dyn Fn() -> bool) -> Option<QueryPermit<'a>> {
     loop {
         let mut state = lock(&host.lifecycle);
-        if state.draining || cancelled.load(Ordering::Acquire) {
+        if state.draining || stopped() {
             return None;
         }
         if state.queries < host.query_limit {

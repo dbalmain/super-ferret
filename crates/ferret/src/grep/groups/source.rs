@@ -229,7 +229,7 @@ pub(in super::super) struct Source<'a> {
     #[cfg(test)]
     pub(super) on_entry: Option<Box<OnEntry>>,
     #[cfg(test)]
-    pub(super) on_listing_poll: Option<Box<dyn FnMut() + Send>>,
+    pub(super) on_listing_poll: Option<Box<dyn Fn() + Send>>,
 }
 impl<'a> Source<'a> {
     pub fn new(
@@ -351,15 +351,14 @@ impl<'a> Source<'a> {
             if stopped() {
                 return ControlFlow::Break(None);
             }
-            let cancelled = std::cell::RefCell::new(|| {
+            let polled = || {
                 #[cfg(test)]
-                if let Some(hook) = &mut self.on_listing_poll {
+                if let Some(hook) = &self.on_listing_poll {
                     hook();
                 }
                 stopped()
-            });
-            let entry =
-                source.next_with_cancel(self.descend, &mut || Ok(()), &|| cancelled.borrow_mut()());
+            };
+            let entry = source.next_with_cancel(self.descend, &mut || Ok(()), &polled);
             if stopped() {
                 return ControlFlow::Break(None);
             }

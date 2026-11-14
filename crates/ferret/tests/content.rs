@@ -813,7 +813,7 @@ fn an_already_cancelled_content_query_reads_no_postings() {
         .search(
             &query(&["text:alpha"]),
             &ferret::engine::SearchOptions {
-                cancelled: Some(&cancelled),
+                stopped: Some(&|| cancelled.load(Ordering::Acquire)),
                 ..scan()
             },
             |_| panic!("cancelled query emitted a row"),
@@ -993,7 +993,7 @@ fn an_already_cancelled_query_performs_no_index_io() {
         pin.search(
             &terms,
             &ferret::engine::SearchOptions {
-                cancelled: Some(&cancelled),
+                stopped: Some(&|| cancelled.load(Ordering::Acquire)),
                 ..scan()
             },
             |_| panic!("cancelled row")

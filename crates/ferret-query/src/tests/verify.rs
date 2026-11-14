@@ -210,6 +210,7 @@ fn run(
     let fork = || -> Box<Reader<'_>> {
         Box::new(move |name, request| script.request(catalog, name, request))
     };
+    let stopped = || cancelled.is_some_and(|flag| flag.load(Ordering::Acquire));
     let mut rows = Vec::new();
     let stats = query
         .run_content(
@@ -222,7 +223,7 @@ fn run(
             },
             &crate::RunOptions {
                 uncovered_limit: None,
-                cancelled,
+                stopped: cancelled.map(|_| &stopped as &(dyn Fn() -> bool + Sync)),
                 ..Default::default()
             },
             |row: &Row<'_>| {

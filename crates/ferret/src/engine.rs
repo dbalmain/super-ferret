@@ -453,7 +453,9 @@ impl Engine {
     ) -> Result<Followed, Error> {
         let pin = self.pin();
         let live = pin.live();
-        let names = pin.doc_names().map_err(Error::Catalog)?;
+        let Some(names) = pin.doc_names(&|| false).map_err(Error::Catalog)? else {
+            unreachable!("a build that is never cancelled completes");
+        };
         let mut documents = ferret_crawl::Documents::by_name(view)
             .map_err(Error::Catalog)?
             .holding_directories();
@@ -555,7 +557,9 @@ impl Engine {
             return Ok(());
         }
         let pin = self.pin();
-        let names = pin.doc_names().map_err(Error::Catalog)?;
+        let Some(names) = pin.doc_names(&|| false).map_err(Error::Catalog)? else {
+            unreachable!("a build that is never cancelled completes");
+        };
         let mut documents = ferret_crawl::Documents::by_name(&view)
             .map_err(Error::Catalog)?
             .holding_directories();
@@ -769,15 +773,15 @@ pub fn live_documents(view: &Catalog) -> DocSet {
     DocSet::new(view.next_doc().0, view.docs().map(|(doc, _)| doc.0))
 }
 
-/// As [`live_documents`], `None` once `cancelled` answers true. It is asked
+/// As [`live_documents`], `None` once `stopped` answers true. It is asked
 /// before allocating and after every [`Catalog::CHECK_EVERY`] document rows
 /// and overlay records scanned, dead ones included.
-fn live_documents_until(view: &Catalog, cancelled: impl Fn() -> bool) -> Option<DocSet> {
-    if cancelled() {
+fn live_documents_until(view: &Catalog, stopped: &dyn Fn() -> bool) -> Option<DocSet> {
+    if stopped() {
         return None;
     }
     let mut live = DocSet::empty(view.next_doc().0);
-    let finished = view.for_each_doc(&cancelled, |doc| live.insert(doc.0));
+    let finished = view.for_each_doc(stopped, |doc| live.insert(doc.0));
     finished.then_some(live)
 }
 
@@ -928,10 +932,6 @@ impl Threads {
             search_threads(env, stored, available)
         })
     }
-}
-
-fn is_cancelled(cancelled: Option<&AtomicBool>) -> bool {
-    cancelled.is_some_and(|flag| flag.load(Ordering::Acquire))
 }
 
 #[cfg(test)]

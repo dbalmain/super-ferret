@@ -4,7 +4,7 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
 #[cfg(test)]
 use ferret_catalog::NameId;
@@ -30,7 +30,7 @@ pub(super) struct Host<'a, W> {
     pub(super) sent_output: bool,
     pub(super) json_stats: json::Stats,
     pub(super) errors: bool,
-    pub(super) cancelled: Option<&'a AtomicBool>,
+    pub(super) stopped: &'a (dyn Fn() -> bool + Sync),
 }
 
 impl<W: Write> Host<'_, W> {
@@ -143,8 +143,7 @@ impl<W: Write> Host<'_, W> {
 
     #[cfg(test)]
     pub(super) fn file(&mut self, path: &Path, recursive: bool) -> io::Result<()> {
-        let flag = self.cancelled;
-        let stopped = || flag.is_some_and(|flag| flag.load(Ordering::Acquire));
+        let stopped = self.stopped;
         let plan = self.plan;
         // A walked file is opened beneath the directory it was listed in.
         let directory = recursive.then(|| {
@@ -153,14 +152,7 @@ impl<W: Write> Host<'_, W> {
             ))
         });
         self.transaction(path, false, &mut |each| {
-            groups::read_file(
-                Path::new(""),
-                path,
-                directory.as_ref(),
-                plan,
-                each,
-                &stopped,
-            )
+            groups::read_file(Path::new(""), path, directory.as_ref(), plan, each, stopped)
         })
     }
 
@@ -170,10 +162,9 @@ impl<W: Write> Host<'_, W> {
         input: &mut dyn Read,
         size: u64,
     ) -> io::Result<()> {
-        let flag = self.cancelled;
-        let stopped = || flag.is_some_and(|flag| flag.load(Ordering::Acquire));
+        let stopped = self.stopped;
         self.transaction(path, true, &mut |each| {
-            groups::stream(input, size, each, &stopped)
+            groups::stream(input, size, each, stopped)
         })
     }
 
@@ -184,10 +175,9 @@ impl<W: Write> Host<'_, W> {
         name: NameId,
         reader: &mut CheckedReader<'_>,
     ) -> io::Result<()> {
-        let flag = self.cancelled;
-        let stopped = || flag.is_some_and(|flag| flag.load(Ordering::Acquire));
+        let stopped = self.stopped;
         self.transaction(path, false, &mut |each| {
-            reader(name, ReadRequest::Stream(each, &stopped))
+            reader(name, ReadRequest::Stream(each, stopped))
         })
     }
 
@@ -197,14 +187,13 @@ impl<W: Write> Host<'_, W> {
         immediate: bool,
         read: &mut dyn FnMut(ferret_query::Consumer<'_>) -> ReadOutcome,
     ) -> io::Result<()> {
-        let flag = self.cancelled;
-        let stopped = || flag.is_some_and(|flag| flag.load(Ordering::Acquire));
+        let stopped = self.stopped;
         let render = groups::Render {
             capture: None,
             plan: self.plan,
             prefix: (self.filename || self.plan.json)
                 .then_some(label(path, self.plan.paths.is_empty())),
-            stopped: &stopped,
+            stopped,
             // Stdin may be slow and stdout a terminal.
             batched: false,
         };
@@ -379,10 +368,7 @@ impl<W: Write> Host<'_, W> {
             json::begin(&mut begin, path)?;
             printed = begin.len() as u64 + output.len();
             self.writer.write_all(&begin)?;
-            let flag = self.cancelled;
-            groups::emit(&mut output, &mut self.writer, &|| {
-                flag.is_some_and(|flag| flag.load(Ordering::Acquire))
-            })?;
+            groups::emit(&mut output, &mut self.writer, self.stopped)?;
             json::end(&mut self.writer, path, result, printed)?;
         }
         self.json_stats.add(result, printed);
@@ -413,10 +399,7 @@ impl<W: Write> Host<'_, W> {
             }
         }
         self.emitted_group |= !output.is_empty();
-        let flag = self.cancelled;
-        groups::emit(output, &mut self.writer, &|| {
-            flag.is_some_and(|flag| flag.load(Ordering::Acquire))
-        })
+        groups::emit(output, &mut self.writer, self.stopped)
     }
 }
 
@@ -436,11 +419,7 @@ impl<W: Write> Write for DirectStream<'_, '_, W> {
         if self.printed.is_none() {
             self.printed = Some(self.host.start_stream(self.path)?);
         }
-        if self
-            .host
-            .cancelled
-            .is_some_and(|flag| flag.load(Ordering::Acquire))
-        {
+        if (self.host.stopped)() {
             return Err(io::ErrorKind::ConnectionAborted.into());
         }
         let count = self

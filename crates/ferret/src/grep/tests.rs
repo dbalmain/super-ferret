@@ -46,7 +46,7 @@ fn regular_files_discard_torn_matches_and_retry_current_bytes() {
             sent_output: false,
             json_stats: json::Stats::default(),
             errors: false,
-            cancelled: None,
+            stopped: &|| false,
         };
         host.file(&path, recursive).unwrap();
         seam::AFTER_READ.with_borrow_mut(|hook| *hook = None);
@@ -115,7 +115,7 @@ fn changed_streamed_context_keeps_one_attempt_and_reports_the_file() {
             sent_output: false,
             json_stats: json::Stats::default(),
             errors: false,
-            cancelled: None,
+            stopped: &|| false,
         };
         host.file(&path, recursive).unwrap();
         seam::AFTER_READ.with_borrow_mut(|hook| *hook = None);
@@ -194,7 +194,7 @@ fn initially_empty_files_discard_torn_matches_and_bound_retries() {
                 sent_output: false,
                 json_stats: json::Stats::default(),
                 errors: false,
-                cancelled: None,
+                stopped: &|| false,
             };
             host.file(&path, recursive).unwrap();
             seam::BEFORE_SCAN.with_borrow_mut(|hook| *hook = None);
@@ -237,7 +237,7 @@ fn checked_streams_retry_once_and_commit_only_stable_output() {
         sent_output: false,
         json_stats: json::Stats::default(),
         errors: false,
-        cancelled: None,
+        stopped: &|| false,
     };
     let mut attempts = 0;
     let mut reader = |_, request: ReadRequest<'_>| {
@@ -281,7 +281,7 @@ fn failed_or_unstable_streams_never_commit_partial_matches() {
             sent_output: false,
             json_stats: json::Stats::default(),
             errors: false,
-            cancelled: None,
+            stopped: &|| false,
         };
         let mut attempts = 0;
         let mut reader = |_, request: ReadRequest<'_>| {
@@ -333,7 +333,7 @@ fn output_failure_is_returned_to_stop_the_host() {
         sent_output: false,
         json_stats: json::Stats::default(),
         errors: false,
-        cancelled: None,
+        stopped: &|| false,
     };
     assert_eq!(
         host.direct(Path::new("file"), &mut &b"red\n"[..], 4)
@@ -382,8 +382,10 @@ fn deferred_groups_flush_before_diagnostics_and_stop_on_flush_failure() {
             Ok(())
         };
         let cancelled = AtomicBool::new(false);
+        let stopped = || cancelled.load(Ordering::Acquire);
         let runtime = Runtime {
             cancelled: &cancelled,
+            stopped: &stopped,
             stderr: &stderr,
             tty: false,
             warned: AtomicBool::new(false),
@@ -406,7 +408,7 @@ fn deferred_groups_flush_before_diagnostics_and_stop_on_flush_failure() {
             sent_output: false,
             json_stats: json::Stats::default(),
             errors: false,
-            cancelled: None,
+            stopped: &|| false,
         };
         for name in ["a", "b"] {
             let line = format!("red {name}\n");
@@ -471,7 +473,7 @@ fn final_group_flush_errors_stop_publication() {
         sent_output: false,
         json_stats: json::Stats::default(),
         errors: false,
-        cancelled: None,
+        stopped: &|| false,
     };
     assert_eq!(
         host.direct(Path::new("file"), &mut &b"red\n"[..], 4)
@@ -521,7 +523,7 @@ fn publication_faults_flush_the_previously_accepted_prefix() {
         sent_output: false,
         json_stats: json::Stats::default(),
         errors: false,
-        cancelled: None,
+        stopped: &|| false,
     };
     let error = host
         .direct(Path::new("file"), &mut &b"red\n"[..], 4)
@@ -557,7 +559,7 @@ fn json_retry_discards_events_offsets_binary_state_and_counts_together() {
                 sent_output: false,
                 json_stats: json::Stats::default(),
                 errors: false,
-                cancelled: None,
+                stopped: &|| false,
             };
             let mut attempts = 0;
             let mut reader = |_, request: ReadRequest<'_>| {
@@ -702,9 +704,11 @@ fn indexed_grep_keeps_each_selected_name_without_building_doc_names() {
                 };
                 let selection = preflight::selection(plan.hidden, &plan.filters).unwrap();
                 let cancelled = AtomicBool::new(false);
+                let stopped = || cancelled.load(Ordering::Acquire);
                 let stderr = |message: &str| -> io::Result<()> { panic!("{message}") };
                 let runtime = Runtime {
                     cancelled: &cancelled,
+                    stopped: &stopped,
                     stderr: &stderr,
                     tty: false,
                     warned: AtomicBool::new(false),

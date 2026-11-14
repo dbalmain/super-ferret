@@ -158,7 +158,7 @@ fn cancelled_cold_query_after_publication_does_not_publish_derived_caches() {
         &query,
         &crate::engine::SearchOptions {
             uncovered_limit: None,
-            cancelled: Some(&cancelled),
+            stopped: Some(&|| cancelled.load(Ordering::Acquire)),
             ..Default::default()
         },
         |_| panic!("cancelled row"),
@@ -200,8 +200,24 @@ fn adopted_derived_sets_match_a_fresh_build_after_document_and_link_changes() {
     let edited = document_named(previous.catalog(), b"4.txt");
     let shared = document_named(previous.catalog(), b"5.txt");
     assert_eq!(document_named(previous.catalog(), b"5.copy"), shared);
-    assert_eq!(previous.doc_names().unwrap().names(lost.0).len(), 2);
-    assert_eq!(previous.doc_names().unwrap().names(shared.0).len(), 2);
+    assert_eq!(
+        previous
+            .doc_names(&|| false)
+            .unwrap()
+            .unwrap()
+            .names(lost.0)
+            .len(),
+        2
+    );
+    assert_eq!(
+        previous
+            .doc_names(&|| false)
+            .unwrap()
+            .unwrap()
+            .names(shared.0)
+            .len(),
+        2
+    );
 
     fs::rename(dir.join("0.txt"), dir.join("renamed.txt")).unwrap();
     fs::remove_file(dir.join("1.txt")).unwrap();
@@ -219,7 +235,7 @@ fn adopted_derived_sets_match_a_fresh_build_after_document_and_link_changes() {
         "removed DocId survived adoption"
     );
     assert!(!adopted.live().contains(edited.0));
-    let names = adopted.doc_names().unwrap();
+    let names = adopted.doc_names(&|| false).unwrap().unwrap();
     assert_eq!(names.names(gained.0).len(), 2);
     assert_eq!(names.names(lost.0).len(), 1);
     assert_eq!(names.names(shared.0).len(), 1);
@@ -234,7 +250,15 @@ fn adopted_derived_sets_match_a_fresh_build_after_document_and_link_changes() {
     tree.refresh(&engine);
     let second = engine.pin();
     assert_adopted_and_fresh(&second);
-    assert_eq!(second.doc_names().unwrap().names(gained.0).len(), 1);
+    assert_eq!(
+        second
+            .doc_names(&|| false)
+            .unwrap()
+            .unwrap()
+            .names(gained.0)
+            .len(),
+        1
+    );
 }
 
 /// An inode that had no document and gains one under a name the overlay
@@ -270,7 +294,14 @@ fn a_kept_name_gaining_a_document_leaves_doc_names_to_the_full_build() {
     );
     assert_eq!(next.live(), &live_documents(next.catalog()));
     assert!(next.live().contains(doc.0));
-    assert_eq!(next.doc_names().unwrap().names(doc.0).len(), 1);
+    assert_eq!(
+        next.doc_names(&|| false)
+            .unwrap()
+            .unwrap()
+            .names(doc.0)
+            .len(),
+        1
+    );
 }
 
 /// Distinct inodes with identical content share one document, so renaming
@@ -292,7 +323,15 @@ fn renaming_one_of_many_identical_files_leaves_doc_names_to_the_full_build() {
     let previous = engine.pin();
     warm(&previous);
     let shared = document_named(previous.catalog(), b"0.txt");
-    assert_eq!(previous.doc_names().unwrap().names(shared.0).len(), 300);
+    assert_eq!(
+        previous
+            .doc_names(&|| false)
+            .unwrap()
+            .unwrap()
+            .names(shared.0)
+            .len(),
+        300
+    );
 
     fs::rename(
         tree.0.join("root/d0/0.txt"),
@@ -313,7 +352,7 @@ fn renaming_one_of_many_identical_files_leaves_doc_names_to_the_full_build() {
     );
     assert_eq!(next.live(), &live_documents(next.catalog()));
     let fresh = DocNames::new(next.catalog()).unwrap();
-    let built = next.doc_names().unwrap();
+    let built = next.doc_names(&|| false).unwrap().unwrap();
     for doc in 0..next.catalog().next_doc().0 {
         assert_eq!(built.names(doc), fresh.names(doc), "document {doc}");
     }
@@ -418,7 +457,7 @@ fn assert_adopted_and_fresh(session: &QuerySession) {
     assert!(session.derived.docs.get().is_some(), "DocNames not adopted");
     assert_eq!(session.live(), &live_documents(session.catalog()));
     let fresh = DocNames::new(session.catalog()).unwrap();
-    let adopted = session.doc_names().unwrap();
+    let adopted = session.doc_names(&|| false).unwrap().unwrap();
     for doc in 0..session.catalog().next_doc().0 {
         assert_eq!(adopted.names(doc), fresh.names(doc), "document {doc}");
     }
@@ -446,7 +485,11 @@ fn document_named(catalog: &Catalog, name: &[u8]) -> ferret_catalog::DocId {
 /// its scan, and leaves the view's cache empty for the next query.
 #[test]
 fn cancelling_partway_through_a_derived_build_leaves_the_cache_empty() {
-    const FILES: usize = 4 * DocSet::CHECK_EVERY;
+    const FILES: usize = 4 * if Catalog::CHECK_EVERY > DocSet::CHECK_EVERY {
+        Catalog::CHECK_EVERY
+    } else {
+        DocSet::CHECK_EVERY
+    };
     let tree = Tree::with_files(FILES);
     let engine = tree.engine();
     let cold = engine.pin();
@@ -459,7 +502,7 @@ fn cancelling_partway_through_a_derived_build_leaves_the_cache_empty() {
         asks.set(asks.get() + 1);
         asks.get() == 4
     };
-    assert!(cold.doc_names_until(fourth).unwrap().is_none());
+    assert!(cold.doc_names(&fourth).unwrap().is_none());
     assert_eq!(asks.get(), 4, "DocNames did not stop at the flag");
     assert!(
         cold.derived.docs.get().is_none(),
@@ -472,7 +515,7 @@ fn cancelling_partway_through_a_derived_build_leaves_the_cache_empty() {
         asks.set(asks.get() + 1);
         asks.get() == 3
     };
-    assert!(cold.live_until(third).is_none());
+    assert!(cold.live_until(&third).is_none());
     assert_eq!(asks.get(), 3, "the live build did not stop at the flag");
     assert!(
         cold.derived.live.get().is_none(),
@@ -504,8 +547,8 @@ fn from_ask(asks: &Cell<usize>, n: usize) -> impl Fn() -> bool + '_ {
 /// log at their 5% dead trigger, so they are raised: the fixture stands for
 /// a large catalog below that trigger, where 5% of ten million documents is
 /// half a million dead rows still in the base.
-fn mostly_deleted() -> (Tree, Engine) {
-    let tree = Tree::with_files(4 * DocSet::CHECK_EVERY);
+fn mostly_deleted(check_every: usize) -> (Tree, Engine) {
+    let tree = Tree::with_files(4 * check_every);
     let mut writer = ferret_catalog::WriterSession::open(&tree.0.join("index")).unwrap();
     writer.set_compaction_limits(ferret_catalog::CompactionLimits {
         log_bytes: u64::MAX,
@@ -532,16 +575,16 @@ fn mostly_deleted() -> (Tree, Engine) {
 /// scan of dead base rows, and the sixth inside the overlay's deletions.
 #[test]
 fn the_live_build_stops_among_deleted_rows() {
-    let (_tree, engine) = mostly_deleted();
+    let (_tree, engine) = mostly_deleted(Catalog::CHECK_EVERY);
     let cold = engine.pin();
     let asks = Cell::new(0);
-    assert!(cold.live_until(from_ask(&asks, 2)).is_none());
+    assert!(cold.live_until(&from_ask(&asks, 2)).is_none());
     assert_eq!(asks.get(), 2, "the live build did not stop at the flag");
     assert!(cold.derived.live.get().is_none());
     // Entry and four asks cover the 16,384 base rows; the sixth comes
     // inside the overlay's 16,284 deletions.
     asks.set(0);
-    assert!(cold.live_until(from_ask(&asks, 6)).is_none());
+    assert!(cold.live_until(&from_ask(&asks, 6)).is_none());
     assert_eq!(asks.get(), 6, "the overlay scan did not stop at the flag");
     assert!(cold.derived.live.get().is_none());
     assert_eq!(cold.live().len(), 100);
@@ -551,7 +594,7 @@ fn the_live_build_stops_among_deleted_rows() {
 /// it asks too: the flag set at its second ask stops it there.
 #[test]
 fn doc_names_stop_in_the_prefix_pass_over_a_sparse_bound() {
-    let (_tree, engine) = mostly_deleted();
+    let (_tree, engine) = mostly_deleted(DocSet::CHECK_EVERY);
     let cold = engine.pin();
     assert!(cold.catalog().next_doc().0 as usize >= 4 * DocSet::CHECK_EVERY);
     // Entry, after loading, and each name pass's asks, then the prefix
@@ -559,11 +602,7 @@ fn doc_names_stop_in_the_prefix_pass_over_a_sparse_bound() {
     let names = cold.catalog().name_reader().runs_from(NameId(0)).count();
     let prefix = 2 + names / DocSet::CHECK_EVERY + 2;
     let asks = Cell::new(0);
-    assert!(
-        cold.doc_names_until(from_ask(&asks, prefix))
-            .unwrap()
-            .is_none()
-    );
+    assert!(cold.doc_names(&from_ask(&asks, prefix)).unwrap().is_none());
     assert_eq!(asks.get(), prefix, "DocNames did not stop at the flag");
     assert!(cold.derived.docs.get().is_none());
 }

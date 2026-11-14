@@ -1122,7 +1122,7 @@ fn host_cancellation_stops_search_before_the_next_candidate_is_evaluated() {
             .search(
                 &query,
                 &ferret::engine::SearchOptions {
-                    cancelled: Some(&cancelled),
+                    stopped: Some(&|| cancelled.load(Ordering::Acquire)),
                     ..Default::default()
                 },
                 |_| {

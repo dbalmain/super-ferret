@@ -190,6 +190,7 @@ fn search_session(
         encoded: Vec::with_capacity(256),
         framed: Vec::with_capacity(320),
     };
+    let stopped = || destination.cancelled();
     let result = if request.limit == Some(0) {
         Ok(ferret_query::Stats::default())
     } else {
@@ -203,7 +204,9 @@ fn search_session(
             &crate::engine::SearchOptions {
                 uncovered_limit: bound,
                 threads: Some(workers),
-                cancelled: destination.cancellation(),
+                stopped: destination
+                    .cancellation()
+                    .map(|_| &stopped as &(dyn Fn() -> bool + Sync)),
                 ..Default::default()
             },
             |row: &Row<'_>| {

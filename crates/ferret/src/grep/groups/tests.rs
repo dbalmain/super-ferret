@@ -50,7 +50,7 @@ fn host<W: Write>(plan: &Plan, writer: W) -> Host<'_, W> {
         sent_output: false,
         json_stats: json::Stats::default(),
         errors: false,
-        cancelled: None,
+        stopped: &|| false,
     }
 }
 
@@ -827,7 +827,7 @@ fn quiet_hit_cancels_an_earlier_in_progress_reader() {
             sent_output: false,
             json_stats: json::Stats::default(),
             errors: false,
-            cancelled: Some(&flag),
+            stopped: &|| flag.load(Ordering::Acquire),
         };
         let mut jobs = [
             Job::Checked("slow".into(), NameId(0), 0),
@@ -1014,7 +1014,7 @@ fn quiet_hit_stops_a_producer_filtering_catalog_entries() {
         sent_output: false,
         json_stats: json::Stats::default(),
         errors: false,
-        cancelled: Some(&flag),
+        stopped: &|| flag.load(Ordering::Acquire),
     };
     run(
         &mut host,
@@ -1138,7 +1138,7 @@ fn check_quiet_listing(opaque: bool) {
         sent_output: false,
         json_stats: json::Stats::default(),
         errors: false,
-        cancelled: Some(&flag),
+        stopped: &|| flag.load(Ordering::Acquire),
     };
     run(
         &mut host,

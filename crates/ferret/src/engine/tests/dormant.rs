@@ -35,7 +35,7 @@ fn wait(receiver: &Receiver<()>) {
 fn while_merging(
     engine: &Engine,
     all: bool,
-    cancelled: &AtomicBool,
+    stopped: &(dyn Fn() -> bool + Sync),
     body: impl FnOnce(),
 ) -> Result<Option<Merged>, Error> {
     let (reached, held) = barrier();
@@ -50,10 +50,9 @@ fn while_merging(
                 }
                 Ok(())
             };
-            let stopped = || cancelled.load(Ordering::Acquire);
             let budget = Budget {
                 pace: &pace,
-                stopped: &stopped,
+                stopped,
                 ..Budget::unbounded()
             };
             if all {
@@ -192,7 +191,7 @@ fn revocation_wins_and_a_return_during_streaming_allocates_above_the_frontier() 
         let old = id(&engine, 0);
         let next = engine.pin().catalog().next_doc().0;
         remove(&tree, &engine, 0..4);
-        let merged = while_merging(&engine, all, &AtomicBool::new(false), || {
+        let merged = while_merging(&engine, all, &|| false, || {
             assert!(
                 engine
                     .pin()
@@ -238,7 +237,7 @@ fn live_at_pin_death_revival_death_can_refresh_during_streaming() {
     let (tree, engine) = covered(10);
     let old = id(&engine, 0);
     remove(&tree, &engine, 1..5);
-    let merged = while_merging(&engine, false, &AtomicBool::new(false), || {
+    let merged = while_merging(&engine, false, &|| false, || {
         remove(&tree, &engine, 0..1);
         restore(&tree, &engine, 0);
         assert_eq!(id(&engine, 0), old);
@@ -270,7 +269,7 @@ fn dead_fraction_retry_is_rechecked_after_eight_seven_eight_live_churn() {
     // Park a merge while it pinned 2 live, then kill 2. Its death permission
     // survives cancellation, since it was live in that merge's filter pin.
     restore(&tree, &engine, 2);
-    let result = while_merging(&engine, true, &cancelled, || {
+    let result = while_merging(&engine, true, &|| cancelled.load(Ordering::Acquire), || {
         remove(&tree, &engine, 2..3);
         cancelled.store(true, Ordering::Release);
     });
@@ -348,7 +347,7 @@ fn unreadable_deaths_never_revive_before_or_after_global_marker_pruning() {
                     .contains(&old)
             );
         } else {
-            while_merging(&engine, false, &AtomicBool::new(false), || {
+            while_merging(&engine, false, &|| false, || {
                 remove(&tree, &engine, 0..1);
                 assert!(
                     engine
@@ -468,7 +467,7 @@ fn size_tier_merge_uses_current_liveness_and_revokes_its_exact_ranges() {
     );
     let old = id(&engine, 0);
     remove(&tree, &engine, 0..1);
-    let merged = while_merging(&engine, false, &AtomicBool::new(false), || {
+    let merged = while_merging(&engine, false, &|| false, || {
         restore(&tree, &engine, 0);
         assert_ne!(id(&engine, 0), old);
     })
@@ -484,9 +483,14 @@ fn cancellation_after_revocation_loses_only_cache_opportunities() {
     let old = id(&engine, 0);
     remove(&tree, &engine, 0..4);
     let cancelled = AtomicBool::new(false);
-    let result = while_merging(&engine, false, &cancelled, || {
-        cancelled.store(true, Ordering::Release);
-    });
+    let result = while_merging(
+        &engine,
+        false,
+        &|| cancelled.load(Ordering::Acquire),
+        || {
+            cancelled.store(true, Ordering::Release);
+        },
+    );
     assert!(matches!(
         result,
         Err(Error::Content(ferret_index::Error::Cancelled))
@@ -510,7 +514,7 @@ fn reset_waits_for_streaming_then_durably_clears_new_permissions() {
     let (reset_done, completed) = barrier();
     std::thread::scope(|scope| {
         let reset = Mutex::new(None);
-        while_merging(&engine, false, &AtomicBool::new(false), || {
+        while_merging(&engine, false, &|| false, || {
             remove(&tree, &engine, 0..1);
             assert!(
                 engine
