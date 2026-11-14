@@ -472,7 +472,7 @@ bits to the traversed section and `build::write_dirs` has no such code.
 **That difference is known and worked around** (checked 2026-11-14).
 `ferret-crawl/src/coverage/replay.rs:231` says "The legacy full builder
 cannot express an independently suppressed old directory. Refuse that rare
-protected case", and returns `None`, which sends the crawl down a fallback.
+protected case", and returns `None`, aborting an already-fallback rewalk.
 A batch carries one `traversed` flag; the format has two bit planes. So the
 two serializers differ in what they can express, and a caller pays for it.
 One writer removes the refusal as well as the duplicate.
@@ -483,6 +483,13 @@ tables and the documents; `build::Plan` and `compact::Plan` implement it.
 Estimate: 300 to 400 lines removed. The D40 memory rule (bounded buffers,
 batches freed as sections finish) must survive; `build` frees structures
 between sections and the trait must let it.
+
+**Done (2026-11-15).** `checkpoint` now sizes and writes ordered rows from
+both plans, with bounded buffers and releases as sections finish. The byte
+contract exposed a different DirName frame; build's existing layout is
+canonical, with no format change. Batches carry both bit planes, so retained
+independent suppression survives full rewalks and kept roots. Tests cover
+byte equality and the real crawl replay path.
 
 ### 15. Catalog packing under the D143 rule
 
