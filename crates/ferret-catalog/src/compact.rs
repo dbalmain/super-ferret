@@ -192,6 +192,9 @@ impl Source for Plan<'_> {
             .iter()
             .map(|&(old, path)| (self.remap[old.0 as usize], path))
     }
+    // `links`, `work_trees` and `documents` skip a missing row only because
+    // `Plan::validate` has already rejected one on this same pinned view;
+    // without it a symlink would be published as a plain file.
     fn links(&self) -> impl Iterator<Item = (u32, &[u8])> {
         self.order
             .iter()
