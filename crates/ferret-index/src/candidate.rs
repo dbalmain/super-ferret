@@ -1,4 +1,4 @@
-//! The candidate seam (docs/S2.md § The candidate seam; D6): how a query
+//! The candidate seam (D6): how a query
 //! asks the index for documents without seeing any structure's format.
 //!
 //! An [`Atom`] is a byte string at the index level. A [`Source`] is one
@@ -8,9 +8,8 @@
 //! bitmaps every query needs, live and uncovered, and the arms that apply
 //! them.
 //!
-//! A new structure (S3's trigram postings, per-document filters) is a
-//! `Source` variant, a `Candidates` variant and their arms; the planner
-//! does not change.
+//! A new structure is a `Source` variant, a `Candidates` variant and their
+//! arms; the planner does not change.
 
 use crate::cursor::{Certainty, Cursor, Or, Probe};
 use crate::live::DocSet;
@@ -24,7 +23,7 @@ use crate::store::View;
 pub enum Atom<'q> {
     /// One ferret-text token, normalised and capped (`ferret_text::cap`).
     Term(&'q [u8]),
-    /// Three raw bytes. No S2 source answers it; S3's do.
+    /// Three raw bytes, answered by trigram postings.
     Trigram([u8; 3]),
 }
 
@@ -43,7 +42,7 @@ pub struct Estimate {
 /// One structure of a pinned index view.
 #[derive(Clone, Copy, Debug)]
 pub enum Source<'v> {
-    /// S2: term postings over one manifest's segments.
+    /// Term postings over one manifest's segments.
     Postings(&'v View),
     /// ASCII-folded raw-byte trigram postings over the paired files.
     Trigrams(&'v View),
@@ -159,8 +158,7 @@ impl Candidates {
 }
 
 /// One query's view of the index: a pinned [`View`], if there is one, and
-/// the live set of the catalog view pinned with it (docs/S2.md § Liveness,
-/// coverage and the cursor tree a query sees). With no view every live
+/// the live set of the catalog view pinned with it. With no view every live
 /// document is uncovered, so a query without an index is the same query
 /// with nothing covered.
 pub struct Pinned<'a> {
@@ -197,7 +195,7 @@ impl<'a> Pinned<'a> {
         })
     }
 
-    /// Every structure the view holds; S2 has one, and no view has none.
+    /// Every structure the view holds; without a view there are no sources.
     pub fn sources(&self) -> impl Iterator<Item = Source<'a>> + use<'a> {
         self.view
             .into_iter()

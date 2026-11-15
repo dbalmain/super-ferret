@@ -1,8 +1,8 @@
 //! [`Term`]: one term's postings across a view's segments, read and owned,
-//! and its [`Cursor`]. Segments cover disjoint, ascending DocId ranges
-//! (docs/S2.md § Segments are disjoint DocId ranges), so a term's documents
-//! across them are a concatenation in segment order, never a merge, and
-//! `next_geq` skips a whole segment whose range ends below its target.
+//! and its [`Cursor`]. Segments cover disjoint, ascending DocId ranges, so a
+//! term's documents across them are a concatenation in segment order, never a
+//! merge, and `next_geq` skips a whole segment whose range ends below its
+//! target.
 //!
 //! Every segment's dictionary block and list are read when the term is
 //! (D64 A: one positional read each), so the cursor does no I/O and cannot

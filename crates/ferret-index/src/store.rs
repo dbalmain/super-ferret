@@ -1,8 +1,7 @@
 //! [`IndexWriter`]: the index's own directory of segments under a
 //! [`Manifest`], kept in step with the catalog by [`IndexWriter::follow`]
 //! and compacted by [`IndexWriter::merge_selected`] or bounded explicit-build
-//! waves via [`IndexWriter::merge_selected_batch`] (docs/S2.md § Manifest
-//! and commit, § The content flow, § What S5 needs). [`View`] is one
+//! waves via [`IndexWriter::merge_selected_batch`]. [`View`] is one
 //! published manifest with its segments open, which a query pins beside a
 //! catalog view.
 //!
@@ -288,8 +287,7 @@ impl From<WriteError> for Error {
 }
 
 /// Keeps one index directory. The caller must hold the catalog's writer lock
-/// for as long as this lives (docs/S2.md § Manifest and commit): the index
-/// has one writer, the catalog's.
+/// for as long as this lives: the index has one writer, the catalog's.
 #[derive(Debug)]
 pub struct IndexWriter {
     dir: PathBuf,

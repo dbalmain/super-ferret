@@ -1,5 +1,5 @@
 //! [`Cursor`] and [`Probe`]: ascending DocIds, each with a [`Certainty`],
-//! and the AND / OR / NOT algebra over them (docs/S2.md § The Rust shape).
+//! and the AND / OR / NOT algebra over them.
 //!
 //! The composite arms combine certainties under Kleene's three-valued
 //! logic, with `Maybe < Yes` and absence as No:
@@ -34,7 +34,7 @@ pub enum Certainty {
 }
 
 /// An `Or` wider than this many children is materialised into bitmaps
-/// (S2.md § Planning order; a starting point for M4b's measurement).
+/// to bound the cost of merging a wide disjunction.
 pub const OR_WIDTH: usize = 64;
 
 /// An `Or` whose children's summed cost exceeds `bound / OR_DENSITY` is
@@ -420,7 +420,6 @@ impl<'a> Or<'a> {
 pub enum Probe<'a> {
     /// A cursor, probed by `next_geq`.
     Cursor(Cursor<'a>),
-    // S3: DocFilter(docfilter::Probe<'a>),
 }
 
 impl Probe<'_> {

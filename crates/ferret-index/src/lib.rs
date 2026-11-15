@@ -8,17 +8,16 @@
 //! planner sees these structures only through the candidate-source interface,
 //! never their formats.
 //!
-//! S2 M2 adds the first structure, one immutable [`segment`] of term
-//! postings over a contiguous DocId range (docs/S2.md § Postings layout on
-//! intpack). A DocId here is a plain `u32`, the catalog's `DocId.0`.
+//! An immutable [`segment`] holds term postings over a contiguous DocId range.
+//! A DocId here is a plain `u32`, the catalog's `DocId.0`.
 
 //!
-//! S2 M3 makes segments an index that follows the catalog: [`store`]'s
+//! Segments form an index that follows the catalog: [`store`]'s
 //! [`IndexWriter`] appends segments by DocId range under a [`manifest`],
 //! with liveness supplied by the host as a [`live::DocSet`], and merges
 //! adjacent segments by size level.
 //!
-//! S2 M4a adds the read side: [`candidate`]'s seam ([`Atom`], [`Source`],
+//! The read side comprises [`candidate`]'s seam ([`Atom`], [`Source`],
 //! [`Candidates`], [`Pinned`]), [`postings`]' term cursor across segments,
 //! and [`cursor`]'s certainty algebra.
 

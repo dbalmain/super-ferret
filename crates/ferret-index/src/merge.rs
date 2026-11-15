@@ -1,6 +1,5 @@
 //! Merging: which adjacent segments to merge ([`choose`]), and the streaming
-//! merge itself ([`stream`]) (docs/S2.md § Segments are disjoint DocId
-//! ranges).
+//! merge itself ([`stream`]).
 //!
 //! Ranges are disjoint and ascending, so a merge is concatenation plus purge:
 //! each term's lists are decoded input by input, in range order, filtered by
@@ -16,15 +15,10 @@
 //! largest level remaining; a group of [`MERGE_FACTOR`] or more merges its
 //! first ten, the group with the lowest top level first. Failing that, the
 //! segment with the largest dead fraction above [`DEAD_FRACTION`] is
-//! rewritten alone. Levels go by whole-file bytes, not postings bytes as
-//! S2.md first said: the dictionary is 87% of a segment (M2), so postings
-//! bytes would misjudge both what a merge costs and what it saves.
-//!
-//! A first draft used whole decades (`floor(level)`) and required ten
-//! adjacent segments of one decade. M3's measurement showed why Lucene uses
-//! a span instead: a first build's 49 segments of about 10 MB straddled the
-//! 10 MiB boundary, so no run of ten shared a decade and steady state kept
-//! 31 segments.
+//! rewritten alone. Levels use whole-file bytes because the dictionary can
+//! dominate segment size; postings bytes would misjudge merge costs and
+//! savings. A span groups similarly sized segments across decade boundaries,
+//! where requiring a whole decade can leave too few adjacent segments to merge.
 
 use std::ops::Range;
 

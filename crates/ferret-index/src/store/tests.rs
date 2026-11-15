@@ -394,7 +394,7 @@ fn an_index_built_before_t1_is_rebuilt() {
     follow_all(&mut writer, &catalog, &corpus, &budget(100)).unwrap();
     drop(writer);
 
-    // Every index written before T1 records the bare tokenizer's version.
+    // A different term version forces the index to rebuild.
     let mut manifest = Manifest::read(&dir.0).unwrap().unwrap();
     assert_eq!(manifest.tokenizer_version, TERM_VERSION);
     assert_ne!(TERM_VERSION, ferret_text::TOKENIZER_VERSION);

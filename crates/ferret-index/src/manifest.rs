@@ -1,7 +1,7 @@
 //! The index manifest: which segments make up the index, how far it has
-//! covered the catalog, and which documents it could not read (docs/S2.md §
-//! Manifest and commit, § Coverage). Replaced whole by write, fsync, rename
-//! and directory fsync, as the catalog replaces `current`.
+//! covered the catalog, and which documents it could not read. It is replaced
+//! whole by write, fsync, rename and directory fsync, as the catalog replaces
+//! `current`.
 //!
 //! ```text
 //! head        magic "ferretix", format version u32, tokenizer version u32,
@@ -18,9 +18,9 @@
 //! ```
 //!
 //! The head's tokenizer version is [`ferret_text::TERM_VERSION`], what the
-//! term segments hold (the tokenizer less T1's blobs), which each term segment
-//! head records too. A manifest recording another value, such as 1 from an
-//! index built before T1, is discarded and rebuilt through coverage.
+//! term segments hold (the tokenizer less base64-like blobs), which each term
+//! segment head records too. A manifest recording another value is discarded
+//! and rebuilt through coverage.
 //!
 //! **Frontier.** Every DocId below `frontier` has been dealt with by some
 //! follow pass: it was dead when the pass reached it, or the pass tokenized
@@ -28,8 +28,8 @@
 //! may drop a wholly unreadable range; retry then inserts a segment in that
 //! gap, otherwise it replaces the owning segment. So the live documents the
 //! index has not covered are exactly the live ones at or above the frontier,
-//! plus the unreadable set. This is S2.md's "outside every segment range" made
-//! cheap: follow only ever appends above the frontier.
+//! plus the unreadable set. This is cheap because follow only ever appends
+//! above the frontier.
 //!
 //! **High water** is the largest catalog `next_doc` any pass was based on.
 //! An index whose high water exceeds the catalog's `next_doc` was built
@@ -80,7 +80,7 @@ pub struct SegmentEntry {
 }
 
 impl SegmentEntry {
-    /// `seg-<first>-<last>-<number>.seg` (docs/S2.md § Segment file).
+    /// `seg-<first>-<last>-<number>.seg`.
     pub fn file_name(&self) -> String {
         format!("seg-{}-{}-{}.seg", self.first, self.last, self.number)
     }

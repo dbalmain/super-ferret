@@ -45,8 +45,8 @@ enum Expr {
     Not(Box<Expr>),
     /// The phrase rule: whatever the child says, at best Maybe.
     Maybe(Box<Expr>),
-    /// A driver and a probed leaf, as the live filter and S3's
-    /// per-document filters are applied: an And whose leaf never drives.
+    /// A driver and a probed leaf, as in the live filter: an And whose
+    /// leaf never drives.
     Filter(Box<Expr>, usize),
 }
 

@@ -1,7 +1,6 @@
 //! [`DocSet`]: a set of DocIds below a bound, as a bitset. The host builds
-//! the live set of one published catalog view with it (docs/S2.md §
-//! Liveness), and the index reads liveness from it rather than keeping
-//! tombstones of its own (DESIGN § The catalog).
+//! the live set of one published catalog view with it. The index reads that
+//! liveness rather than keeping tombstones of its own (DESIGN § The catalog).
 
 /// DocIds in `[0, bound)`, one bit each: 1.0 MB at 8M documents.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

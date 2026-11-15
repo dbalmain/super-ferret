@@ -1,7 +1,7 @@
 //! One immutable segment: a front-coded term dictionary and doc-id postings
-//! over a contiguous DocId range `[first, last]` (docs/S2.md § Segment
-//! file). [`Writer`] takes terms in order; [`Inverter`] builds them from
-//! `(DocId, token)` input; [`Segment`] reads one back.
+//! over a contiguous DocId range `[first, last]`. [`Writer`] takes terms in
+//! order; [`Inverter`] builds them from `(DocId, token)` input; [`Segment`]
+//! reads one back.
 //!
 //! ```text
 //! head      fixed fields                                            64 B
