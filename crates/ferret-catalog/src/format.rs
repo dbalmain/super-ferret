@@ -131,8 +131,8 @@ use layout::count_nuls;
 pub(crate) use layout::{Layout, Placed, View, decode_table, u32_at, u64_at};
 
 pub(crate) const MAGIC: [u8; 8] = *b"FERRETCT";
-/// The checkpoint format version, including revealed names and dormant
-/// document permissions. Readers reject incompatible layouts.
+/// The checkpoint format version. Readers also accept version 5, which lacks
+/// dormant permissions; other versions require reindexing.
 pub(crate) const VERSION: u32 = 6;
 /// "No id" in the builder's plan, and in the `u32` ids of fixed-width rows.
 pub(crate) const NONE: u32 = u32::MAX;

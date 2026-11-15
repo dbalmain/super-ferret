@@ -669,7 +669,8 @@ fn observe_kept(
 
 fn fingerprint(options: &IndexOptions) -> ferret_catalog::Hash {
     let mut hash = blake3::Hasher::new();
-    // The version distinguishes the policy inputs used by this fingerprint.
+    // Bump this tag when policy inputs change, so older fingerprints cannot
+    // match a different input set (D126).
     hash.update(b"ferret-policy-v2\0");
     hash.update(&options.config.size_cap.to_le_bytes());
     hash.update(&[u8::from(options.global.is_some())]);

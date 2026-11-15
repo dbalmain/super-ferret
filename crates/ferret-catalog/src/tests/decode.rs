@@ -643,7 +643,7 @@ fn a_name_that_makes_a_directory_its_own_descendant_is_rejected() {
     // One name: its child's block is width 0, so the value is the base.
     set_block_base(&mut bytes, Column::NameChild, 0, 0);
     std::fs::write(&path, resigned(bytes.clone())).unwrap();
-    // Reject the cyclic directory graph before retention can walk it.
+    // Reject the cyclic directory graph before retention can loop on it.
     assert!(matches!(
         Transaction::begin(&scratch.path, SNIFFER),
         Err(BeginError::Previous(OpenError::Decode(

@@ -1,4 +1,4 @@
-//! Shared M3/M4 semantic comparison with a materialised checkpoint.
+//! Shared semantic comparison with a materialised checkpoint.
 use ferret_catalog::{Catalog, Hash, Kind, NameId, Stat, Target};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

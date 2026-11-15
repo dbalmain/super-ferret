@@ -6,6 +6,8 @@
 //! file, and `oracle` asks `git check-ignore` the
 //! same question, so no expected value rests on a reading of the manual alone.
 //! `differential` keeps the seeded random comparison with git.
+//! Write rows independently and check them against git; never copy cases from
+//! `ignore`'s or `globset`'s tests (D16).
 
 #![cfg(unix)]
 

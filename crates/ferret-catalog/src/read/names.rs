@@ -257,8 +257,9 @@ impl Catalog {
             .map(|name| NameId(name as u32))
     }
 
-    /// Whether search should suppress this ancestor of a re-included entry
-    /// for compatibility. Find sees an ordinary directory inode. Needs
+    /// Whether search hides this directory: the walk entered it to reach a
+    /// re-included entry beneath it, and hiding it preserves search result
+    /// counts (D29). Find sees an ordinary directory inode. Needs
     /// [`Section::Traversed`].
     pub fn is_traversed(&self, dir: InoId) -> bool {
         if let Some(Record::DirPut { flags, .. }) = self.ns_record(overlay::DIR, dir.0) {
