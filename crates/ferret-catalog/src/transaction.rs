@@ -390,7 +390,7 @@ impl Transaction {
     }
 
     /// Sets the fingerprint of global rule bytes and eligibility configuration.
-    /// M1 callers without a policy producer use the zero (unknown) fingerprint.
+    /// Callers without a policy producer use the zero (unknown) fingerprint.
     pub fn set_policy(&mut self, fingerprint: Hash) {
         self.policy = fingerprint;
     }
@@ -429,8 +429,7 @@ impl Transaction {
     /// Publishes a fresh id epoch containing only the unchanged current roots.
     /// The logical sequence stays unchanged (D52). This deliberately accepts
     /// only roots copied with `keep`, with unchanged policy/sniffer and no
-    /// fresh batches; it is the correctness backstop, not M7's streaming
-    /// compactor.
+    /// fresh batches; it is the correctness backstop for unchanged roots.
     pub fn checkpoint(mut self) -> Result<Catalog, CommitError> {
         let Some(old) = &self.previous else {
             return Err(CommitError::Encode(DecodeError::Corrupt(

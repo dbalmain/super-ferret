@@ -1,5 +1,4 @@
-//! Merges batches into one generation and streams it out (D29, D30, D31, D36,
-//! D40).
+//! Merges batches into one generation and streams it out.
 //!
 //! Numbering is deterministic whatever order the workers ran in:
 //!
@@ -13,7 +12,7 @@
 //!    in name order, one row per `(dev, ino)` (D31 C). A directory is one row
 //!    per name.
 //! 4. New `DocId`s are assigned in inode order, which is breadth-first path
-//!    order: the locality D4 wanted from a first crawl.
+//!    order, preserving locality among nearby paths.
 //!
 //! A `(dev, ino)` seen fresh supersedes a carried observation of it (D34).
 //! Two fresh observations that disagree make the inode a content fault: one

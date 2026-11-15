@@ -1,4 +1,4 @@
-//! Checkpoint publication uses the production compactor and M2 I/O seam.
+//! Checkpoint publication uses the production compactor and I/O seam.
 use super::{SNIFFER, Scratch, at, commit, dir_stat, file_stat, hash, reopen, snapshot};
 use crate::publication::{FAIL, Point};
 use crate::{Content, Handle, WriterSession};

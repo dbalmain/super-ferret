@@ -185,8 +185,8 @@ fn a_corrupt_previous_generation_stops_the_writer() {
     ));
 }
 
-/// A catalog written by ferret at format version 1 (main at `ccd1dab`,
-/// indexing a two-file tree): the last format before S1a's packed columns.
+/// A format-version-1 catalog with a two-file tree, used to check that an
+/// incompatible layout is rejected.
 const V1_CATALOG: &[u8] = include_bytes!("v1.catalog");
 
 #[test]

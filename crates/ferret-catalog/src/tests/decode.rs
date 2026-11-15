@@ -1122,7 +1122,7 @@ fn the_previous_packed_format_requires_reindexing() {
 }
 
 /// Reserved name tags are accepted only for the seven live file types. The
-/// future tombstone is reserved, but has no published read semantics yet.
+/// tombstone tag is reserved and has no published read semantics.
 #[test]
 fn ignored_tags_and_special_rows_validate_before_access() {
     use crate::{Kind, Target};

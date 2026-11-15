@@ -1,4 +1,5 @@
-//! D60 permissions through real transactions, log replay and checkpoint writes.
+//! Dormant document permissions through transactions, log replay and
+//! checkpoints.
 use super::{SNIFFER, Scratch, commit, dir_stat, file_stat, hash, reopen};
 use crate::log::{ChangeSet, Record};
 use crate::{Catalog, Content, ContentState, Coverage, DocId, InoId, Kind, WriterSession};
@@ -490,8 +491,8 @@ fn a_dormant_row_duplicating_a_retained_hash_is_refused() {
     assert_eq!(disk.doc_hash(DocId(1)), Some(hash(0)));
 }
 
-/// D60 fix round 2: a retained checkpoint formerly left its hash ordinal cold,
-/// moving the whole-cache sort into the first one-document transaction.
+/// A retained checkpoint must warm its hash ordinal before a one-document
+/// transaction, so the first transaction does not sort the whole cache.
 #[test]
 fn session_boundaries_warm_dormant_lookup_before_a_single_row_transaction() {
     use crate::dormant::State;

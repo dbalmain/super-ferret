@@ -1,5 +1,5 @@
 //! Durable transactions and a pinned, lazily checked published prefix.
-//! This is framing and replacement records; applying them is the M3 overlay.
+//! Frames replacement records; the overlay applies them.
 mod records;
 mod writer;
 pub use records::Record;
@@ -38,7 +38,7 @@ pub enum Family {
 const FAMILIES: [Family; 4] = [Family::Namespace, Family::Inodes, Family::Aux, Family::Docs];
 
 /// A producer's final row replacements and resulting allocation/live counts.
-/// Graph and liveness consistency belongs to the M3 producer/overlay.
+/// The producer and overlay are responsible for graph and liveness consistency.
 #[derive(Clone, Debug)]
 pub struct ChangeSet {
     pub records: Vec<Record>,

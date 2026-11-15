@@ -131,11 +131,8 @@ use layout::count_nuls;
 pub(crate) use layout::{Layout, Placed, View, decode_table, u32_at, u64_at};
 
 pub(crate) const MAGIC: [u8; 8] = *b"FERRETCT";
-/// 1: fixed-width rows (S1). 2: bit-packed columns (S1a).
-/// 3: ignored type tags, collapsed opaque directories and visible specials.
-/// 4: checked checkpoint, incarnation, allocation counters and writer sections.
-/// 5: the revealed-names section and the log's `NamePut` flags (D127).
-/// 6: dormant document permissions and checked log transitions (D60 A′).
+/// The checkpoint format version, including revealed names and dormant
+/// document permissions. Readers reject incompatible layouts.
 pub(crate) const VERSION: u32 = 6;
 /// "No id" in the builder's plan, and in the `u32` ids of fixed-width rows.
 pub(crate) const NONE: u32 = u32::MAX;

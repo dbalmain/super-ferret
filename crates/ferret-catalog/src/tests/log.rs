@@ -353,7 +353,7 @@ fn pinned_log_payloads_and_snapshot_sections_survive_unlink() {
     let (g, c) = publish(&s);
     let pinned = Published::open(&s.path).unwrap().unwrap();
     // Retirement unlinks paths, never bytes. Exercise both still-unloaded
-    // descriptors after unlink; there is no overlay compactor until M7.
+    // descriptors after unlink.
     fs::remove_file(log_path(&s)).unwrap();
     fs::remove_file(s.path.join("snapshot.0")).unwrap();
     pinned.log().load_all().unwrap();

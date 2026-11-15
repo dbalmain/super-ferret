@@ -159,8 +159,8 @@ impl WriterSession {
     pub fn admit_full_rewalk(&self) -> Result<(), Error> {
         self.writer.admit_bulk(crate::bulk::Kind::FullRewalk)
     }
-    /// Changes host-selected checkpoint budgets. The defaults are S1+'s
-    /// published limits; larger limits are useful for measuring replay costs.
+    /// Changes host-selected checkpoint budgets; larger limits are useful for
+    /// measuring replay costs.
     pub fn set_compaction_limits(&mut self, limits: crate::CompactionLimits) {
         self.limits = limits;
     }
