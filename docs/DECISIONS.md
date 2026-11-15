@@ -8791,3 +8791,15 @@ the meantime, since A's code is a subset of B's.
 **Fact that would change it:** a real index where the filter is well
 above D66's 60%, or where follow time is the bottleneck (it would add
 ~10 ns/byte to a crawl that is otherwise I/O-bound).
+
+### D150 measurement (2026-11-16, M2 stored)
+
+Stored on a fresh copy of msa2's live index: 12,569,588 pair-file bytes
+for 13,694 documents, 38.7% of the 32,466,665-byte content index (filters
+12,078,183 B plus 4.1% headers, offsets and checksums). Retained entries
+add about 4.4%. A one-reader follow of the whole corpus took 6.69 s with
+filters against 4.17 s without (+2.52 s, +60%, 10.4 ns/byte), almost all
+of it building filters rather than writing the third file. That is the
+daemon's shape; `ferret index` spreads the cost over its workers, and a
+steady-state follow pays it only on changed bytes. The recommendation
+stays A; the +60% on a full one-reader follow is the number to weigh.
