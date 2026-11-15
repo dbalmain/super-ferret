@@ -62,7 +62,7 @@ pub enum RefreshOutcome {
     },
     /// The caller must re-resolve every id against the returned current view.
     RetryFromCurrent(RetryFromCurrent),
-    /// Reserved for M7's checkpoint publication; epoch caches must be cleared.
+    /// A checkpoint was published; epoch caches must be cleared.
     Checkpointed,
 }
 

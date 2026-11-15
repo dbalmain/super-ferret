@@ -264,7 +264,7 @@ fn eleven_deletions_and_an_unreadable_highest_inode_report_the_surviving_alias_a
  {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::PermissionsExt;
-    // Both callers formerly dereferenced reporting ids from the retired epoch.
+    // Reporting ids must be resolved in the new epoch after compaction.
     for resident in [false, true] {
         let tmp = Tmp::new(&format!("compact-content-fault-{resident}"));
         for n in 0..12 {

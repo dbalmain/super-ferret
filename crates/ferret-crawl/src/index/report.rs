@@ -90,7 +90,7 @@ pub enum IndexError {
     /// The new generation is visible to readers, but a later step of its
     /// publication failed, so it may not survive a crash. `error` is the
     /// [`IndexError::Commit`] or [`IndexError::Update`] that says so.
-    /// `report` is the run's report up to publication: its D119
+    /// `report` is the run's report up to publication: its
     /// `failed_roots` were withdrawn from what readers now see, while
     /// `published` and the content faults, read back from the published
     /// catalog, are absent.
@@ -181,7 +181,7 @@ pub struct Counts {
     pub boundaries: u64,
     /// Ignore-file lines dropped as invalid.
     pub pattern_errors: u64,
-    /// Inodes the D31 cache held at the end.
+    /// Inodes the observation cache held at the end.
     pub cached_inodes: u64,
 }
 
@@ -484,7 +484,7 @@ fn content_faults_with(
 }
 
 /// A publication error that left the new generation visible takes the run's
-/// report with it ([`IndexError::Undurable`]), so the roots D119 withdrew
+/// report with it ([`IndexError::Undurable`]), so the withdrawn roots
 /// from that generation are still reported. Any other error is returned as
 /// it is: nothing was published, and the report would describe nothing.
 pub(super) fn undurable(error: IndexError, report: &mut Report) -> IndexError {

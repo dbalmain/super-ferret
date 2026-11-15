@@ -969,8 +969,8 @@ fn directory_eacces_collapses_failed_reinclusion_to_the_full_checkpoint_boundary
         assert_eq!(listings(&session.view()), expected(&tmp, &before, &[], &[]));
     }
 }
-/// Regression: a protected directory with separate search suppression used to
-/// make full checkpoint replay refuse the crawl instead of retaining its rows.
+/// Checkpoint replay must retain a protected directory even when search is
+/// independently suppressed, rather than refuse the crawl.
 #[test]
 fn checkpoint_replay_retains_independently_suppressed_old_directories() {
     use ferret_catalog::log::{ChangeSet, Record};

@@ -901,9 +901,9 @@ fn a_symlink_removed_before_lstat_is_a_fault_and_not_decided() {
     );
 }
 
-/// M4–M6 same-epoch discriminators explicitly exercise the log path. M7's
-/// compaction tests use production limits; tiny trees otherwise hit 1% on
-/// every change, where comparing bare numeric ids across epochs is invalid.
+/// Disable compaction so tests exercise the log path in one epoch. Tiny trees
+/// otherwise hit the percentage limit on every change, and comparing bare
+/// numeric ids across epochs is invalid.
 fn log_session(
     path: &std::path::Path,
 ) -> Result<ferret_catalog::WriterSession, ferret_catalog::log::Error> {

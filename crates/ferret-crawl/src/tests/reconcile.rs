@@ -1,5 +1,5 @@
 //! Real-tree recrawls, real durable writer and disk reader. Every prefix is
-//! compared with a fresh full crawl/checkpoint using M3's semantic oracle.
+//! compared with a fresh full crawl and checkpoint using the semantic oracle.
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};

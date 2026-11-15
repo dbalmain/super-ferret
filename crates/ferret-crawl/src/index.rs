@@ -1,6 +1,5 @@
 //! One run of `ferret index`: walk the roots that need it, hash what changed,
-//! and publish a new catalog generation, or nothing (D26 A′, D31, D33, D34,
-//! D37).
+//! and publish a new catalog generation, or nothing.
 //!
 //! ```text
 //! begin          take the writer lock, read the old generation
@@ -189,7 +188,7 @@ pub fn index_change_then<T>(
 }
 
 /// Applies root edits under an already retained session lock, using the same
-/// D34 widening and publication producer as the foreground index command.
+/// root widening and publication producer as the foreground index command.
 pub fn session_change(
     session: &mut WriterSession,
     change: RootChange<'_>,
@@ -273,7 +272,7 @@ fn run_session<T>(
         changes,
     } = match observe_reconcile(&session, &mut plan, options) {
         Err(IndexError::Update(ferret_catalog::log::Error::InputLimit(usage))) => {
-            // `roots`, not `plan.roots`: D119 may have withdrawn a root from
+            // `roots`, not `plan.roots`: a fault may have withdrawn a root from
             // the plan, and the rewalk must find and report it again.
             let report = full_rewalk(&mut session, &roots, options, usage)?;
             return Ok((report, after(session)));
@@ -366,7 +365,7 @@ fn checkpoint<T>(
 }
 
 /// Recrawls using a resident session, retaining its lookups and writer lock.
-/// The complete configured root set and D34 widening have the same contract as
+/// The complete configured root set and root widening have the same contract as
 /// `index`. Typed faults retain checked old scopes in the same log transaction
 /// as trustworthy updates, without rebuilding the checkpoint.
 pub fn recrawl(
@@ -534,7 +533,7 @@ enum Rewalk {
 
 /// A deleted last refreshed alias supplies no stat. Rewalk its kept root so
 /// nlink/ctime and content are observed, rather than publishing a stale shared
-/// row. M6 can narrow this to handle-relative alias scopes.
+/// row.
 fn rewalk(
     session: &WriterSession,
     plan: &Plan,
@@ -670,7 +669,7 @@ fn observe_kept(
 
 fn fingerprint(options: &IndexOptions) -> ferret_catalog::Hash {
     let mut hash = blake3::Hasher::new();
-    // v2: `.ignore` and `.rgignore` became policy inputs (D126).
+    // The version distinguishes the policy inputs used by this fingerprint.
     hash.update(b"ferret-policy-v2\0");
     hash.update(&options.config.size_cap.to_le_bytes());
     hash.update(&[u8::from(options.global.is_some())]);
@@ -712,7 +711,7 @@ fn full_rewalk(
         options,
     )?;
     if !report.coverage_faults.is_empty() {
-        // Resolved twice only on a faulted rebuild, to find D119 roots.
+        // Resolve again on a faulted rebuild to find withdrawn roots.
         protect(session, &mut plan, &mut observed, &mut report)?;
     }
     let (rebuilt, scopes) = crate::reconcile::checkpoint_batches(

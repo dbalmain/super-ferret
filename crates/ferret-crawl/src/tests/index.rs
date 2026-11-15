@@ -540,8 +540,8 @@ fn a_file_written_while_it_is_hashed_is_a_content_fault() {
     assert_eq!(rows[&tmp.at("still.txt")].state, ContentState::Hashed);
 }
 
-/// D26: a permanent EACCES publishes the directory with unknown contents;
-/// transient listing errors keep M5 retention.
+/// A permanent EACCES publishes the directory with unknown contents;
+/// transient listing errors retain the previous children.
 #[test]
 fn an_unreadable_directory_is_opaque_and_other_listing_faults_retain_old_children() {
     let tmp = Tmp::new("coverage");

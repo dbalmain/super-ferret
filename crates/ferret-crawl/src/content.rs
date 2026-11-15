@@ -1,6 +1,6 @@
 //! Reading a catalogued document's bytes by DocId, for the content index's
-//! follow pass (docs/S2.md § The content flow, § Coverage). `ferret-index`
-//! never opens a file; its host hands it these bytes.
+//! follow pass. `ferret-index` never opens a file; its host hands it these
+//! bytes.
 //!
 //! Follow reads a document only if it is still the version the catalog recorded
 //! (D21, D33): every directory on its path is opened `O_NOFOLLOW` and must
@@ -18,8 +18,7 @@
 //! for the reader's lifetime (D135).
 //!
 //! [`Documents`] maps each DocId to one name by a single scan of the names,
-//! built per pass. M5's daemon will want D30's lazy inverse instead; a full
-//! scan is what M3's measurement and tests need.
+//! built per pass.
 
 use std::fs::File;
 use std::io::{self, Read};

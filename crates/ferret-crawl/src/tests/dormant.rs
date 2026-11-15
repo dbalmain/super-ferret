@@ -1,5 +1,6 @@
-//! D60 writer regressions: writer hash/identity caches through checked catalog
-//! transitions, reopen/recovery and the real reconciliation allocator.
+//! Dormant document writer regressions: writer hash/identity caches through
+//! checked catalog transitions, reopen/recovery and the real reconciliation
+//! allocator.
 use std::path::Path;
 
 use ferret_catalog::log::{ChangeSet, Record};

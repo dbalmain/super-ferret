@@ -1,6 +1,6 @@
-//! Reading one file's content: the D26 carry-over check, the D33 stat
-//! bracket, the sniff and the hash, and the D31 per-run cache that makes each
-//! multiply-linked inode read once.
+//! Reading one file's content: carry-over, the stat bracket, sniffing and
+//! hashing, and the per-run cache that makes each multiply-linked inode read
+//! once.
 //!
 //! The cache never makes a worker wait. The first worker to reach an inode
 //! claims it and reads it; an alias that arrives while the claim is open
@@ -39,7 +39,7 @@ pub enum ContentFault {
     /// The host cancelled a checked content read.
     Cancelled,
     /// The open file was not the version the walk statted, or changed while
-    /// it was read (the D33 bracket).
+    /// it was read.
     Changed,
     /// The names of this inode disagreed: another name was read this run at
     /// a version that differs from this name's `lstat`, or faulted, or
@@ -92,7 +92,7 @@ pub(crate) enum Lookup {
 
 const SHARDS: usize = 64;
 
-/// The D31 per-run observation cache, keyed by `(dev, ino)` and sharded so
+/// The per-run observation cache, keyed by `(dev, ino)` and sharded so
 /// workers rarely share a lock. Holds only inodes read this run that have
 /// more than one link.
 pub(crate) struct Cache {
