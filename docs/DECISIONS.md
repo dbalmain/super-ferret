@@ -8757,3 +8757,37 @@ remains a priority. The Phase 1 stop rule forbids B in this change.
 queries stay within each query's own spread on these distributions, whose
 large reader RSS does not materially rise, and whose 10M build peak stays
 within the current builder's measured peak. No option was implemented.
+
+## D150 — Whether the phrase pair file is on by default
+
+Item 11's M2 stores one Bloom filter of adjacent-unit pairs per document
+(docs/PAIRFILTER.md). M0 measured it on msa2's live index on 2026-11-15:
+13,598 documents, 11,849,344 filter bytes against a 31,991,836-byte
+content index (37.04%), built at 9.95 ns/byte. D66 accepted 60%. The
+question: should the pair file exist for every index, behind a setting,
+or only when asked for?
+
+**A — Always on, no setting.** Every index writes and reads the pair
+file. Smallest code: no setting, no config row, no "filter absent"
+planner path beyond Rule 3's per-document absence. Costs ~37% more
+content-index bytes and ~10 ns per indexed byte on every follow, with
+no way to turn it off short of a code change.
+
+**B — On by default, opt-out setting.** Same default cost as A, plus a
+config key, an ENV.md/config row, and a whole-index "no pair file" mode
+that M2's reader, merge and M3's planner must each handle and test.
+Buys a way out for a host where disk or index time matters more than
+phrase latency.
+
+**C — Opt-in.** Default indexes stay as today; phrase queries keep
+verifying the whole term intersection (D66 measured p90 0.9–2.5 s warm)
+unless the setting is on. Same code as B, and the speedup reaches only
+users who know to ask.
+
+**Recommendation:** A. You are the only user, D66 already accepted a
+larger size, and fastest-plus-simplest picks the variant with no mode.
+B is a small later addition if it is ever wanted. M2 proceeds as A in
+the meantime, since A's code is a subset of B's.
+**Fact that would change it:** a real index where the filter is well
+above D66's 60%, or where follow time is the bottleneck (it would add
+~10 ns/byte to a crawl that is otherwise I/O-bound).
