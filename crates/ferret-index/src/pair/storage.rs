@@ -1,0 +1,236 @@
+//! Durable Bloom filters in dictionary codec 2 of the segment container.
+//! Blocks holds Filters, Index holds Offsets (presence bitmap followed by
+//! Elias-Fano starts plus a terminal offset), and Postings is empty. Chunk
+//! sums and the head are identical to the postings container. Offsets add
+//! their ordinal before encoding because intpack requires strict increase.
+
+use std::fs::File;
+use std::io;
+use std::os::unix::fs::FileExt;
+
+use intpack::elias_fano;
+
+use super::{PairFilter, positions};
+use crate::segment::read::{Head, read_whole};
+use crate::segment::{CHUNK, HEAD, Info, ReadAt, ReadError, Section, Sizes, checksum};
+
+pub(crate) const CODEC: u32 = 2;
+
+/// Twice the M0 maximum (129,953), rounded up. Larger filters are absent.
+pub(crate) const MAX_PAIRS: usize = 1 << 18;
+
+/// A resident directory and checksums over immutable, positional filter reads.
+#[derive(Debug)]
+pub struct PairFile<R> {
+    source: R,
+    first: u32,
+    last: u32,
+    digest: [u8; 16],
+    offsets: Vec<u8>,
+    sums: Vec<u8>,
+    filters: (u64, u64),
+    universe: u32,
+}
+
+impl<R: ReadAt> PairFile<R> {
+    /// Checks the container and resident sections. A different key version
+    /// is absent. Corruption is an error, never a negative probe.
+    pub fn open(source: R) -> Result<Option<Self>, ReadError> {
+        let head = Head::read(&source, source.size()?, CODEC)?;
+        let table = head.table(source.size()?)?;
+        if head.info.tokenizer_version != ferret_text::PAIR_VERSION {
+            return Ok(None);
+        }
+        let offsets = read_whole(&source, &table, Section::Index)?;
+        let sums = read_whole(&source, &table, Section::Sums)?;
+        let n = u64::from(head.info.last) - u64::from(head.info.first) + 1;
+        let universe = u32::try_from(table[0].1 + n + 1).map_err(|_| ReadError::Layout)?;
+        if table[1].1 != 0
+            || offsets.len() <= (n as usize).div_ceil(8)
+            || sums.len() as u64 != table[0].1.div_ceil(CHUNK as u64) * 16
+        {
+            return Err(ReadError::Layout);
+        }
+        Ok(Some(Self {
+            first: head.info.first,
+            last: head.info.last,
+            digest: head.digest(),
+            filters: (table[0].0, table[0].1),
+            source,
+            offsets,
+            sums,
+            universe,
+        }))
+    }
+
+    pub(crate) fn digest(&self) -> [u8; 16] {
+        self.digest
+    }
+
+    pub(crate) fn range(&self) -> (u32, u32) {
+        (self.first, self.last)
+    }
+
+    /// Resident compressed offsets, presence bits and chunk checksums.
+    pub fn resident_bytes(&self) -> usize {
+        self.offsets.capacity() + self.sums.capacity()
+    }
+
+    pub(crate) fn source(&self) -> &R {
+        &self.source
+    }
+
+    fn location(&self, doc: u32) -> Option<(u64, usize)> {
+        if !(self.first..=self.last).contains(&doc) {
+            return None;
+        }
+        let i = (doc - self.first) as usize;
+        if self.offsets[i / 8] & (1 << (i % 8)) == 0 {
+            return None;
+        }
+        let n = (self.last - self.first) as usize + 1;
+        let view = elias_fano::View::new(self.universe, n + 1, &self.offsets[n.div_ceil(8)..]);
+        let start = view.get(i) - i as u32;
+        let end = view.get(i + 1) - (i + 1) as u32;
+        Some((u64::from(start), (end - start) as usize))
+    }
+
+    fn chunk(&self, at: u64) -> Result<Vec<u8>, ReadError> {
+        let at = at / CHUNK as u64 * CHUNK as u64;
+        let mut bytes = vec![0; (self.filters.1 - at).min(CHUNK as u64) as usize];
+        self.source.read_exact_at(&mut bytes, self.filters.0 + at)?;
+        let sum = at as usize / CHUNK * 16;
+        if checksum(&bytes) != self.sums[sum..sum + 16] {
+            return Err(ReadError::Corrupt(Section::Blocks));
+        }
+        Ok(bytes)
+    }
+
+    /// The document's filter, for merge/retry; absent differs from empty.
+    pub fn filter(&self, doc: u32) -> Result<Option<PairFilter>, ReadError> {
+        let Some((start, len)) = self.location(doc) else {
+            return Ok(None);
+        };
+        let mut bytes = Vec::with_capacity(len);
+        let mut at = start;
+        while bytes.len() < len {
+            let chunk = self.chunk(at)?;
+            let from = at as usize % CHUNK;
+            let count = (len - bytes.len()).min(chunk.len() - from);
+            bytes.extend_from_slice(&chunk[from..from + count]);
+            at += count as u64;
+        }
+        Ok(Some(PairFilter { bytes }))
+    }
+
+    /// `None` means absent (Maybe); present empty rejects every pair.
+    /// Probe chunks are checked before their bits are consulted.
+    pub fn contains(&self, doc: u32, key: u64) -> Result<Option<bool>, ReadError> {
+        let Some((start, len)) = self.location(doc) else {
+            return Ok(None);
+        };
+        if len == 0 {
+            return Ok(Some(false));
+        }
+        if len <= CHUNK {
+            return Ok(self.filter(doc)?.map(|filter| filter.contains(key)));
+        }
+        let mut cached = (u64::MAX, Vec::new());
+        for bit in positions(key, len) {
+            let at = start + (bit / 8) as u64;
+            let page = at / CHUNK as u64;
+            if cached.0 != page {
+                cached = (page, self.chunk(at)?);
+            }
+            if cached.1[at as usize % CHUNK] & (1 << (bit % 8)) == 0 {
+                return Ok(Some(false));
+            }
+        }
+        Ok(Some(true))
+    }
+}
+
+/// Streams filters in DocId order; only offsets, checksums and one document
+/// stay in memory. The u32 Elias-Fano universe bounds a segment's total pair
+/// payload: beyond it subsequent filters become absent, preserving soundness.
+pub(crate) fn write(
+    file: &File,
+    (first, last): (u32, u32),
+    mut filter: impl FnMut(u32) -> Result<Option<PairFilter>, ReadError>,
+    pace: &dyn Fn(usize) -> io::Result<()>,
+) -> Result<Sizes, ReadError> {
+    let n = (last - first) as usize + 1;
+    let mut offsets = Vec::with_capacity(n + 1);
+    let mut present = vec![0u8; n.div_ceil(8)];
+    let mut sums = Vec::new();
+    let mut tail = Vec::with_capacity(CHUNK);
+    let mut len = 0u64;
+    let mut count = 0;
+    for (i, doc) in (first..=last).enumerate() {
+        offsets.push((len + i as u64) as u32);
+        pace(0)?;
+        if let Some(filter) = filter(doc)?
+            && len + filter.len() as u64 + n as u64 + 1 < u64::from(u32::MAX)
+        {
+            present[i / 8] |= 1 << (i % 8);
+            count += 1;
+            for piece in filter.bytes.chunks(CHUNK) {
+                pace(piece.len())?;
+                file.write_all_at(piece, HEAD as u64 + len)?;
+                len += piece.len() as u64;
+                let mut piece = piece;
+                while !piece.is_empty() {
+                    let take = piece.len().min(CHUNK - tail.len());
+                    tail.extend_from_slice(&piece[..take]);
+                    piece = &piece[take..];
+                    if tail.len() == CHUNK {
+                        sums.extend_from_slice(&checksum(&tail));
+                        tail.clear();
+                    }
+                }
+            }
+        }
+    }
+    if !tail.is_empty() {
+        sums.extend_from_slice(&checksum(&tail));
+    }
+    offsets.push((len + n as u64) as u32);
+    let universe = (len + n as u64 + 1) as u32;
+    elias_fano::encode(universe, &offsets, &mut present);
+    let lengths = [len, 0, present.len() as u64, sums.len() as u64];
+    let digests = [
+        checksum(&sums),
+        checksum(&[]),
+        checksum(&present),
+        checksum(&sums),
+    ];
+    let info = Info {
+        first,
+        last,
+        tokenizer_version: ferret_text::PAIR_VERSION,
+        terms: 0,
+        pairs: count,
+    };
+    let head = crate::segment::head(info, CODEC, lengths, digests);
+    let mut at = HEAD as u64 + len;
+    for bytes in [&present, &sums] {
+        for piece in bytes.chunks(64 << 10) {
+            pace(piece.len())?;
+            file.write_all_at(piece, at)?;
+            at += piece.len() as u64;
+        }
+    }
+    pace(head.len())?;
+    file.write_all_at(&head, 0)?;
+    Ok(Sizes {
+        head: HEAD as u64,
+        blocks: len,
+        index: lengths[2],
+        sums: lengths[3],
+        pairs: count,
+        ..Sizes::default()
+    })
+}
+
+#[cfg(test)]
+mod tests;

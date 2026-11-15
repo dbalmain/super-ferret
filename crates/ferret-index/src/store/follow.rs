@@ -83,11 +83,11 @@ impl IndexWriter {
         let mut opened = None;
         if let Some(range) = pass.range {
             let drained = pass.seal(range, &mut self.trigrams, budget.buffer)?;
-            let (entry, segment, trigram) = drained.write(&self.dir, budget.pace)?;
+            let (entry, segment, trigram, pair) = drained.write(&self.dir, budget.pace)?;
             pass.followed.segment = Some(entry);
             pass.followed.written += entry.total_bytes();
             pass.manifest.segments.push(entry);
-            opened = Some((segment, trigram));
+            opened = Some((segment, trigram, pair));
         }
         if pass.oversized {
             self.trigrams = TrigramInverter::with_capacity(PairBuffer::CAPACITY);
@@ -98,11 +98,13 @@ impl IndexWriter {
         manifest.high_water = manifest.high_water.max(live.bound());
         let mut segments = self.current.segments.clone();
         let mut trigrams = self.current.trigrams.clone();
-        if let Some((segment, trigram)) = opened {
+        let mut pairs = self.current.pairs.clone();
+        if let Some((segment, trigram, pair)) = opened {
             segments.push(segment);
             trigrams.push(trigram);
+            pairs.push(pair);
         }
-        self.publish(manifest, segments, trigrams)?;
+        self.publish(manifest, segments, trigrams, pairs)?;
         pass.followed.remaining = live.count(frontier, live.bound()).into();
         Ok(pass.followed)
     }
@@ -116,7 +118,7 @@ impl IndexWriter {
         live: &DocSet,
         (writing, frontier): (ScopedJoinHandle<'_, Result<WrittenPair, Error>>, u32),
     ) -> Result<(), Error> {
-        let (entry, segment, trigram) = writing
+        let (entry, segment, trigram, pair) = writing
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
         pass.manifest.segments.push(entry);
@@ -129,8 +131,10 @@ impl IndexWriter {
         let mut segments = self.current.segments.clone();
         segments.push(segment);
         let mut trigrams = self.current.trigrams.clone();
+        let mut pairs = self.current.pairs.clone();
         trigrams.push(trigram);
-        self.publish(stopped, segments, trigrams)?;
+        pairs.push(pair);
+        self.publish(stopped, segments, trigrams, pairs)?;
         pass.manifest.sequence = self.current.manifest.sequence;
         pass.followed.segment = Some(entry);
         pass.followed.written += entry.total_bytes();
@@ -145,6 +149,8 @@ struct Pass {
     manifest: Manifest,
     followed: Followed,
     inverter: Inverter,
+    pairs: Vec<(u32, Option<PairFilter>)>,
+    pair_bytes: usize,
     /// The current segment's range and document count.
     range: Option<(u32, u32)>,
     docs: u32,
@@ -184,6 +190,8 @@ impl Pass {
             manifest,
             followed,
             inverter: Inverter::new(buffer),
+            pairs: Vec::new(),
+            pair_bytes: 0,
             range: None,
             docs: 0,
             frontier: live.bound(),
@@ -213,7 +221,8 @@ impl Pass {
             .as_ref()
             .is_ok_and(|e| !PairBuffer::fits(trigrams.len(), e.keys.len()));
         let full = self.docs != 0
-            && (overflows || PairBuffer::full(&self.inverter, trigrams, budget.buffer));
+            && (overflows
+                || PairBuffer::full(&self.inverter, trigrams, self.pair_bytes, budget.buffer));
         let hand_off = full
             && self.followed.bytes < budget.bytes
             && self.published + usize::from(writing) + 1 < budget.segments;
@@ -261,6 +270,9 @@ impl Pass {
                 for (hash, term) in extracted.terms() {
                     self.inverter.add_hashed(doc, hash, term)?;
                 }
+                self.pair_bytes += extracted.pairs.as_ref().map_or(0, PairFilter::len)
+                    + size_of::<(u32, Option<PairFilter>)>();
+                self.pairs.push((doc, extracted.pairs.clone()));
                 self.followed.docs += 1;
                 self.docs += 1;
                 self.followed.bytes += extracted.len;
@@ -291,12 +303,14 @@ impl Pass {
         let full = std::mem::replace(&mut self.inverter, Inverter::new(buffer));
         let (terms, trigrams) = drain_buffers(range, full, trigrams)?;
         let docs = std::mem::take(&mut self.docs);
+        self.pair_bytes = 0;
         Ok(Drained {
             number,
             docs,
             range,
             terms,
             trigrams,
+            pairs: std::mem::take(&mut self.pairs),
         })
     }
 }
@@ -308,6 +322,7 @@ struct Drained {
     range: (u32, u32),
     terms: Writer,
     trigrams: Writer,
+    pairs: Vec<(u32, Option<PairFilter>)>,
 }
 
 impl Drained {
@@ -322,8 +337,7 @@ impl Drained {
             self.docs,
             self.range,
             pace,
-            self.terms,
-            self.trigrams,
+            (self.terms, self.trigrams, self.pairs),
         )
     }
 }
@@ -355,8 +369,7 @@ pub(super) fn write_drained(
     docs: u32,
     (first, last): (u32, u32),
     pace: &(dyn Fn(usize) -> io::Result<()> + Sync),
-    terms: Writer,
-    trigrams: Writer,
+    (terms, trigrams, pairs): (Writer, Writer, Vec<(u32, Option<PairFilter>)>),
 ) -> Result<WrittenPair, Error> {
     let finish = |writer: Writer, file: &File| -> Result<Sizes, Error> {
         let mut out = BufWriter::new(Paced { file, pace });
@@ -374,6 +387,24 @@ pub(super) fn write_drained(
         // range, as its Stopped::Asked contract requires. Merge checks
         // cancellation while writing its output pair.
         &|| false,
-        (|file| finish(terms, file), |file| finish(trigrams, file)),
+        (
+            |file| finish(terms, file),
+            |file| finish(trigrams, file),
+            |file| {
+                let mut pairs = pairs.into_iter().peekable();
+                Ok(crate::pair::storage::write(
+                    file,
+                    (first, last),
+                    |doc| {
+                        if pairs.peek().is_some_and(|p| p.0 == doc) {
+                            Ok(pairs.next().and_then(|p| p.1))
+                        } else {
+                            Ok(None)
+                        }
+                    },
+                    pace,
+                )?)
+            },
+        ),
     )
 }

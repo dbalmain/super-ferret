@@ -270,10 +270,19 @@ impl IndexWriter {
             .iter()
             .map(|segment| PacedInput::open(segment.source(), &merge_pace))
             .collect::<Result<Vec<_>, _>>()?;
-        let trigram_inputs = self.current.trigrams[run]
+        let trigram_inputs = self.current.trigrams[run.clone()]
             .iter()
             .map(|segment| PacedInput::open(segment.source(), &merge_pace))
             .collect::<Result<Vec<_>, _>>()?;
+        let pair_inputs = self.current.pairs[run]
+            .iter()
+            .map(|pair| {
+                pair.as_ref()
+                    .map(|pair| PairFile::open(PacedInput::new(pair.source(), &merge_pace)?))
+                    .transpose()
+                    .map(Option::flatten)
+            })
+            .collect::<Result<Vec<_>, ReadError>>()?;
         let number = plan.manifest.next_number;
         plan.manifest.next_number += 1;
         let (first, last) = (plan.first, plan.last);
@@ -302,6 +311,25 @@ impl IndexWriter {
             (
                 |file| fill(&inputs, file, false),
                 move |file| fill(&trigram_inputs, file, true),
+                |file| {
+                    Ok(crate::pair::storage::write(
+                        file,
+                        (first, last),
+                        |doc| {
+                            if !catalog.live.contains(doc) {
+                                return Ok(None);
+                            }
+                            match pair_inputs.iter().flatten().find(|p| {
+                                let (a, b) = p.range();
+                                (a..=b).contains(&doc)
+                            }) {
+                                Some(pair) => pair.filter(doc),
+                                None => Ok(None),
+                            }
+                        },
+                        &merge_pace,
+                    )?)
+                },
             ),
         )?;
         Ok(written)
@@ -316,16 +344,20 @@ impl IndexWriter {
         run: std::ops::Range<usize>,
         merged: Option<WrittenPair>,
     ) -> Result<Vec<SegmentEntry>, Error> {
-        let (entry, segment, trigram) = match merged {
-            Some((entry, segment, trigram)) => (Some(entry), Some(segment), Some(trigram)),
-            None => (None, None, None),
+        let (entry, segment, trigram, pair) = match merged {
+            Some((entry, segment, trigram, pair)) => {
+                (Some(entry), Some(segment), Some(trigram), Some(pair))
+            }
+            None => (None, None, None, None),
         };
         let retired: Vec<_> = manifest.segments.splice(run.clone(), entry).collect();
         let mut segments = self.current.segments.clone();
         segments.splice(run.clone(), segment);
         let mut trigrams = self.current.trigrams.clone();
-        trigrams.splice(run, trigram);
-        self.publish(manifest, segments, trigrams)?;
+        trigrams.splice(run.clone(), trigram);
+        let mut pairs = self.current.pairs.clone();
+        pairs.splice(run, pair);
+        self.publish(manifest, segments, trigrams, pairs)?;
         retire(&self.dir, &retired);
         hit(Point::Retired)?;
         Ok(retired)

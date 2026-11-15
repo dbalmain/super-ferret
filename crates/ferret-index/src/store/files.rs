@@ -9,14 +9,13 @@ use crate::regular;
 pub(super) fn write_output(
     dir: &Path,
     number: u64,
-    tri: bool,
+    extension: &str,
     stopped: &(dyn Fn() -> bool + Sync),
     fill: impl FnOnce(&File) -> Result<Sizes, Error>,
 ) -> Result<(PathBuf, File, Sizes), Error> {
     if stopped() {
         return Err(Error::Cancelled);
     }
-    let extension = if tri { "tri" } else { "seg" };
     let temp = dir.join(format!("tmp-{number}.{extension}"));
     let file = regular::replace(&temp)?;
     let sizes = fill(&file)?;
@@ -25,7 +24,11 @@ pub(super) fn write_output(
 }
 
 type OpenPair = (Arc<Segment<File>>, Arc<Segment<File>>);
-type PairedSegments = (Vec<Arc<Segment<File>>>, Vec<Arc<Segment<File>>>);
+type PairedSegments = (
+    Vec<Arc<Segment<File>>>,
+    Vec<Arc<Segment<File>>>,
+    Vec<Option<Arc<PairFile<File>>>>,
+);
 
 /// Opens `entry`'s term segment, or its trigram segment when `tri`, checking
 /// it is the one `manifest` describes.
@@ -115,7 +118,13 @@ pub(super) fn open_pairs(
                 .collect()
         })
     };
-    pairs.map(|pairs| pairs.into_iter().unzip())
+    let (segments, trigrams) = pairs?.into_iter().unzip();
+    let filters = manifest
+        .segments
+        .iter()
+        .map(|entry| open_filter(dir, entry))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((segments, trigrams, filters))
 }
 
 /// Starts segment-open thread `i` on the scope; `Err` when the OS refuses.
@@ -149,6 +158,7 @@ pub(super) fn retire(dir: &Path, retired: &[SegmentEntry]) {
     for old in retired {
         let _ = fs::remove_file(dir.join(old.file_name()));
         let _ = fs::remove_file(dir.join(old.trigram_file_name()));
+        let _ = fs::remove_file(dir.join(old.pair_file_name()));
     }
 }
 
@@ -158,7 +168,13 @@ pub(super) fn remove_unnamed(dir: &Path, manifest: &Manifest) -> io::Result<()> 
     let named: Vec<String> = manifest
         .segments
         .iter()
-        .flat_map(|entry| [entry.file_name(), entry.trigram_file_name()])
+        .flat_map(|entry| {
+            [
+                entry.file_name(),
+                entry.trigram_file_name(),
+                entry.pair_file_name(),
+            ]
+        })
         .collect();
     for entry in fs::read_dir(dir)? {
         let name = entry?.file_name();
@@ -179,4 +195,24 @@ thread_local! {
     pub(super) static FAIL_OPEN_SPAWN_AT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// Segment-open threads started on this thread.
     pub(super) static OPEN_SPAWNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Missing and obsolete filters are absent; a swapped file is never trusted.
+fn open_filter(dir: &Path, entry: &SegmentEntry) -> Result<Option<Arc<PairFile<File>>>, Error> {
+    let file = match regular::open(&dir.join(entry.pair_file_name())) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let len = file.metadata()?.len();
+    let Some(pair) = PairFile::open(file)? else {
+        return Ok(None);
+    };
+    if len != entry.pair_bytes
+        || pair.digest() != entry.pair_digest
+        || pair.range() != (entry.first, entry.last)
+    {
+        return Err(ReadError::Head.into());
+    }
+    Ok(Some(Arc::new(pair)))
 }

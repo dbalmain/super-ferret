@@ -34,7 +34,7 @@ running, retaining the old immutable content descriptors for queries until the
 replacement finishes. Without a daemon, the same catalog writer lock protects
 the reset and build. Full `index` passes and daemon backstops retry live
 unreadable ids once (D142); recovery batches one paced replacement per owning
-segment, keeping disjoint ranges and manifest v3, or inserts a pair if a merge
+segment, keeping disjoint ranges and manifest v4, or inserts a pair if a merge
 dropped that range. Backstop retries skip busy content until the next full pass.
 Existing postings survive recovery, including dead ids with dormant revival
 permissions.

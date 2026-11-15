@@ -14,8 +14,7 @@ use std::os::unix::fs::FileExt;
 use intpack::pfor128skip;
 
 use super::{
-    ALL, BLOCK, CHUNK, DICTIONARY_CODEC, FIELDS, FORMAT_VERSION, MAGIC, POSTINGS_CODEC, Section,
-    WriteError, checksum, chunk_sums, head_len, put,
+    ALL, BLOCK, CHUNK, DICTIONARY_CODEC, Section, WriteError, checksum, chunk_sums, head_len, put,
 };
 
 /// What a finished segment holds, in bytes and counts, for measurement.
@@ -416,33 +415,18 @@ impl Writer {
     }
 
     fn head(&self, lengths: [u64; ALL], digests: [[u8; 16]; ALL]) -> Vec<u8> {
-        let mut head = Vec::with_capacity(self.head_len() as usize);
-        head.extend_from_slice(&MAGIC);
-        for word in [
-            FORMAT_VERSION,
-            self.tokenizer,
+        super::head(
+            super::Info {
+                first: self.first,
+                last: self.last,
+                tokenizer_version: self.tokenizer,
+                terms: self.sizes.terms,
+                pairs: self.sizes.pairs,
+            },
             DICTIONARY_CODEC,
-            POSTINGS_CODEC,
-            self.first,
-            self.last,
-        ] {
-            head.extend_from_slice(&word.to_le_bytes());
-        }
-        head.extend_from_slice(&self.sizes.terms.to_le_bytes());
-        head.extend_from_slice(&self.sizes.pairs.to_le_bytes());
-        head.extend_from_slice(&(CHUNK as u32).to_le_bytes());
-        head.extend_from_slice(&(self.sections().len() as u32).to_le_bytes());
-        head.resize(FIELDS, 0);
-        let mut offset = self.head_len();
-        for &section in self.sections() {
-            let i = section as usize;
-            head.extend_from_slice(&offset.to_le_bytes());
-            head.extend_from_slice(&lengths[i].to_le_bytes());
-            head.extend_from_slice(&digests[i]);
-            offset += lengths[i];
-        }
-        head.extend_from_slice(&checksum(&head));
-        head
+            lengths,
+            digests,
+        )
     }
 
     fn sizes_of(&self, lengths: [u64; ALL]) -> Sizes {

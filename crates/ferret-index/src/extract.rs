@@ -38,6 +38,8 @@ const REMEMBERED: usize = 1 << 13;
 pub(crate) struct Extracted {
     pub len: u64,
     pub keys: Vec<u32>,
+    pub pairs: Option<crate::pair::PairFilter>,
+    pair_keys: Vec<u64>,
     text: Vec<u8>,
     ends: Vec<usize>,
     hashes: Vec<u64>,
@@ -46,7 +48,9 @@ pub(crate) struct Extracted {
 impl Extracted {
     /// Bytes allocated for this extraction.
     fn bytes(&self) -> usize {
-        self.keys.capacity() * size_of::<u32>()
+        self.pair_keys.capacity() * size_of::<u64>()
+            + self.pairs.as_ref().map_or(0, crate::pair::PairFilter::len)
+            + self.keys.capacity() * size_of::<u32>()
             + self.text.capacity()
             + self.ends.capacity() * size_of::<usize>()
             + self.hashes.capacity() * size_of::<u64>()
@@ -95,6 +99,8 @@ impl Extractor {
         self.bytes.clear();
         read(doc, &mut self.bytes)?;
         out.len = self.bytes.len() as u64;
+        out.pairs =
+            crate::pair::PairFilter::extract(&self.bytes, &mut self.scratch, &mut out.pair_keys);
         self.keys.distinct(&self.bytes, &mut out.keys);
         out.text.clear();
         out.ends.clear();

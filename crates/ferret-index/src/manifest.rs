@@ -9,10 +9,11 @@
 //!             sequence u64, next segment number u64, segment count u32,
 //!             unreadable count u32, last follow u64, last merge u64,
 //!             trigram version u32, 4 B zero                         88 B
-//! segments    per pair, in DocId order, 104 B: number u64, first u32,
+//! segments    per group, in DocId order, 128 B: number u64, first u32,
 //!             last u32, docs u32, 4 B zero, terms u64, pairs u64,
 //!             bytes u64, the term head digest 16 B, trigram bytes u64,
-//!             keys u64, pairs u64, trigram head digest 16 B
+//!             keys u64, pairs u64, trigram head digest 16 B,
+//!             pair bytes u64, pair head digest 16 B
 //! unreadable  u32 per document, strictly ascending
 //! digest      BLAKE3-128 of every preceding byte
 //! ```
@@ -46,10 +47,10 @@ use crate::segment::{Info, checksum, u32_at, u64_at};
 const MAGIC: [u8; 8] = *b"ferretix";
 
 /// Bumped when this layout changes.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 
 const HEAD: usize = 88;
-const ENTRY: usize = 104;
+const ENTRY: usize = 128;
 
 /// The manifest's file name inside the index directory.
 pub const FILE: &str = "manifest";
@@ -77,6 +78,8 @@ pub struct SegmentEntry {
     pub trigram_keys: u64,
     pub trigram_pairs: u64,
     pub trigram_digest: [u8; 16],
+    pub pair_bytes: u64,
+    pub pair_digest: [u8; 16],
 }
 
 impl SegmentEntry {
@@ -90,9 +93,14 @@ impl SegmentEntry {
         format!("seg-{}-{}-{}.tri", self.first, self.last, self.number)
     }
 
+    /// The adjacent-unit filter file of this segment group.
+    pub fn pair_file_name(&self) -> String {
+        format!("seg-{}-{}-{}.pair", self.first, self.last, self.number)
+    }
+
     /// Combined bytes used by resource accounting and merge selection.
     pub fn total_bytes(&self) -> u64 {
-        self.bytes + self.trigram_bytes
+        self.bytes + self.trigram_bytes + self.pair_bytes
     }
 
     /// Whether the trigram head agrees with its own manifest facts.
@@ -213,6 +221,8 @@ impl Manifest {
             out.extend_from_slice(&s.trigram_keys.to_le_bytes());
             out.extend_from_slice(&s.trigram_pairs.to_le_bytes());
             out.extend_from_slice(&s.trigram_digest);
+            out.extend_from_slice(&s.pair_bytes.to_le_bytes());
+            out.extend_from_slice(&s.pair_digest);
         }
         for doc in &self.unreadable {
             out.extend_from_slice(&doc.to_le_bytes());
@@ -276,6 +286,8 @@ impl Manifest {
                 trigram_keys: u64_at(bytes, at + 72),
                 trigram_pairs: u64_at(bytes, at + 80),
                 trigram_digest: bytes[at + 88..at + 104].try_into().ok()?,
+                pair_bytes: u64_at(bytes, at + 104),
+                pair_digest: bytes[at + 112..at + 128].try_into().ok()?,
             });
         }
         let at = head + count * ENTRY;
@@ -444,6 +456,8 @@ mod tests {
                     trigram_keys: 10,
                     trigram_pairs: 20,
                     trigram_digest: [3; 16],
+                    pair_bytes: 0,
+                    pair_digest: [0; 16],
                 },
                 SegmentEntry {
                     number: 2,
@@ -458,6 +472,8 @@ mod tests {
                     trigram_keys: 20,
                     trigram_pairs: 40,
                     trigram_digest: [4; 16],
+                    pair_bytes: 0,
+                    pair_digest: [0; 16],
                 },
             ],
             unreadable: vec![3, 50],

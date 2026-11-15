@@ -6,8 +6,8 @@ Written 2026-11-14 against main at `1284e8b9`. This is the design for
 document over its adjacent-unit pairs, probed before a phrase candidate is read
 and verified.
 
-M0 census and M1 in-memory correctness are implemented; storage and
-query-plan integration are not.
+M0 census, M1 in-memory correctness and M2 storage are implemented.
+Query-plan integration and phrase latency measurement remain M3 and M4.
 
 Facts marked **checked** were read from the code at
 that commit. Sizes and timings are D66's, measured in the private
@@ -136,6 +136,15 @@ the existing segment container (head, section table, chunk checksums).
 | `Offsets` | Per DocId in the pair's range: where its filter starts, plus a marker for "absent". An intpack Elias-Fano sequence (D143: use intpack, do not hand-roll). Resident once loaded. |
 | `Filters` | The filters' bytes, concatenated in DocId order, in 4,096-byte checksummed chunks like postings.                                                                                |
 
+The pair file uses dictionary codec 2 of the existing segment container:
+`Blocks` carries Filters, `Index` carries Offsets, `Postings` is empty,
+and `Sums` covers Filters in 4,096-byte chunks. Offsets holds a presence
+bitmap and an intpack Elias-Fano sequence of starts plus a terminal offset.
+Adding each offset's ordinal makes empty/absent entries strictly increasing
+for intpack; subtract it on lookup. Presence keeps absent distinct from empty.
+The compressed offsets and chunk sums stay resident. The segment container
+version stays 1; term/trigram readers refuse the pair dictionary codec.
+
 - A filter is `8 × distinct pairs` bits rounded up to whole bytes. Probe
   positions come from the 64-bit key by double hashing: `h1` the low half, `h2`
   the high half forced odd, position `(h1 + i·h2) mod bits` for `i = 0..6`. This
@@ -194,9 +203,12 @@ D66's 236 MB was measured on a unit stream I have not compared with Rule 1's.
 Blob-heavy documents may add many distinct pairs.
 
 - **M0 measures this first** (below), before any storage code.
-- A per-document bound on distinct pairs makes a pathological document's filter
-  absent, which is sound by Rule 3. Choose the bound from M0's distribution, not
-  in advance.
+- M2 bounds a document at 262,144 distinct pairs: twice M0's observed
+  maximum of 129,953, rounded up. Larger documents have absent filters.
+- Intpack's Elias-Fano values are u32. A segment's filter payload plus
+  range length and terminal offset must fit its universe; later filters
+  become absent when adding them would overflow. This is another safe
+  absence case; merge never truncates a present filter.
 
 ### M0 census (2026-11-15)
 
@@ -248,7 +260,7 @@ filter absent                 ⇒ keep
 arms. `TextAtom::cursor` calls it today without a pair probe; M3 must attach
 its probe there. The whole-token alternative remains outside the filter.
 `PairFilter::allows` implements absent-filter admission. The tests exercise
-this planner composition and the real filter; storage-history coverage is M3.
+this planner composition and the real filter; storage histories are tested in M2; filtered-query histories remain M3.
 
 The generator's named cases are `long_left`, `long_right`, `unicode_cap`,
 `sigma_text`, `sigma_case`, `dotted_kelvin`, `kelvin_cross`, `sigma_cross`,

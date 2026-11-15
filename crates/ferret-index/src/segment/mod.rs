@@ -60,7 +60,7 @@ use std::fmt;
 use std::io;
 
 mod invert;
-mod read;
+pub(crate) mod read;
 mod trigram;
 mod write;
 
@@ -116,7 +116,7 @@ const SECTIONS: [Section; 4] = [
 
 /// The sections for the supported dictionary codec.
 fn sections(codec: u32) -> Option<&'static [Section]> {
-    (codec == DICTIONARY_CODEC).then_some(&SECTIONS)
+    (codec == DICTIONARY_CODEC || codec == crate::pair::storage::CODEC).then_some(&SECTIONS)
 }
 
 const FIELDS: usize = 64;
@@ -291,4 +291,40 @@ pub(crate) fn u64_at(bytes: &[u8], at: usize) -> u64 {
     let mut word = [0; 8];
     word.copy_from_slice(&bytes[at..at + 8]);
     u64::from_le_bytes(word)
+}
+
+/// Encodes the common segment container head for a dictionary codec.
+pub(crate) fn head(
+    info: Info,
+    dictionary: u32,
+    lengths: [u64; ALL],
+    digests: [[u8; 16]; ALL],
+) -> Vec<u8> {
+    let mut head = Vec::with_capacity(HEAD);
+    head.extend_from_slice(&MAGIC);
+    for word in [
+        FORMAT_VERSION,
+        info.tokenizer_version,
+        dictionary,
+        POSTINGS_CODEC,
+        info.first,
+        info.last,
+    ] {
+        head.extend_from_slice(&word.to_le_bytes());
+    }
+    head.extend_from_slice(&info.terms.to_le_bytes());
+    head.extend_from_slice(&info.pairs.to_le_bytes());
+    head.extend_from_slice(&(CHUNK as u32).to_le_bytes());
+    head.extend_from_slice(&(SECTIONS.len() as u32).to_le_bytes());
+    head.resize(FIELDS, 0);
+    let mut offset = HEAD as u64;
+    for section in SECTIONS {
+        let i = section as usize;
+        head.extend_from_slice(&offset.to_le_bytes());
+        head.extend_from_slice(&lengths[i].to_le_bytes());
+        head.extend_from_slice(&digests[i]);
+        offset += lengths[i];
+    }
+    head.extend_from_slice(&checksum(&head));
+    head
 }

@@ -187,7 +187,13 @@ fn named(view: &View) -> BTreeSet<String> {
         .manifest()
         .segments
         .iter()
-        .flat_map(|entry| [entry.file_name(), entry.trigram_file_name()])
+        .flat_map(|entry| {
+            [
+                entry.file_name(),
+                entry.trigram_file_name(),
+                entry.pair_file_name(),
+            ]
+        })
         .collect();
     files.insert(manifest::FILE.to_owned());
     files
@@ -950,7 +956,7 @@ fn legacy_v2_and_changed_trigram_version_rebuild_both_structures() {
             // A genuine v2 layout: 80-byte head and 64-byte term entries,
             // without the v3 extractor field or per-entry trigram facts.
             let current = manifest.encode();
-            let end = 88 + manifest.segments.len() * 104;
+            let end = 88 + manifest.segments.len() * 128;
             let mut bytes = current[..80].to_vec();
             bytes[8..12].copy_from_slice(&2u32.to_le_bytes());
             for entry in current[88..end].chunks_exact(104) {
@@ -1046,18 +1052,20 @@ fn every_head_fact_is_checked_for_each_file() {
 fn revision_five_charge_and_exact_admission_make_progress() {
     let mut terms = Inverter::new(BUFFER);
     let mut trigrams = TrigramInverter::with_capacity(PairBuffer::CAPACITY);
-    assert!(!PairBuffer::full(&terms, &trigrams, BUFFER));
+    assert!(!PairBuffer::full(&terms, &trigrams, 0, BUFFER));
     assert!(PairBuffer::fits(trigrams.len(), 1));
     terms.add(0, b"word").unwrap();
     trigrams.add(0, b"abcabc").unwrap();
     assert!(PairBuffer::full(
         &terms,
         &trigrams,
+        0,
         terms.memory() + 16 * trigrams.len()
     ));
     assert!(!PairBuffer::full(
         &terms,
         &trigrams,
+        0,
         terms.memory() + 16 * trigrams.len() + 1
     ));
 
@@ -1257,7 +1265,7 @@ fn publication_error_before_rename_keeps_outputs_until_recovery() {
             .is_err()
     );
     assert_eq!(Manifest::read(&dir.0).unwrap().unwrap(), *before.manifest());
-    assert_eq!(dir.files().len(), named(&before).len() + 3);
+    assert_eq!(dir.files().len(), named(&before).len() + 4);
     drop(writer);
     let writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
     assert_eq!(writer.view().manifest(), before.manifest());
@@ -1392,7 +1400,7 @@ fn segment_open_follows_the_thread_count_and_survives_a_refused_spawn() {
     for fail_at in [0, 1, 3] {
         FAIL_OPEN_SPAWN_AT.set(Some(fail_at));
         OPEN_SPAWNS.set(0);
-        let (segments, trigrams) = open_pairs(&dir.0, &manifest, 4).unwrap();
+        let (segments, trigrams, _) = open_pairs(&dir.0, &manifest, 4).unwrap();
         let opened = digests(&segments, &trigrams);
         assert_eq!((OPEN_SPAWNS.get(), opened), (fail_at, expected.clone()));
     }
@@ -2588,8 +2596,8 @@ fn retries_batch_each_owner_into_one_publication_with_bounded_buffers() {
         assert_eq!(before.lookup(b"shared").unwrap(), [0, 5]);
         assert_eq!(
             dir.files().len(),
-            3,
-            "only the manifest and selected pair survive"
+            4,
+            "only the manifest and selected segment group survive"
         );
         let reopened = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
         assert_eq!(
@@ -2687,5 +2695,7 @@ fn recovery_paces_owner_inputs_and_output_and_cleans_an_aborted_batch() {
             .is_err()
     );
     assert!(Arc::ptr_eq(&old, &writer.view()));
-    assert_eq!(other.files().len(), 3);
+    assert_eq!(other.files().len(), 4);
 }
+
+mod pairs;

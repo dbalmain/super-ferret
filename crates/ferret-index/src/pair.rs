@@ -1,8 +1,11 @@
-//! In-memory Bloom 8 over distinct adjacent-unit keys. No persistence or
-//! candidate-plan integration yet; callers distinguish absent from empty.
+//! Bloom 8 over distinct adjacent-unit keys, with immutable storage beside
+//! postings. Callers distinguish absent from empty; planner wiring is M3.
+
+pub(crate) mod storage;
+pub use storage::PairFile;
 
 /// Six probes and exactly one byte per distinct pair key (D66).
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairFilter {
     bytes: Vec<u8>,
 }
@@ -21,6 +24,20 @@ impl PairFilter {
             }
         }
         filter
+    }
+
+    /// Builds from indexed bytes. Above the M0-derived distinct-pair bound,
+    /// the document has no filter and must remain a candidate.
+    pub(crate) fn extract(
+        bytes: &[u8],
+        scratch: &mut ferret_text::Scratch,
+        keys: &mut Vec<u64>,
+    ) -> Option<Self> {
+        keys.clear();
+        ferret_text::pair_keys(bytes, scratch, |key| keys.push(key));
+        keys.sort_unstable();
+        keys.dedup();
+        (keys.len() <= storage::MAX_PAIRS).then(|| Self::new(keys))
     }
 
     /// Bytes at eight bits per distinct key, excluding any storage overhead.

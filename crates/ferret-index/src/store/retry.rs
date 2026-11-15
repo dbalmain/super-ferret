@@ -1,5 +1,6 @@
 //! Full-pass retries, separate from budgeted append-only following. Recovery
-//! replaces each owning pair at most once, keeping disjoint ranges and v3.
+//! replaces each owning pair at most once, keeping disjoint ranges and manifest
+//! v4.
 
 use super::files::retire;
 use super::follow::{drain_buffers, write_drained};
@@ -8,10 +9,11 @@ use super::*;
 use crate::regular;
 
 impl IndexWriter {
-    /// Reads each live unreadable document once. Successful reads restore both
-    /// term and trigram postings; failures keep their marker. Empty sets do
-    /// no work. The host calls this once per full pass, before following new
-    /// documents, never once per budgeted follow chunk.
+    /// Reads each live unreadable document once. Successful reads restore
+    /// term/trigram postings and pair filters; failures keep their marker.
+    /// Empty sets do no work. The host calls this once per full pass,
+    /// before following new documents, never once per budgeted follow
+    /// chunk.
     ///
     /// Each owning segment is rewritten once without purging dead postings,
     /// preserving dormant revival permissions and existing reader pins. Buffer,
@@ -164,6 +166,18 @@ impl IndexWriter {
             let _ = fs::remove_file(scratch);
             result
         };
+        let old = owner.and_then(|_| self.current.pairs[at].as_ref());
+        let inputs = recovery
+            .pairs
+            .iter()
+            .map(|p| p.3.as_ref())
+            .chain(std::iter::once(old))
+            .map(|p| {
+                p.map(|p| PairFile::open(PacedInput::new(p.source(), budget.pace)?))
+                    .transpose()
+                    .map(Option::flatten)
+            })
+            .collect::<Result<Vec<_>, ReadError>>()?;
         Self::write_pair(
             &self.dir,
             number,
@@ -171,7 +185,38 @@ impl IndexWriter {
             first,
             last,
             budget.stopped,
-            (|file| fill(file, false), |file| fill(file, true)),
+            (
+                |file| fill(file, false),
+                |file| fill(file, true),
+                |file| {
+                    Ok(crate::pair::storage::write(
+                        file,
+                        (first, last),
+                        |doc| {
+                            // Recovered entries replace their old filter even
+                            // when absent. Retained dead ids otherwise keep
+                            // their original filter.
+                            let recovered = recovery.docs.binary_search(&doc).is_ok();
+                            let selected = if recovered {
+                                inputs[..recovery.pairs.len()].iter().flatten().find(|p| {
+                                    let (a, b) = p.range();
+                                    (a..=b).contains(&doc)
+                                })
+                            } else {
+                                inputs
+                                    .last()
+                                    .and_then(Option::as_ref)
+                                    .filter(|_| owner.is_some())
+                            };
+                            match selected {
+                                Some(pair) => pair.filter(doc),
+                                None => Ok(None),
+                            }
+                        },
+                        budget.pace,
+                    )?)
+                },
+            ),
         )
     }
 }
@@ -182,6 +227,7 @@ struct Recovery {
     docs: Vec<u32>,
     terms: Inverter,
     pairs: Vec<WrittenPair>,
+    filters: Vec<(u32, Option<PairFilter>)>,
     start: usize,
     next_number: u64,
 }
@@ -192,6 +238,7 @@ impl Recovery {
             docs: Vec::new(),
             terms: Inverter::new(buffer),
             pairs: Vec::new(),
+            filters: Vec::new(),
             start: 0,
             next_number,
         }
@@ -206,8 +253,18 @@ impl Recovery {
     ) -> Result<(), Error> {
         let distinct = writer.trigrams.distinct_count(bytes);
         if self.start < self.docs.len()
-            && (PairBuffer::full(&self.terms, &writer.trigrams, budget.buffer)
-                || !PairBuffer::fits(writer.trigrams.len(), distinct))
+            && (PairBuffer::full(
+                &self.terms,
+                &writer.trigrams,
+                self.filters
+                    .iter()
+                    .map(|(_, p)| {
+                        p.as_ref().map_or(0, PairFilter::len)
+                            + size_of::<(u32, Option<PairFilter>)>()
+                    })
+                    .sum(),
+                budget.buffer,
+            ) || !PairBuffer::fits(writer.trigrams.len(), distinct))
         {
             self.flush(writer, budget)?;
         }
@@ -221,6 +278,10 @@ impl Recovery {
             return Err(error.into());
         }
         writer.trigrams.add(doc, bytes)?;
+        self.filters.push((
+            doc,
+            PairFilter::extract(bytes, &mut ferret_text::Scratch::default(), &mut Vec::new()),
+        ));
         self.docs.push(doc);
         Ok(())
     }
@@ -238,8 +299,7 @@ impl Recovery {
             (self.docs.len() - self.start) as u32,
             range,
             budget.pace,
-            terms,
-            trigrams,
+            (terms, trigrams, std::mem::take(&mut self.filters)),
         )?);
         self.next_number += 1;
         self.start = self.docs.len();

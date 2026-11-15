@@ -10,6 +10,7 @@ pub struct View {
     pub(super) manifest: Manifest,
     pub(super) segments: Vec<Arc<Segment<File>>>,
     pub(super) trigrams: Vec<Arc<Segment<File>>>,
+    pub(super) pairs: Vec<Option<Arc<PairFile<File>>>>,
     /// Transient retry selection; no partial output is retained. Append-only
     /// follow work must not let another policy choice reset a large retry.
     pub(super) pending_merge: OnceLock<Vec<u64>>,
@@ -32,6 +33,13 @@ impl View {
             + self.pending_merge.get().map_or(0, |selection| {
                 selection.capacity() * std::mem::size_of::<u64>()
             })
+            + self.pairs.capacity() * size_of::<Option<Arc<PairFile<File>>>>()
+            + self
+                .pairs
+                .iter()
+                .flatten()
+                .map(|p| p.resident_bytes() + size_of::<PairFile<File>>())
+                .sum::<usize>()
             + self.manifest.segments.capacity() * std::mem::size_of::<SegmentEntry>()
             + self.manifest.unreadable.capacity() * std::mem::size_of::<u32>()
             + self.trigrams.capacity() * std::mem::size_of::<Arc<Segment<File>>>()
@@ -104,6 +112,25 @@ impl View {
     /// Trigram segments in the same order and ranges as `segments()`.
     pub fn trigrams(&self) -> &[Arc<Segment<File>>] {
         &self.trigrams
+    }
+
+    /// Stored pair filter for this exact DocId, absent outside coverage or
+    /// when the file, version or entry is missing. Present empty is distinct.
+    pub fn pair_filter(&self, doc: u32) -> Result<Option<PairFilter>, ReadError> {
+        let at = self.manifest.segments.partition_point(|s| s.last < doc);
+        match self.pairs.get(at).and_then(Option::as_ref) {
+            Some(pair) => pair.filter(doc),
+            None => Ok(None),
+        }
+    }
+
+    /// Tri-state pair probe. Absence must admit a candidate (Rule 3).
+    pub fn pair_contains(&self, doc: u32, key: u64) -> Result<Option<bool>, ReadError> {
+        let at = self.manifest.segments.partition_point(|s| s.last < doc);
+        match self.pairs.get(at).and_then(Option::as_ref) {
+            Some(pair) => pair.contains(doc, key),
+            None => Ok(None),
+        }
     }
 
     /// Every document whose postings hold `term`, ascending, across the
@@ -209,11 +236,12 @@ impl View {
                 return Ok(None);
             }
             match open_pairs(dir, &manifest, threads) {
-                Ok((segments, trigrams)) => {
+                Ok((segments, trigrams, pairs)) => {
                     return Ok(Some(Self {
                         manifest,
                         segments,
                         trigrams,
+                        pairs,
                         pending_merge: OnceLock::new(),
                     }));
                 }

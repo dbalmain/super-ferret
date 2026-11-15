@@ -13,8 +13,8 @@
 //! module does open are the index's own: segments and the manifest, all
 //! inside the directory the host names.
 //!
-//! **Commit.** Both files of a pair are written to temporaries, synced,
-//! checked against their intended heads and renamed
+//! **Commit.** All three files of a segment group are written to temporaries,
+//! synced, checked against their intended heads and renamed
 //! into place, and only then named by a new manifest (write, fsync, rename,
 //! directory fsync). A crash at any point leaves the old manifest or the
 //! new one, never a manifest naming a missing file; files no manifest names
@@ -41,6 +41,7 @@ use ferret_text::{TERM_VERSION, TRIGRAM_VERSION};
 use crate::live::DocSet;
 use crate::manifest::{Manifest, SegmentEntry};
 use crate::merge;
+use crate::pair::{PairFile, PairFilter};
 use crate::segment::{Inverter, ReadError, Segment, Sizes, TrigramInverter, WriteError, Writer};
 
 mod files;
@@ -63,10 +64,11 @@ struct PairBuffer;
 impl PairBuffer {
     const CAPACITY: usize = 3_145_728;
 
-    fn full(terms: &Inverter, trigrams: &TrigramInverter, bound: usize) -> bool {
+    fn full(terms: &Inverter, trigrams: &TrigramInverter, pair_bytes: usize, bound: usize) -> bool {
         terms
             .memory()
             .saturating_add(trigrams.len().saturating_mul(16))
+            .saturating_add(pair_bytes)
             >= bound
     }
 
@@ -326,10 +328,11 @@ impl IndexWriter {
         let usable = Manifest::read(dir)?.filter(|m| fits(m, catalog));
         let opened = match usable {
             Some(manifest) => match open_pairs(dir, &manifest, threads) {
-                Ok((segments, trigrams)) => Some(View {
+                Ok((segments, trigrams, pairs)) => Some(View {
                     manifest,
                     segments,
                     trigrams,
+                    pairs,
                     pending_merge: OnceLock::new(),
                 }),
                 Err(Error::Io(error)) if error.kind() != io::ErrorKind::NotFound => {
@@ -345,6 +348,7 @@ impl IndexWriter {
                 manifest: Manifest::empty(catalog.incarnation),
                 segments: Vec::new(),
                 trigrams: Vec::new(),
+                pairs: Vec::new(),
                 pending_merge: OnceLock::new(),
             }),
             poisoned: false,
@@ -558,9 +562,10 @@ impl IndexWriter {
         Ok(())
     }
 
-    /// Writes, checks and installs both outputs before manifest publication.
-    /// The term file is written here while the trigram file is written on a
-    /// second thread: the two are independent until both are renamed.
+    /// Writes, checks and installs all three outputs before manifest
+    /// publication. The term file is written here while the trigram file is
+    /// written on a second thread: the two are independent until both are
+    /// renamed.
     fn write_pair(
         dir: &Path,
         number: u64,
@@ -568,16 +573,25 @@ impl IndexWriter {
         first: u32,
         last: u32,
         stopped: &(dyn Fn() -> bool + Sync),
-        (terms, trigrams): (
+        (terms, trigrams, pairs): (
             impl FnOnce(&File) -> Result<Sizes, Error>,
             impl FnOnce(&File) -> Result<Sizes, Error> + Send,
+            impl FnOnce(&File) -> Result<Sizes, Error>,
         ),
     ) -> Result<WrittenPair, Error> {
-        let pair = Self::prepare_pair(dir, number, docs, first, last, stopped, (terms, trigrams))?;
+        let pair = Self::prepare_pair(
+            dir,
+            number,
+            docs,
+            first,
+            last,
+            stopped,
+            (terms, trigrams, pairs),
+        )?;
         Self::install_pair(dir, pair, stopped)
     }
 
-    /// Streams and validates a pair without installing either final name.
+    /// Streams and validates a group without installing its final names.
     fn prepare_pair(
         dir: &Path,
         number: u64,
@@ -585,9 +599,10 @@ impl IndexWriter {
         first: u32,
         last: u32,
         stopped: &(dyn Fn() -> bool + Sync),
-        (terms, trigrams): (
+        (terms, trigrams, pairs): (
             impl FnOnce(&File) -> Result<Sizes, Error>,
             impl FnOnce(&File) -> Result<Sizes, Error> + Send,
+            impl FnOnce(&File) -> Result<Sizes, Error>,
         ),
     ) -> Result<WrittenPair, Error> {
         let open = |tri: bool, file: File, sizes: Sizes| -> Result<_, Error> {
@@ -615,9 +630,9 @@ impl IndexWriter {
                 {
                     inherit();
                 }
-                write_output(dir, number, true, stopped, trigrams)
+                write_output(dir, number, "tri", stopped, trigrams)
             });
-            let term = write_output(dir, number, false, stopped, terms);
+            let term = write_output(dir, number, "seg", stopped, terms);
             let trigram = match trigram.join() {
                 Ok(result) => result,
                 Err(panic) => std::panic::resume_unwind(panic),
@@ -627,6 +642,16 @@ impl IndexWriter {
         let (_, file, sizes) = term_written?;
         hit(Point::TermSynced)?;
         let (_, trigram_file, trigram_sizes) = trigram_written?;
+        hit(Point::TrigramSynced)?;
+        let (_, pair_file, pair_sizes) = write_output(dir, number, "pair", stopped, pairs)?;
+        hit(Point::FilterSynced)?;
+        let pair_file = PairFile::open(pair_file)?.ok_or(ReadError::Head)?;
+        if pair_file.range() != (first, last)
+            || pair_file.source().metadata()?.len() != pair_sizes.total()
+        {
+            return Err(ReadError::Head.into());
+        }
+        let pair_file = Arc::new(pair_file);
         let segment = open(false, file, sizes)?;
         let trigram = open(true, trigram_file, trigram_sizes)?;
         let entry = SegmentEntry {
@@ -642,11 +667,13 @@ impl IndexWriter {
             trigram_keys: trigram_sizes.terms,
             trigram_pairs: trigram_sizes.pairs,
             trigram_digest: trigram.digest(),
+            pair_bytes: pair_sizes.total(),
+            pair_digest: pair_file.digest(),
         };
         if stopped() {
             return Err(Error::Cancelled);
         }
-        Ok((entry, segment, trigram))
+        Ok((entry, segment, trigram, Some(pair_file)))
     }
 
     /// Only the publishing thread installs names, with no workers outstanding.
@@ -655,7 +682,7 @@ impl IndexWriter {
         pair: WrittenPair,
         stopped: &(dyn Fn() -> bool + Sync),
     ) -> Result<WrittenPair, Error> {
-        let (entry, segment, trigram) = pair;
+        let (entry, segment, trigram, pair_file) = pair;
         let temp = dir.join(format!("tmp-{}.seg", entry.number));
         let trigram_temp = dir.join(format!("tmp-{}.tri", entry.number));
         if stopped() {
@@ -665,12 +692,17 @@ impl IndexWriter {
         hit(Point::TermRenamed)?;
         fs::rename(trigram_temp, dir.join(entry.trigram_file_name()))?;
         hit(Point::PairRenamed)?;
+        fs::rename(
+            dir.join(format!("tmp-{}.pair", entry.number)),
+            dir.join(entry.pair_file_name()),
+        )?;
+        hit(Point::FilterRenamed)?;
         File::open(dir)?.sync_all()?;
         hit(Point::SegmentWritten)?;
         if stopped() {
             return Err(Error::Cancelled);
         }
-        Ok((entry, segment, trigram))
+        Ok((entry, segment, trigram, pair_file))
     }
 
     fn publish(
@@ -678,6 +710,7 @@ impl IndexWriter {
         mut manifest: Manifest,
         segments: Vec<Arc<Segment<File>>>,
         trigrams: Vec<Arc<Segment<File>>>,
+        pairs: Vec<Option<Arc<PairFile<File>>>>,
     ) -> Result<(), Error> {
         manifest.sequence += 1;
         self.publishing = true;
@@ -701,6 +734,7 @@ impl IndexWriter {
             manifest,
             segments,
             trigrams,
+            pairs,
             pending_merge,
         });
         self.publishing = false;
@@ -715,6 +749,7 @@ impl IndexWriter {
                 sequence,
                 ..manifest
             },
+            Vec::new(),
             Vec::new(),
             Vec::new(),
         )
@@ -758,13 +793,21 @@ fn seams() -> impl FnOnce() + Send {
     }
 }
 
-type WrittenPair = (SegmentEntry, Arc<Segment<File>>, Arc<Segment<File>>);
+type WrittenPair = (
+    SegmentEntry,
+    Arc<Segment<File>>,
+    Arc<Segment<File>>,
+    Option<Arc<PairFile<File>>>,
+);
 /// Places a test can stop an operation, as a crash would.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Point {
     /// A segment is synced and renamed into place; no manifest names it.
     SegmentWritten,
     TermSynced,
+    TrigramSynced,
+    FilterSynced,
+    FilterRenamed,
     TermRenamed,
     PairRenamed,
     /// The new manifest is renamed into place, before the directory sync.

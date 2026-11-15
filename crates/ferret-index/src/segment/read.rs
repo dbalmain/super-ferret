@@ -216,20 +216,20 @@ pub struct Segment<R> {
 }
 
 /// Each section's `(offset, length, checksum)`, in [`Section`] order.
-type Table = [(u64, u64, [u8; 16]); ALL];
+pub(crate) type Table = [(u64, u64, [u8; 16]); ALL];
 
 /// A segment head whose fields and digest have been checked.
-struct Head {
+pub(crate) struct Head {
     /// The head's bytes, ending in its digest.
     bytes: Vec<u8>,
     sections: &'static [Section],
-    info: Info,
+    pub(crate) info: Info,
 }
 
 impl Head {
     /// Reads the head of a segment of `size` bytes and checks its magic,
     /// version, codecs, digest and fixed fields.
-    fn read(source: &impl ReadAt, size: u64) -> Result<Self, ReadError> {
+    pub(crate) fn read(source: &impl ReadAt, size: u64, expected: u32) -> Result<Self, ReadError> {
         let mut head = vec![0; size.min(HEAD_MAX as u64) as usize];
         source.read_exact_at(&mut head, 0)?;
         if head.len() < 12 || head[..8] != MAGIC {
@@ -243,7 +243,9 @@ impl Head {
             return Err(ReadError::Layout);
         }
         let (dictionary, postings) = (u32_at(&head, 16), u32_at(&head, 20));
-        let Some(sections) = sections(dictionary).filter(|_| postings == POSTINGS_CODEC) else {
+        let Some(sections) =
+            sections(dictionary).filter(|_| dictionary == expected && postings == POSTINGS_CODEC)
+        else {
             return Err(ReadError::Codec {
                 dictionary,
                 postings,
@@ -280,7 +282,7 @@ impl Head {
 
     /// The section table, checked to tile the `size`-byte file after the
     /// head.
-    fn table(&self, size: u64) -> Result<Table, ReadError> {
+    pub(crate) fn table(&self, size: u64) -> Result<Table, ReadError> {
         let head = &self.bytes;
         let mut table = [(0u64, 0u64, [0u8; 16]); ALL];
         let mut expect = head.len() as u64;
@@ -304,7 +306,7 @@ impl Head {
     }
 
     /// The head's own BLAKE3-128.
-    fn digest(&self) -> [u8; 16] {
+    pub(crate) fn digest(&self) -> [u8; 16] {
         let mut digest = [0; 16];
         digest.copy_from_slice(&self.bytes[self.bytes.len() - 16..]);
         digest
@@ -312,7 +314,11 @@ impl Head {
 }
 
 /// `section` read whole and checked against its sum in `table`.
-fn read_whole(source: &impl ReadAt, table: &Table, section: Section) -> Result<Vec<u8>, ReadError> {
+pub(crate) fn read_whole(
+    source: &impl ReadAt,
+    table: &Table,
+    section: Section,
+) -> Result<Vec<u8>, ReadError> {
     let (offset, len, sum) = table[section as usize];
     let mut bytes = vec![0; usize::try_from(len).map_err(|_| ReadError::Layout)?];
     source.read_exact_at(&mut bytes, offset)?;
@@ -326,7 +332,7 @@ impl<R: ReadAt> Segment<R> {
     /// Reads and checks the head, the block index and the chunk sums.
     pub fn open(source: R) -> Result<Self, ReadError> {
         let size = source.size()?;
-        let head = Head::read(&source, size)?;
+        let head = Head::read(&source, size, super::DICTIONARY_CODEC)?;
         let table = head.table(size)?;
         let index = read_whole(&source, &table, Section::Index)?;
         let sums = read_whole(&source, &table, Section::Sums)?;
