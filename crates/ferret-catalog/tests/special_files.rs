@@ -305,7 +305,6 @@ fn symlinked_regular_state_files_still_open() {
             symlink(&moved, &path).unwrap();
         }
         let catalog = Catalog::open(&s.0).unwrap().unwrap();
-        catalog.load_all().unwrap();
         drop(Writer::open(&s.0).unwrap());
     });
 }

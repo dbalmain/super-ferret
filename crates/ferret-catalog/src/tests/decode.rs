@@ -6,6 +6,7 @@ use std::path::Path;
 use crate::format::{self, COLUMNS, Column, HEADER, SECTIONS, TABLE_END};
 use crate::packed;
 use crate::{
+    LazyCatalog,
     BeginError, Catalog, Content, DecodeError, InoId, NameId, OpenError, Section, Stat,
     Transaction, WorkTreeKind,
 };
@@ -159,9 +160,9 @@ fn set_block_base(bytes: &mut [u8], column: Column, block: usize, base: u64) {
 /// Reads everything a catalog offers through every accessor whose sections
 /// are loaded. A panic anywhere here is the failure validation exists to
 /// prevent.
-fn exercise(catalog: &Catalog) -> usize {
+fn exercise(loaded: &dyn Fn(Section) -> bool, catalog: &Catalog) -> usize {
     use Section::*;
-    let has = |sections: &[Section]| sections.iter().all(|&s| catalog.is_loaded(s));
+    let has = |sections: &[Section]| sections.iter().all(|&s| loaded(s));
     let mut touched = 0;
     let mut path = Vec::new();
     if has(&[Names, NameHeap]) {
@@ -305,10 +306,10 @@ fn resigned(mut bytes: Vec<u8>) -> Vec<u8> {
 
 /// Opens `dir` lazily and loads `sections`: `None` when the open or the load
 /// is refused.
-fn lazy(dir: &Path, sections: &[Section]) -> Option<Catalog> {
-    let catalog = Catalog::open(dir).ok()??;
-    catalog.load(sections).ok()?;
-    Some(catalog)
+fn lazy(dir: &Path, sections: &[Section]) -> Option<(LazyCatalog, Catalog)> {
+    let lazy = LazyCatalog::open(dir).ok()??;
+    let catalog = lazy.project(sections).ok()?;
+    Some((lazy, catalog))
 }
 
 /// Every name is found by `lookup` in its parent under its own bytes: the
@@ -328,7 +329,7 @@ fn assert_lookups_agree(catalog: &Catalog, context: &str) {
 #[test]
 fn the_sample_decodes_and_every_section_is_populated() {
     let catalog = Catalog::from_bytes(sample("decode-populated")).unwrap();
-    assert!(exercise(&catalog) > 0);
+    assert!(exercise(&|_| true, &catalog) > 0);
     assert_lookups_agree(&catalog, "sample");
     assert_eq!(catalog.roots().count(), 2);
     assert_eq!(catalog.work_trees().count(), 1);
@@ -397,8 +398,8 @@ fn a_file_truncated_under_an_open_reader_is_an_error_on_load() {
     let bytes = sample("decode-shrink");
     let scratch = Scratch::new("decode-shrink-lazy");
     write_catalog(&scratch.path, &bytes);
-    let catalog = Catalog::open(&scratch.path).unwrap().unwrap();
-    catalog.load(&[Section::Names]).unwrap();
+    let catalog = LazyCatalog::open(&scratch.path).unwrap().unwrap();
+    catalog.project(&[Section::Names]).unwrap();
     std::fs::OpenOptions::new()
         .write(true)
         .open(super::snapshot(&scratch.path))
@@ -406,7 +407,7 @@ fn a_file_truncated_under_an_open_reader_is_an_error_on_load() {
         .set_len(section_start(&bytes, Section::Docs) as u64 + 1)
         .unwrap();
     assert!(matches!(
-        catalog.load(&[Section::Docs]),
+        catalog.project(&[Section::Docs]),
         Err(OpenError::Io(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof
     ));
     assert!(catalog.is_loaded(Section::Names) && !catalog.is_loaded(Section::Docs));
@@ -437,9 +438,9 @@ fn every_single_bit_flip_is_refused_when_its_section_loads() {
                         (start..end).contains(&at)
                     })
                     .unwrap();
-                let catalog = Catalog::open(&scratch.path).unwrap().unwrap();
+                let catalog = LazyCatalog::open(&scratch.path).unwrap().unwrap();
                 assert!(
-                    matches!(catalog.load(&[damaged]),
+                    matches!(catalog.project(&[damaged]),
                     Err(OpenError::Decode(DecodeError::Corrupt(label))) if label == damaged.label()),
                     "{context}: {damaged:?} did not reject its changed byte"
                 );
@@ -448,8 +449,8 @@ fn every_single_bit_flip_is_refused_when_its_section_loads() {
             // Loading any one section (with what it needs) either fails or
             // leaves every accessor it enables safe.
             for section in SECTIONS {
-                if let Some(catalog) = lazy(&scratch.path, &[section]) {
-                    exercise(&catalog);
+                if let Some((lazy, catalog)) = lazy(&scratch.path, &[section]) {
+                    exercise(&|s| lazy.is_loaded(s), &catalog);
                 }
             }
             // Loaded lazily, a whole file is accepted exactly when the
@@ -480,17 +481,17 @@ fn a_corrupt_section_fails_only_the_load_that_reads_it() {
     let scratch = Scratch::new("decode-partial-lazy");
     write_catalog(&scratch.path, &resigned(bytes.clone()));
 
-    let catalog = Catalog::open(&scratch.path).unwrap().unwrap();
+    let catalog = LazyCatalog::open(&scratch.path).unwrap().unwrap();
     let names = [
         Section::Names,
         Section::NameHeap,
         Section::DirNames,
         Section::Roots,
     ];
-    catalog.load(&names).unwrap();
-    assert!(exercise(&catalog) > 0);
+    let view = catalog.project(&names).unwrap();
+    assert!(exercise(&|s| catalog.is_loaded(s), &view) > 0);
     assert!(matches!(
-        catalog.load(&[Section::Docs]),
+        catalog.project(&[Section::Docs]),
         Err(OpenError::Decode(DecodeError::Corrupt("docs")))
     ));
     assert!(!catalog.is_loaded(Section::Docs));
@@ -555,10 +556,10 @@ fn a_blocked_column_whose_table_misplaces_a_block_is_rejected_on_load() {
                 "{context}"
             );
             write_catalog(&scratch.path, &resigned(bad.clone()));
-            let catalog = Catalog::open(&scratch.path).unwrap().unwrap();
+            let catalog = LazyCatalog::open(&scratch.path).unwrap().unwrap();
             assert!(
                 matches!(
-                    catalog.load(&[column.section()]),
+                    catalog.project(&[column.section()]),
                     Err(OpenError::Decode(DecodeError::Corrupt(l))) if l == label
                 ),
                 "{context}"
@@ -574,10 +575,10 @@ fn a_section_loads_what_it_is_checked_against() {
     // cross-section check never runs against a section that is not there.
     let scratch = Scratch::new("decode-needs");
     write_catalog(&scratch.path, &sample("decode-needs-sample"));
-    let catalog = Catalog::open(&scratch.path).unwrap().unwrap();
+    let catalog = LazyCatalog::open(&scratch.path).unwrap().unwrap();
     assert!(SECTIONS.iter().all(|&s| !catalog.is_loaded(s)));
     assert_eq!(catalog.bytes_read(), TABLE_END as u64);
-    catalog.load(&[Section::Roots]).unwrap();
+    catalog.project(&[Section::Roots]).unwrap();
     let loaded: Vec<Section> = SECTIONS
         .into_iter()
         .filter(|&s| catalog.is_loaded(s))
@@ -887,9 +888,9 @@ fn a_dictionary_index_past_the_end_is_rejected_on_load() {
     set_raw(&mut bad, Column::Mode, 0, 7);
     let scratch = Scratch::new("decode-dict-index-lazy");
     write_catalog(&scratch.path, &resigned(bad.clone()));
-    let catalog = Catalog::open(&scratch.path).unwrap().unwrap();
+    let catalog = LazyCatalog::open(&scratch.path).unwrap().unwrap();
     assert!(matches!(
-        catalog.load(&[Section::Mode]),
+        catalog.project(&[Section::Mode]),
         Err(OpenError::Decode(DecodeError::Corrupt("mode")))
     ));
     assert_eq!(
@@ -1100,8 +1101,8 @@ fn every_accessor_needs_only_the_section_it_documents() {
     let scratch = Scratch::new("decode-accessors");
     write_catalog(&scratch.path, &sample("decode-accessors-src"));
     for &(sections, name, call) in ACCESSORS {
-        let catalog = Catalog::open(&scratch.path).unwrap().unwrap();
-        catalog.load(sections).unwrap();
+        let catalog = LazyCatalog::open(&scratch.path).unwrap().unwrap();
+        let catalog = catalog.project(sections).unwrap();
         let touched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(&catalog)))
             .unwrap_or_else(|_| panic!("{name} read a section loading {sections:?} did not load"));
         assert!(touched > 0, "{name}: the sample must exercise it");
@@ -1253,7 +1254,7 @@ fn a_resident_conversion_is_the_same_whatever_threads_start() {
         };
         let asked = Arc::clone(&seams.asked);
         let _seams = seams.set();
-        let converted = match Catalog::open(dir) {
+        let converted = match LazyCatalog::open(dir) {
             Ok(Some(catalog)) => catalog.into_resident(),
             Ok(None) => panic!("no catalog"),
             Err(e) => Err(e),
@@ -1284,9 +1285,9 @@ fn a_resident_conversion_is_the_same_whatever_threads_start() {
         let mut flipped = bytes.clone();
         flipped[(start + end) / 2] ^= 0x10;
         write_catalog(&corrupt.path, &flipped);
-        let serial = Catalog::open(&corrupt.path)
+        let serial = LazyCatalog::open(&corrupt.path)
             .map(|catalog| catalog.unwrap())
-            .and_then(|catalog| catalog.load_all().map(|()| catalog))
+            .and_then(|catalog| catalog.load_all())
             .map(drop)
             .map_err(|e| format!("{e:?}"));
         refused += usize::from(serial.is_err());
@@ -1315,7 +1316,7 @@ fn a_small_resident_conversion_starts_no_thread() {
     let seams = Seams::default();
     let asked = std::sync::Arc::clone(&seams.asked);
     let _seams = seams.set();
-    let catalog = Catalog::open(&scratch.path).unwrap().unwrap();
+    let catalog = LazyCatalog::open(&scratch.path).unwrap().unwrap();
     catalog.into_resident().unwrap();
     assert_eq!(asked.load(Ordering::Relaxed), 0);
 }

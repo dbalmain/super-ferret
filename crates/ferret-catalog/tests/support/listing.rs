@@ -35,7 +35,6 @@ fn stat_key(s: Stat) -> StatKey {
     ])
 }
 pub(crate) fn listings(c: &Catalog) -> Vec<Listing> {
-    c.load_all().unwrap();
     let mut rows = Vec::new();
     let mut add = |path: Vec<u8>, target: Target| {
         let (kind, stat, hash, refs, link, traversed, entries) = match target {

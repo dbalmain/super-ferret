@@ -104,7 +104,7 @@ fn framing_open_is_header_only_and_families_load_once() {
         p.log().bytes_read(),
         fs::metadata(log_path(&s)).unwrap().len()
     );
-    let effective = Catalog::open(&s.path).unwrap().unwrap();
+    let effective = crate::LazyCatalog::open(&s.path).unwrap().unwrap();
     assert_eq!(effective.generation(), g);
     assert_eq!(
         effective.bytes_read(),
@@ -117,16 +117,16 @@ fn framing_open_is_header_only_and_families_load_once() {
 #[test]
 fn racing_loads_read_each_section_once() {
     let s = fixture("log-race");
-    let serial = Catalog::open(&s.path).unwrap().unwrap();
-    serial.load(&[Section::DocRefs]).unwrap();
+    let serial = crate::LazyCatalog::open(&s.path).unwrap().unwrap();
+    serial.project(&[Section::DocRefs]).unwrap();
     for round in 0..20 {
-        let catalog = Catalog::open(&s.path).unwrap().unwrap();
+        let catalog = crate::LazyCatalog::open(&s.path).unwrap().unwrap();
         let start = std::sync::Barrier::new(8);
         std::thread::scope(|scope| {
             for _ in 0..8 {
                 scope.spawn(|| {
                     start.wait();
-                    catalog.load(&[Section::DocRefs]).unwrap();
+                    catalog.project(&[Section::DocRefs]).unwrap();
                 });
             }
         });
@@ -207,7 +207,7 @@ fn unloaded_corruption_and_later_append_do_not_change_pinned_reads() {
     fs::write(log_path(&s), bytes).unwrap();
     let new = Published::open(&s.path).unwrap().unwrap();
     new.log().records(Family::Namespace).map(drop).unwrap();
-    new.checkpoint().load(&[Section::Names]).unwrap();
+    new.checkpoint().project(&[Section::Names]).unwrap();
     assert!(new.log().records(Family::Inodes).map(drop).is_err());
     assert!(Writer::open(&s.path).is_err());
 }
@@ -746,7 +746,7 @@ fn simultaneous_writer_opens_have_one_winner_and_readers_do_not_lock() {
         .unwrap()
         .unwrap()
         .checkpoint()
-        .load(&[Section::Names])
+        .project(&[Section::Names])
         .unwrap();
     release.wait();
     for thread in threads {

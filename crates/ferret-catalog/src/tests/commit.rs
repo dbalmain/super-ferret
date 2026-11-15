@@ -157,7 +157,6 @@ fn an_old_reader_keeps_its_generation_across_a_commit() {
     let reader = Catalog::open(&scratch.path).unwrap().unwrap();
 
     commit(&scratch.path, |txn| fill(txn, &["three"]));
-    reader.load_all().unwrap();
     assert_eq!(names(&reader), ["/g/one", "/g/two"]);
     assert_eq!(
         reader.inode(reader.name(crate::NameId(1)).child).stat,
@@ -244,19 +243,20 @@ fn a_first_publication_syncs_every_ancestor_of_the_index_directory() {
 }
 
 #[test]
-fn catalog_clones_share_lazy_checked_buffers_after_checkpoint_retirement() {
+fn projections_share_lazy_checked_buffers_after_checkpoint_retirement() {
     let scratch = Scratch::new("shared-reader");
     commit(&scratch.path, |txn| fill(txn, &["old"]));
-    let reader = Catalog::open(&scratch.path).unwrap().unwrap();
-    let shared = reader.clone();
+    let lazy = crate::LazyCatalog::open(&scratch.path).unwrap().unwrap();
     commit(&scratch.path, |txn| fill(txn, &["new"]));
-    shared.load(&[crate::Section::Names]).unwrap();
-    assert!(reader.is_loaded(crate::Section::Names));
-    let bytes = reader.bytes_read();
-    reader.load(&[crate::Section::Names]).unwrap();
-    assert_eq!(reader.bytes_read(), bytes);
+    let shared = lazy.project(&[crate::Section::Names]).unwrap();
+    assert!(lazy.is_loaded(crate::Section::Names));
+    let bytes = lazy.bytes_read();
+    let reader = lazy.project(&[crate::Section::Names, crate::Section::Roots]).unwrap();
+    assert!(lazy.bytes_read() > bytes, "roots read once");
+    let bytes = lazy.bytes_read();
+    lazy.project(&[crate::Section::Names]).unwrap();
+    assert_eq!(lazy.bytes_read(), bytes);
     assert_eq!(reader.name_heap().as_ptr(), shared.name_heap().as_ptr());
     assert_eq!(reader.generation(), shared.generation());
-    reader.load_all().unwrap();
     assert_eq!(names(&reader), ["/g/old"]);
 }

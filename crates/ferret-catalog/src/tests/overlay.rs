@@ -127,11 +127,11 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
         drop(w);
         assert_eq!(fs::read(s.path.join("current")).unwrap(), before, "{label}");
         signed(&s, &c);
-        let view = Catalog::open(&s.path).unwrap().unwrap();
+        let view = crate::LazyCatalog::open(&s.path).unwrap().unwrap();
         let result = if full {
             view.load_all()
         } else {
-            view.load(&[Section::Roots])
+            view.project(&[Section::Roots])
         };
         assert!(result.is_err(), "reader {label}");
     }
@@ -169,8 +169,8 @@ fn birth_fields_and_declared_live_counts_are_checked_before_access() {
             c.records.retain(|r| !matches!(r, Record::LifePut { .. }));
         }
         signed(&s, &c);
-        let view = Catalog::open(&s.path).unwrap().unwrap();
-        assert!(view.load(&[Section::Size]).is_err(), "case {case}");
+        let view = crate::LazyCatalog::open(&s.path).unwrap().unwrap();
+        assert!(view.project(&[Section::Size]).is_err(), "case {case}");
         assert!(!view.is_loaded(Section::Size));
         assert!(!view.is_loaded(Section::Names));
         assert!(!view.is_loaded(Section::NameHeap));
@@ -225,17 +225,17 @@ fn unused_payload_damage_does_not_fail_a_name_or_metadata_query() {
         let offset = tx + crate::format::u64_at(&bad, d + 8) as usize;
         bad[offset] ^= 1;
         fs::write(&path, bad).unwrap();
-        let names = Catalog::open(&s.path).unwrap().unwrap();
+        let names = crate::LazyCatalog::open(&s.path).unwrap().unwrap();
         if family == Family::Namespace {
-            assert!(names.load(&[Section::Roots]).is_err());
+            assert!(names.project(&[Section::Roots]).is_err());
             continue;
         }
-        names.load(&[Section::Roots]).unwrap();
-        assert_eq!(names.name(NameId(0)).bytes, b"renamed");
+        let view = names.project(&[Section::Roots]).unwrap();
+        assert_eq!(view.name(NameId(0)).bytes, b"renamed");
         assert!(!names.is_loaded(Section::Size));
         assert!(
             names
-                .load(&[if family == Family::Inodes {
+                .project(&[if family == Family::Inodes {
                     Section::Size
                 } else if family == Family::Docs {
                     Section::Docs
@@ -245,9 +245,9 @@ fn unused_payload_damage_does_not_fail_a_name_or_metadata_query() {
                 .is_err()
         );
         if matches!(family, Family::Docs | Family::Aux) {
-            let meta = Catalog::open(&s.path).unwrap().unwrap();
-            meta.load(&[Section::Size]).unwrap();
-            assert_eq!(meta.size(InoId(1)), file_stat(2).size);
+            let meta = crate::LazyCatalog::open(&s.path).unwrap().unwrap();
+            let view = meta.project(&[Section::Size]).unwrap();
+            assert_eq!(view.size(InoId(1)), file_stat(2).size);
             assert!(!meta.is_loaded(Section::Names));
         }
     }
@@ -285,7 +285,6 @@ fn pinned_effective_views_and_keep_survive_later_append_and_epoch_unlink() {
     let new = tx.commit().unwrap();
     assert!(!s.path.join("snapshot.0").exists());
     assert!(!s.path.join("changes.0").exists());
-    old.load_all().unwrap();
     assert_eq!(old.name(NameId(0)).bytes, b"first");
     assert_eq!(new.name(NameId(0)).bytes, b"second");
     assert_ne!(old.generation().checkpoint, new.generation().checkpoint);
@@ -340,7 +339,7 @@ fn incremental_orphan_and_type_damage_is_rejected_after_a_checked_predecessor() 
         assert_eq!(fs::read(s.path.join("current")).unwrap(), before);
         drop(w);
         signed(&s, &bad);
-        let view = Catalog::open(&s.path).unwrap().unwrap();
+        let view = crate::LazyCatalog::open(&s.path).unwrap().unwrap();
         assert!(view.load_all().is_err(), "reader case {case}");
     }
 }
@@ -366,7 +365,6 @@ fn same_sequence_key_removals_and_additions_form_one_run() {
     c.counts[1] -= 1;
     w.commit(w.generation(), &c).unwrap();
     for view in [w.view(), Catalog::open(&s.path).unwrap().unwrap()] {
-        view.load_all().unwrap();
         assert_eq!(view.lookup(InoId(0), b"old"), Some(NameId(0)));
         assert_eq!(view.children(InoId(0)).collect::<Vec<_>>(), vec![NameId(0)]);
         assert_eq!(view.lookup(InoId(0), b"zz-ignored"), None);
@@ -397,7 +395,6 @@ fn listings_follow_the_overlay_only_in_directories_it_touched() {
     });
     let mut w = Writer::open(&s.path).unwrap();
     let view = w.view();
-    view.load_all().unwrap();
     let dir = |name: &[u8]| view.name(view.lookup(InoId(0), name).unwrap()).child;
     let (a, b, c) = (dir(b"a"), dir(b"b"), dir(b"c"));
     let x = view.lookup(a, b"x").unwrap();
@@ -427,7 +424,6 @@ fn listings_follow_the_overlay_only_in_directories_it_touched() {
     w.commit(w.generation(), &changes(&s, vec![renamed]))
         .unwrap();
     for view in [w.view(), Catalog::open(&s.path).unwrap().unwrap()] {
-        view.load_all().unwrap();
         assert_eq!(names(&view, a), [b"y".to_vec()]);
         assert_eq!(
             names(&view, b),
@@ -459,8 +455,8 @@ fn removing_a_directory_incoming_edge_requires_retiring_or_reparenting_it() {
     assert!(w.commit(w.generation(), &c).is_err());
     drop(w);
     signed(&s, &c);
-    let view = Catalog::open(&s.path).unwrap().unwrap();
-    assert!(view.load(&[Section::Roots]).is_err());
+    let view = crate::LazyCatalog::open(&s.path).unwrap().unwrap();
+    assert!(view.project(&[Section::Roots]).is_err());
 }
 
 #[test]
@@ -495,15 +491,15 @@ fn document_reference_dependencies_load_effective_fields_and_check_bindings() {
             &[Section::Size, Section::Docs],
             &[Section::Docs, Section::Size],
         ] {
-            let view = Catalog::open(&s.path).unwrap().unwrap();
-            let result = view.load(sections);
+            let view = crate::LazyCatalog::open(&s.path).unwrap().unwrap();
+            let result = view.project(sections);
             if bad_refs {
                 assert!(result.is_err(), "{sections:?}");
                 assert!(!view.is_loaded(Section::DocRefs));
             } else {
-                result.unwrap();
-                assert_eq!(view.doc(InoId(1)), Some(crate::DocId(0)));
-                assert_eq!(view.doc_references(crate::DocId(0)), Some(1));
+                let loaded = result.unwrap();
+                assert_eq!(loaded.doc(InoId(1)), Some(crate::DocId(0)));
+                assert_eq!(loaded.doc_references(crate::DocId(0)), Some(1));
                 assert!(!view.is_loaded(Section::Names));
             }
         }
@@ -522,12 +518,13 @@ fn configured_paths_apply_committed_root_changes_without_loading_names() {
     );
     let mut writer = Writer::open(&s.path).unwrap();
     writer.commit(writer.generation(), &c).unwrap();
-    let view = Catalog::open(&s.path).unwrap().unwrap();
+    let view = crate::LazyCatalog::open(&s.path).unwrap().unwrap();
     assert_eq!(view.configured_paths().unwrap(), [b"/moved".to_vec()]);
     assert!(!view.is_loaded(Section::Names));
-    view.load(&[Section::Roots]).unwrap();
+    let loaded = view.project(&[Section::Roots]).unwrap();
     assert_eq!(
-        view.roots()
+        loaded
+            .roots()
             .map(|(_, path)| path.to_vec())
             .collect::<Vec<_>>(),
         view.configured_paths().unwrap()

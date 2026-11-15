@@ -70,7 +70,6 @@ fn stale_handles_fail_before_even_an_out_of_range_id_is_interpreted() {
             .is_err()
     );
     // Old descriptors remain readable after the retired filename is unlinked.
-    first.load_all().unwrap();
     assert_eq!(first.name(NameId(0)).bytes, b"a");
 }
 
@@ -200,8 +199,8 @@ fn coverage_policy_and_inode_reference_counts_survive_checkpoint_and_keep() {
     assert_eq!(catalog.retained_at(InoId(0)), Some(0));
     assert_eq!(catalog.policy(), hash(7));
     assert_eq!(catalog.doc_references(crate::DocId(0)), Some(2));
-    let lazy = Catalog::open(&scratch.path).unwrap().unwrap();
-    lazy.load(&[Section::Names]).unwrap();
+    let lazy = crate::LazyCatalog::open(&scratch.path).unwrap().unwrap();
+    lazy.project(&[Section::Names]).unwrap();
     assert!(!lazy.is_loaded(Section::DocRefs));
     assert!(!lazy.is_loaded(Section::RetainedAt));
     assert!(!lazy.is_loaded(Section::Policy));

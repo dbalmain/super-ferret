@@ -43,7 +43,6 @@ fn walk_build_and_empty_overlay_checkpoint_have_identical_bytes() {
             txn.add(b);
         });
         let view = reopen(&s.path);
-        view.load_all().unwrap();
         let path = s.path.join("contract.catalog");
         let out = fs::OpenOptions::new()
             .create_new(true)
@@ -146,7 +145,6 @@ fn pinned_unloaded_readers_and_unchanged_sequence_handles_survive_dense_remappin
             .join(format!("snapshot.{}", generation.checkpoint))
             .exists()
     );
-    old.load_all().unwrap();
     assert_eq!(
         super::paths(&old).into_keys().collect::<Vec<_>>(),
         super::paths(&new).into_keys().collect::<Vec<_>>()
@@ -531,7 +529,6 @@ fn compaction_keeps_revealed_names_through_renumbering() {
         "/root/.kept/.env",
     ];
     let revealed = |catalog: &crate::Catalog| {
-        catalog.load_all().unwrap();
         let mut paths: Vec<String> = catalog
             .names()
             .filter(|&(id, _)| catalog.is_revealed(id))
@@ -589,7 +586,6 @@ fn independent_directory_planes_match_through_build_compact_and_keep() {
     let mut txn = crate::Transaction::begin(&s.path, SNIFFER).unwrap();
     txn.keep(b"/root").unwrap();
     let kept = txn.commit().unwrap();
-    kept.load_all().unwrap();
     for catalog in [&view, &kept] {
         for n in 0..18 {
             let dir = at(catalog, &format!("/root/dir-{n:02}"));

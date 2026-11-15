@@ -347,14 +347,14 @@ fn configured_paths_do_not_load_or_validate_unrelated_names() {
         .unwrap();
     file.write_all_at(&[bytes[offset] ^ 1], offset as u64)
         .unwrap();
-    let catalog = Catalog::open(&scratch.path).unwrap().unwrap();
+    let catalog = crate::LazyCatalog::open(&scratch.path).unwrap().unwrap();
     assert_eq!(
         catalog.configured_paths().unwrap(),
         [b"/a".to_vec(), b"/b".to_vec(), b"/c".to_vec()]
     );
     assert!(!catalog.is_loaded(Section::Names));
     assert!(!catalog.is_loaded(Section::Roots));
-    assert!(catalog.load(&[Section::Roots]).is_err());
+    assert!(catalog.project(&[Section::Roots]).is_err());
 }
 
 #[test]
@@ -374,7 +374,7 @@ fn configured_paths_reject_a_damaged_root_checksum() {
     file.write_all_at(&[bytes[offset] ^ 1], offset as u64)
         .unwrap();
     assert!(
-        Catalog::open(&scratch.path)
+        crate::LazyCatalog::open(&scratch.path)
             .unwrap()
             .unwrap()
             .configured_paths()

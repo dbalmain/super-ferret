@@ -62,7 +62,6 @@ fn document_scans_poll_stop_at_row_checkpoints() {
         }
         txn.add(batch);
     });
-    catalog.load(&[crate::Section::Docs]).unwrap();
     let asks = std::cell::Cell::new(0);
     let mut found = Vec::new();
     assert!(catalog.for_each_doc(

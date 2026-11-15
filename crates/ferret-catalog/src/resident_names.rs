@@ -660,9 +660,7 @@ mod build_tests {
         }
         txn.add(b);
         txn.commit().unwrap();
-        let catalog = Catalog::open(dir).unwrap().unwrap();
-        catalog.load_all().unwrap();
-        catalog
+        Catalog::open(dir).unwrap().unwrap()
     }
 
     fn keys(keys: &Keys) -> (u32, usize, &[u8]) {
