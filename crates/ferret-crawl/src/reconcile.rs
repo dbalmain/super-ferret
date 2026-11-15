@@ -302,8 +302,9 @@ impl<'a> Tree<'a> {
             let i = *tokens.get(&token).ok_or_else(|| invalid("listing token"))?;
             dirs[i].entries = Some(count);
         }
-        // D26 discards the whole denied prefix. Its included descendants must
-        // not keep Traverse ancestors alive after failed re-inclusion (D29).
+        // Denial discards the whole denied prefix. Its included descendants
+        // must not keep Traverse ancestors alive after failed
+        // re-inclusion (D29).
         if !protection.denied.is_empty() {
             let mut denied: Vec<_> = dirs
                 .iter()
@@ -362,7 +363,7 @@ impl<'a> Tree<'a> {
                 d.included = true;
             }
         }
-        // D29: only ancestors of an included row survive a Traverse
+        // Only ancestors of an included row survive a Traverse
         // observation.
         for batch in batches {
             for i in 0..batch.file_count() {

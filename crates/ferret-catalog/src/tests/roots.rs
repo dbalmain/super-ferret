@@ -330,7 +330,7 @@ fn a_kept_inner_root_allows_the_outer_to_change() {
     assert_eq!(roots_of(&removed), ["/a/b", "/ab"]);
 }
 
-// Grep coverage must not reintroduce D111's whole-catalog startup cost.
+// Grep coverage must not require a whole-catalog scan at startup.
 #[test]
 fn configured_paths_do_not_load_or_validate_unrelated_names() {
     use crate::Section;

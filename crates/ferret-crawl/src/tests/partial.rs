@@ -1,4 +1,4 @@
-//! D119: a new root whose walk faulted with nothing old to anchor it is
+//! A new root whose walk faulted with nothing old to anchor it is
 //! withdrawn from the run, and the healthy disjoint roots publish. Every test
 //! faults its root the way the field report did, with a self-looping
 //! `.ferretignore` symlink, so the real walker raises the real `ReadIgnore`.
@@ -390,10 +390,10 @@ fn a_withdrawn_root_is_reported_when_reconciling_falls_back_to_a_full_rewalk() {
 /// over an existing empty catalog, or a resident session's recrawl.
 const UNDURABLE_CHILD: &str = "FERRET_UNDURABLE_CHILD";
 
-/// D119 withdraws `bad`, then the new generation is renamed into place and the
-/// step after the rename fails (the catalog's `ManifestRename` seam, through
-/// `$FERRET_CATALOG_TEST_FAIL`; its `DirectorySync` seam also fires on the
-/// ancestor syncs every writer begins with, so it cannot single out this
+/// The run withdraws `bad`, then the new generation is renamed into place and
+/// the step after the rename fails (the catalog's `ManifestRename` seam,
+/// through `$FERRET_CATALOG_TEST_FAIL`; its `DirectorySync` seam also fires on
+/// the ancestor syncs every writer begins with, so it cannot single out this
 /// one). The generation is visible without `bad`, so the error must still
 /// carry the withdrawal: a caller that saw only the durability error would
 /// report a complete run. The failure is injected by environment, so each case

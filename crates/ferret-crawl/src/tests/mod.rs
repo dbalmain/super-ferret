@@ -221,7 +221,7 @@ pub(crate) fn mkfifo(path: &Path) {
     assert!(status.success(), "mkfifo {}: {status}", path.display());
 }
 
-/// D22: a configured root ignores git configuration above it, even when the
+/// A configured root ignores git configuration above it, even when the
 /// root is physically inside a work tree. This pins the root boundary in the
 /// real walker rather than only testing the policy constructor.
 #[test]
@@ -332,7 +332,7 @@ fn gitignore_applies_inside_a_work_tree_and_not_outside_one() {
 }
 
 #[test]
-// D13: an excluded directory is traversed, not entered, so a `.ferretignore`
+// An excluded directory is traversed, not entered, so a `.ferretignore`
 // inside it does not apply. The `!` that re-includes lives at the level above.
 fn a_ferretignore_bang_reincludes_under_an_excluded_directory() {
     let dir = Scratch::new("reinclude");

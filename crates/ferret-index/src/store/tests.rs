@@ -357,7 +357,7 @@ fn a_tokenizer_version_change_rebuilds_through_coverage() {
     assert_eq!(answers(&writer.view(), &catalog), catalog.truth(&corpus));
 }
 
-/// D60 index-first opens defer catalog bounds/identity until the later
+/// Index-first opens defer catalog bounds/identity until the later
 /// catalog read, while rejecting incompatible term and trigram versions.
 #[test]
 fn an_unpaired_pin_requires_compatible_later_catalog_bounds_and_versions() {
@@ -2071,7 +2071,7 @@ fn closing_segments(dir: &Dir, corpus: &Corpus) -> IndexWriter {
     writer
 }
 
-/// D137: all workers must join before cleanup, and a wave publishes only
+/// All workers must join before cleanup, and a wave publishes only
 /// complete pairs in plan order. Drive the actual streaming/crash seams.
 #[test]
 fn closing_wave_preserves_answers_order_and_cleans_failed_outputs() {
@@ -2318,7 +2318,7 @@ fn closing_wave_cleans_a_failed_worker_and_preserves_a_published_prefix() {
     }
 }
 
-// D142: unchanged content must recover from a transient read failure. The
+// Unchanged content must recover from a transient read failure. The
 // marker alone cannot prove recovery: assert real term and trigram postings,
 // including a term shared with documents on either side of the hole.
 #[test]
@@ -2530,7 +2530,7 @@ fn retry_publication_crashes_keep_either_the_marker_or_all_recovered_postings() 
     }
 }
 
-// D142 round 2: k recoveries in one owner must publish exactly one replacement,
+// K recoveries in one owner must publish exactly one replacement,
 // even when a tiny buffer spills each recovered document separately.
 #[test]
 fn retries_batch_each_owner_into_one_publication_with_bounded_buffers() {

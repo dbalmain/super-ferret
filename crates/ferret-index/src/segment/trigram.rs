@@ -245,8 +245,9 @@ impl TrigramInverter {
             std::mem::swap(&mut self.pairs, &mut self.scratch);
         }
         observe(self.allocated_bytes() + writer.allocated_bytes());
-        // D70 charges radix scratch by this flush's length. Retaining its
-        // capacity would instead charge the largest previous segment.
+        // The buffer budget charges radix scratch by this flush's length.
+        // Retaining its capacity would instead charge the largest
+        // previous segment.
         self.scratch = Vec::new();
         let mut start = 0;
         while start < count {
@@ -347,7 +348,7 @@ mod tests {
 
     #[test]
     fn rejected_admission_preserves_capacity_order_and_contents() {
-        // Rejection at capacity used to grow the fixed pair reservation.
+        // Rejected admission must leave the fixed pair reservation unchanged.
         let mut inverter = TrigramInverter::with_capacity(4);
         inverter.add(7, b"abcde").unwrap();
         let pairs = inverter.pairs.clone();

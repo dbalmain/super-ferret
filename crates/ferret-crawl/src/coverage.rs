@@ -31,7 +31,7 @@ impl Protection {
     }
 }
 
-/// D26: only directory EACCES is a covered opaque observation, not retention.
+/// Only directory EACCES is a covered opaque observation, not retention.
 pub(crate) fn directory_denied(fault: &CoverageFault) -> bool {
     matches!(fault.op, IoOp::OpenDir | IoOp::List | IoOp::Reopen)
         && fault.error.raw_os_error() == Some(rustix::io::Errno::ACCESS.raw_os_error())

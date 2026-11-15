@@ -109,7 +109,7 @@ fn adjoining_transitions_and_day_boundaries_preserve_extreme_instants() {
         future: Some(Posix::parse(b"EST5EDT,M3.2.0,M11.1.0").unwrap()),
         leap_seconds: false,
     };
-    // D139 round 2: adjoining-year transitions exceed i64 even when the
+    // Adjoining-year transitions exceed i64 even when the
     // timestamp fits. They must remain real instants, never clamped events.
     assert_eq!(zone.offset(i64::MAX), -18000);
     assert_eq!(zone.offset(i64::MIN), -18000);

@@ -38,7 +38,7 @@ fn own_flags_are_the_rg_flags_the_parser_took() {
     }
 }
 
-// hidden names show unless `--rg`; an explicit switch wins in
+// Hidden names show unless `--rg`; an explicit switch wins in
 // either mode, in argv order.
 #[test]
 fn rg_mode_decides_hidden_unless_a_switch_does() {

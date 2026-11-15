@@ -1,7 +1,7 @@
 //! Names, inodes and documents: the only mutable state in Super Ferret.
 //!
 //! `(parent inode, name) → inode → document → content hash`, with dense ids
-//! assigned here (DECISIONS.md D4, D5). Ignored names carry type tags and have
+//! assigned here. Ignored names carry type tags and have
 //! no inode row. A rename, move or duplicate changes
 //! this crate's tables and nothing else. Also owns the contiguous name heap
 //! that filename search scans (D14), and document liveness.
@@ -10,10 +10,10 @@
 //! crawler fills [`Batch`]es and hands over finished hashes.
 //!
 //! - [`batch`]: the rows a walk worker produces.
-//! - `build`: merges batches and carried roots into tables (D29, D30, D31).
+//! - `build`: merges batches and carried roots into tables.
 //! - `format`: the snapshot file, its encoder and its validating decoder.
 //! - [`read`]: [`Catalog`], one opened generation, and its accessors.
-//! - [`transaction`]: checkpoint writer: lock, carry-over, commit (D26, D32).
+//! - [`transaction`]: checkpoint writer: lock, carry-over, commit.
 //! - [`log`]: durable changes, published prefixes and lazy family checks.
 
 pub mod batch;
@@ -87,7 +87,7 @@ pub struct NameId(pub u32);
 
 /// A document permanently bound to one content hash in its incarnation.
 /// Fresh allocation is monotonic; a covered death can retain a dormant
-/// permission for revival (D4, D36, D60 A′). Forgotten ids stay holes.
+/// permission for revival. Forgotten ids stay holes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DocId(pub u32);
 
@@ -103,7 +103,7 @@ pub enum ContentState {
     Binary = 1,
     /// Hashed; the inode has a document.
     Hashed = 2,
-    /// Could not be read, or changed while it was read (D26, D33).
+    /// Could not be read, or changed while it was read.
     Fault = 3,
 }
 

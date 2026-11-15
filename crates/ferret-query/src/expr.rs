@@ -1,4 +1,4 @@
-//! The boolean grammar (D62 A, D71 A): `AND`, `OR`, `NOT`, `(` and `)` as whole
+//! The boolean grammar: `AND`, `OR`, `NOT`, `(` and `)` as whole
 //! arguments over atoms, parsed into a [`Node`] tree, and the Kleene
 //! evaluation of a tree on one row. Word operators accept any ASCII case.
 //! An atom may contain operator words; an argument also holding a later atom

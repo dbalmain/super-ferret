@@ -7,7 +7,7 @@
 //!
 //! **Seam.** This crate never opens a document. A follow pass asks the
 //! host's `read` callback for each document's bytes by DocId; the host
-//! opens it through the crawl's checked path and catalog key (D21, D55) and
+//! opens it through the crawl's checked path and catalog key and
 //! paces it. Liveness and the catalog's identity arrive as a
 //! [`CatalogView`], since this crate cannot see the catalog. The files this
 //! module does open are the index's own: segments and the manifest, all
@@ -58,7 +58,7 @@ pub use view::View;
 /// The fixed trigram allocation is separate from this charge (D70).
 pub const BUFFER: usize = 64 << 20;
 
-/// D70 revision 5 B. This seam owns admission and the fixed reservation.
+/// This seam owns admission and the fixed reservation.
 struct PairBuffer;
 impl PairBuffer {
     const CAPACITY: usize = 3_145_728;

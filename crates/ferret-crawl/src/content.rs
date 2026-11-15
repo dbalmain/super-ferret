@@ -2,8 +2,8 @@
 //! follow pass. `ferret-index` never opens a file; its host hands it these
 //! bytes.
 //!
-//! Follow reads a document only if it is still the version the catalog recorded
-//! (D21, D33): every directory on its path is opened `O_NOFOLLOW` and must
+//! Follow reads a document only if it is still the version the catalog
+//! recorded: every directory on its path is opened `O_NOFOLLOW` and must
 //! have the catalogued `(dev, ino)`, the file is opened `O_NOFOLLOW` beneath
 //! its parent's descriptor and must match the catalog's stat, and a second
 //! `fstat` after the read must still match. Anything else is a

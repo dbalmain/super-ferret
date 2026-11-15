@@ -1,4 +1,4 @@
-//! The single writer: one run of `ferret index` (D26, D32, D34, D37).
+//! The single writer: one run of `ferret index`.
 //!
 //! ```text
 //! begin(dir)   create dir, take dir/lock (refused if held); before a

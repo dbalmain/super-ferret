@@ -30,7 +30,7 @@ fn completion_child(name: &str) -> bool {
     }
 }
 
-// the owner cannot step or lend while task zero is blocked.
+// The owner cannot step or lend while task zero is blocked.
 // Every other task in its run must still reach the real publisher.
 #[test]
 fn indexed_run_is_stolen_while_its_head_is_blocked() {

@@ -1037,7 +1037,7 @@ fn open_or_create_publishes_once_and_never_releases_the_lock() {
     assert_ne!(kept.view().policy(), [9; 16]);
 }
 
-/// D127: a `NamePut`'s revealed flag is bit 0 of its header's byte 1. It
+/// A `NamePut`'s revealed flag is bit 0 of its header's byte 1. It
 /// round-trips; any other value there, or that byte set on another record,
 /// is refused when the family loads.
 #[test]

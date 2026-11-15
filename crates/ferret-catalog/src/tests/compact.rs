@@ -445,7 +445,7 @@ fn cumulative_bursts_cross_the_record_limit_before_the_triggering_delta_is_appen
     }
 }
 
-/// D127: compaction keeps which names are revealed through renumbering,
+/// Compaction keeps which names are revealed through renumbering,
 /// whether the snapshot or a later log `NamePut` set the flag last. A birth
 /// that sorts first moves every root child's name id, so a section copied
 /// without remapping would name the wrong entries.

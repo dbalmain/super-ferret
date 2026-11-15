@@ -1,5 +1,5 @@
 //! Settling a run's coverage faults: protection for a bounded observation,
-//! the initial checkpoint's faults, and D119's withdrawal of a new disjoint
+//! the initial checkpoint's faults, and withdrawal of a new disjoint
 //! root that cannot be anchored.
 
 use super::plan::strictly_inside;
@@ -84,7 +84,7 @@ pub(super) fn initial(
     }
 }
 
-/// D119: withdraws from this run each refreshed root that the previous
+/// Withdraws from this run each refreshed root that the previous
 /// generation lacks, that is disjoint from every other configured root, and
 /// whose own batches and faults `unusable` rejects. Its observations and
 /// faults leave the run and it leaves the plan's roots, so no generation

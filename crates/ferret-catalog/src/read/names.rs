@@ -8,7 +8,7 @@ use crate::seek::gallop;
 
 impl Catalog {
     /// Every name, NUL-terminated, in `NameId` order: the bytes a filename
-    /// scan reads (D14, D28). Needs [`Section::NameHeap`]. Resident catalogs
+    /// scan reads. Needs [`Section::NameHeap`]. Resident catalogs
     /// do not retain this heap. A NUL never occurs inside a name.
     pub fn name_heap(&self) -> &[u8] {
         self.section(Section::NameHeap)
@@ -258,7 +258,7 @@ impl Catalog {
     }
 
     /// Whether search should suppress this ancestor of a re-included entry
-    /// (D29 compatibility). Find sees an ordinary directory inode. Needs
+    /// for compatibility. Find sees an ordinary directory inode. Needs
     /// [`Section::Traversed`].
     pub fn is_traversed(&self, dir: InoId) -> bool {
         if let Some(Record::DirPut { flags, .. }) = self.ns_record(overlay::DIR, dir.0) {

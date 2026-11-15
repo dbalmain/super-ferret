@@ -178,7 +178,7 @@ fn name_of(tmp: &Tmp, catalog: &Catalog, rel: &str) -> ferret_catalog::NameId {
         .unwrap()
 }
 
-/// D135 C: moving a held ancestor cannot redirect the next file's read,
+/// Moving a held ancestor cannot redirect the next file's read,
 /// even when the old path is replaced by a directory or a symlink.
 #[test]
 fn a_held_directory_is_checked_only_when_opened() {
@@ -221,7 +221,7 @@ fn a_held_directory_is_checked_only_when_opened() {
     }
 }
 
-/// D135 C still checks identity on open. The replacement contains the very
+/// Opening a directory still checks identity. The replacement contains the very
 /// same file inode, so file checks cannot mask a missing directory check.
 #[test]
 fn a_directory_replaced_before_its_first_open_is_refused() {

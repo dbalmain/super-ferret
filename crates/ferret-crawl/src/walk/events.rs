@@ -91,7 +91,7 @@ pub enum WorkTreeKind {
     Submodule,
 }
 
-/// A work tree whose top is the directory being entered (D23, D33).
+/// A work tree whose top is the directory being entered.
 ///
 /// Only work trees at or below the root are reported: nothing above a root is
 /// read (D22). A symlinked `.git`, a `.git` file that names no readable gitdir,

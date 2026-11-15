@@ -149,7 +149,7 @@ pub(crate) const HASH_ROW: usize = 16;
 pub enum Section {
     /// Name rows: parent, child, heap offset.
     Names,
-    /// The name bytes a filename scan reads (D14, D28).
+    /// The name bytes a filename scan reads.
     NameHeap,
     /// Each directory's own name edge (D30).
     DirNames,

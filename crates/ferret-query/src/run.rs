@@ -329,7 +329,7 @@ impl Query {
     }
 }
 
-/// name and metadata tests on one name at a time, in any order the caller
+/// Name and metadata tests on one name at a time, in any order the caller
 /// gives: a content-driven plan's rows, tested by each verifying thread for its
 /// own names. Each tester keeps its own path cache, so threads share nothing.
 pub(crate) struct NameTester<'q, 'c> {

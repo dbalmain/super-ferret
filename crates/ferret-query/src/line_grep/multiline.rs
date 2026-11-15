@@ -261,7 +261,7 @@ fn select(
         }
     }
     if plan.invert {
-        // select the lines no match touches, then limit those.
+        // Select the lines no match touches, then limit those.
         let mut left = plan.max_count.unwrap_or(u64::MAX);
         let mut selected = Vec::new();
         let mut next = 0;

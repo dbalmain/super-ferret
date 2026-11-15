@@ -619,8 +619,7 @@ mod tests {
         }
     }
 
-    /// The reviewer's probe: 32 MiB of zeros used to be read whole before
-    /// the magic was checked.
+    /// Reject an invalid magic after reading the header, even for a large file.
     #[test]
     fn a_large_zero_filled_manifest_is_refused_after_its_head() {
         let dir = Scratch::new("zeros");

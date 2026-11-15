@@ -134,7 +134,7 @@ fn zone_process() {
         assert!(oracle.status.success());
         assert_eq!(oracle.stdout, b"Australia +0000");
     }
-    // neither an ordinary plan nor an epoch-only directive may open a
+    // Neither an ordinary plan nor an epoch-only directive may open a
     // zone file. Explicit ISO offsets bypass local-zone selection too.
     assert!(!super::super::zone::loaded());
     for expression in [
