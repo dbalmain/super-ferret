@@ -71,10 +71,10 @@ impl std::error::Error for Error {}
 /// Warm the retained hash ordinal at writer open or checkpoint adoption.
 /// Otherwise the first small transaction would sort the entire dormant base;
 /// clones share this initialized OnceLock across the checkpoint epoch.
-fn resident_view(catalog: Catalog) -> Result<Catalog, Error> {
-    let view = catalog.into_resident().map_err(Error::Previous)?;
+fn resident_view(catalog: Catalog) -> Catalog {
+    let view = catalog.into_resident();
     view.dormant_state();
-    Ok(view)
+    view
 }
 
 impl Writer {
@@ -93,8 +93,8 @@ impl Writer {
             recover(dir, &pinned).map_err(Error::Previous)?;
             let mut manifest = pinned.manifest.clone();
             let mut budget = crate::budget::Budget::open(&pinned).map_err(Error::Previous)?;
-            let current = pinned.into_catalog();
-            let current = resident_view(current)?;
+            let current = pinned.into_lazy().into_resident().map_err(Error::Previous)?;
+            current.dormant_state();
             current.name_references();
             let path = dir.join(format!("changes.{}", manifest.generation.checkpoint));
             if manifest.log_end == 0 {
@@ -149,7 +149,7 @@ impl Writer {
             log,
             manifest,
             poisoned: false,
-            current: resident_view(catalog)?,
+            current: resident_view(catalog),
             budget,
             bulk: None,
         })
@@ -226,8 +226,9 @@ impl Writer {
         let layout = crate::format::decode_table(&bytes, file.metadata().map_err(Error::Io)?.len())
             .map_err(Error::Invalid)?;
         let mut manifest = Manifest::from_layout(&layout);
-        let current = Catalog::open_checkpoint(file, &manifest).map_err(Error::Previous)?;
-        current.load_all().map_err(Error::Previous)?;
+        let current = crate::LazyCatalog::open_checkpoint(file, &manifest)
+            .and_then(|lazy| lazy.load_all())
+            .map_err(Error::Previous)?;
         current.name_references();
         self.poisoned = true;
         crate::transaction::publish(&self.dir, &temp, &current).map_err(|e| match e {
@@ -241,7 +242,7 @@ impl Writer {
         )
         .map_err(Error::Undurable)?;
         self.manifest = manifest;
-        self.current = resident_view(current)?;
+        self.current = resident_view(current);
         self.budget =
             crate::budget::Budget::empty(self.current.inode_count(), self.current.name_count());
         self.poisoned = false;
@@ -295,7 +296,7 @@ impl Writer {
         )
         .map_err(Error::Undurable)?;
         self.budget = crate::budget::Budget::empty(current.inode_count(), current.name_count());
-        self.current = resident_view(current)?;
+        self.current = resident_view(current);
         self.poisoned = false;
         Ok(())
     }
@@ -403,7 +404,7 @@ impl Writer {
         publication::sync(&self.log, Point::LogSync).map_err(Error::Io)?;
         publish_manifest(&self.dir, &next)?;
         self.manifest = next;
-        self.current = resident_view(current)?;
+        self.current = resident_view(current);
         self.budget = budget;
         self.poisoned = false;
         Ok(self.manifest.generation)

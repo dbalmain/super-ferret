@@ -194,7 +194,12 @@ impl Transaction {
             Err(OpenError::Decode(DecodeError::Version(_))) => None,
             Ok(Some(pinned)) => {
                 crate::log::recover(dir, &pinned).map_err(BeginError::Previous)?;
-                Some(pinned.into_catalog())
+                Some(
+                    pinned
+                        .into_lazy()
+                        .load_all()
+                        .map_err(BeginError::Previous)?,
+                )
             }
             other => {
                 other.map_err(BeginError::Previous)?;
@@ -204,9 +209,6 @@ impl Transaction {
         };
         if previous.is_none() {
             sync_ancestors(dir).map_err(BeginError::Io)?;
-        }
-        if let Some(old) = &previous {
-            old.load_all().map_err(BeginError::Previous)?;
         }
 
         Ok(Self::from_locked(dir.to_owned(), lock, previous, sniffer))

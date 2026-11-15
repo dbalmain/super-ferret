@@ -20,7 +20,7 @@ use crate::generation::{Manifest, checksum};
 use crate::publication::{self, Point};
 use crate::read::open_state;
 use crate::regular::{self, Access};
-use crate::{Catalog, DecodeError, Generation, OpenError};
+use crate::{DecodeError, Generation, LazyCatalog, OpenError};
 
 pub(crate) const HEADER: u64 = 64;
 const LOG_MAGIC: &[u8; 8] = b"FERRETCL";
@@ -74,7 +74,7 @@ pub struct Log {
 /// framing only; neither recovery nor payload checks occur until requested.
 pub struct Published {
     manifest: Manifest,
-    checkpoint: Catalog,
+    checkpoint: LazyCatalog,
     log: Log,
 }
 
@@ -120,7 +120,7 @@ impl Published {
                         DecodeError::Corrupt("change log"),
                     )?)
                 };
-                let checkpoint = Catalog::open_checkpoint(snapshot, &manifest)?;
+                let checkpoint = LazyCatalog::open_checkpoint(snapshot, &manifest)?;
                 let log = Log::open(file, &manifest, checkpoint.manifest().counters).map_err(
                     |cause| OpenError::Log {
                         checkpoint: manifest.generation.checkpoint,
@@ -152,7 +152,7 @@ impl Published {
         self.manifest.generation
     }
     /// Explicit base checkpoint access, never an effective overlay view.
-    pub fn checkpoint(&self) -> &Catalog {
+    pub fn checkpoint(&self) -> &LazyCatalog {
         &self.checkpoint
     }
     pub fn log(&self) -> &Log {
@@ -165,7 +165,7 @@ impl Published {
         self.manifest.counts
     }
     /// Consumes this pinned pair into an effective, lazily checked reader.
-    pub fn into_catalog(self) -> Catalog {
+    pub fn into_lazy(self) -> LazyCatalog {
         self.checkpoint.with_log(self.manifest, self.log)
     }
 }

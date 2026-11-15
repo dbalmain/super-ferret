@@ -135,12 +135,28 @@ impl Projection {
         );
     }
 }
-/// A view owns its prefix, or shares a predecessor and one checked transaction.
+/// A loaded overlay: the families a view's projection reads, replayed and
+/// checked over its checkpoint. A family the projection did not need is
+/// empty, and nothing reads it; a whole view has every family.
 #[derive(Clone)]
 pub(crate) struct Overlay {
     pub(crate) manifest: Manifest,
     pub(crate) base: Catalog,
-    log: Option<Arc<Log>>,
+    families: [Projection; 4],
+    namespace: Arc<Namespace>,
+    /// Log bytes read to load it, its predecessors' included.
+    read: u64,
+}
+/// Loads the checkpoint sections a step needs and returns the checkpoint
+/// with them, the others empty.
+pub(crate) type Loader<'a> = dyn Fn(&[Section]) -> Result<Catalog, OpenError> + 'a;
+/// An overlay as it loads, family by family, each checked as it arrives:
+/// the log of a published generation, or one transaction over a checked
+/// predecessor. [`Pending::snapshot`] hands out what has loaded.
+pub(crate) struct Pending {
+    manifest: Manifest,
+    log: Option<Log>,
+    /// The writer's previous view, already checked whole.
     parent: Option<Arc<Overlay>>,
     delta: Vec<Arc<Record>>,
     families: [OnceLock<Projection>; 4],
@@ -151,6 +167,7 @@ pub(crate) struct Overlay {
     kinds_checked: OnceLock<()>,
     docs_checked: OnceLock<()>,
 }
+#[derive(Default)]
 pub(crate) struct Namespace {
     rows: Projection,
     keys: ChildKeys,
@@ -163,10 +180,26 @@ pub(crate) struct Namespace {
     pub(crate) spans: Vec<(usize, u32)>,
     references: BTreeMap<u32, i64>,
 }
-impl Overlay {
-    pub(crate) fn empty(base: Catalog, manifest: Manifest) -> Self {
+/// Whether epoch inode `id` is live, given the lifetime rows `ns`.
+fn live(ns: &Projection, next_inode: u32, base: &Catalog, id: u32) -> bool {
+    id < next_inode
+        && match ns.get(LIFE, id) {
+            Some(Record::InodeDelete { .. }) => false,
+            Some(Record::LifePut { .. }) => true,
+            _ => id < base.base_inode_count(),
+        }
+}
+/// A live inode's kind when the lifetime rows `ns` hold it.
+fn life_kind(ns: &Projection, id: u32) -> Option<Kind> {
+    match ns.get(LIFE, id) {
+        Some(Record::LifePut { kind, .. }) => Some(*kind),
+        Some(Record::InodeDelete { .. }) => panic!("dead inode"),
+        _ => None,
+    }
+}
+impl Pending {
+    fn empty(manifest: Manifest) -> Self {
         Self {
-            base,
             manifest,
             log: None,
             parent: None,
@@ -180,31 +213,23 @@ impl Overlay {
             docs_checked: OnceLock::new(),
         }
     }
-    pub(crate) fn new(base: Catalog, manifest: Manifest, log: Log) -> Self {
+    pub(crate) fn new(manifest: Manifest, log: Log) -> Self {
         Self {
-            log: Some(Arc::new(log)),
-            ..Self::empty(base, manifest)
+            log: Some(log),
+            ..Self::empty(manifest)
         }
     }
+    /// One transaction of `records` over `parent`, or over the checkpoint
+    /// alone.
     pub(crate) fn advance(
-        &self,
-        parent: Arc<Self>,
+        parent: Option<Arc<Overlay>>,
         manifest: Manifest,
         records: &[Record],
     ) -> Self {
         Self {
-            base: self.base.clone(),
-            manifest,
-            log: None,
-            parent: Some(parent),
+            parent,
             delta: records.iter().cloned().map(Arc::new).collect(),
-            families: Default::default(),
-            namespace: OnceLock::new(),
-            checked: OnceLock::new(),
-            fields_checked: OnceLock::new(),
-            aux_checked: OnceLock::new(),
-            kinds_checked: OnceLock::new(),
-            docs_checked: OnceLock::new(),
+            ..Self::empty(manifest)
         }
     }
     /// This family's transactions, each with its counters and records,
@@ -231,39 +256,76 @@ impl Overlay {
             )])
         }
     }
-    pub(crate) fn load(&self, family: Family) -> Result<(), OpenError> {
-        if self.families[family as usize].get().is_some() {
-            return Ok(());
+    /// Loads what a view reading `section` needs from the overlay, checking
+    /// it against the checkpoint sections `base` loads.
+    pub(crate) fn step(&self, base: &Loader, section: Section) -> Result<(), OpenError> {
+        self.family(base, Family::Namespace)?;
+        match section {
+            Section::Names
+            | Section::NameHeap
+            | Section::DirNames
+            | Section::Roots
+            | Section::Entries
+            | Section::Traversed
+            | Section::RetainedAt
+            | Section::Revealed => {
+                self.namespace(base)?;
+            }
+            Section::Links | Section::Specials | Section::WorkTrees => {
+                self.family(base, Family::Aux)?;
+                self.check_aux(base)?;
+            }
+            Section::Docs | Section::Dormant => {
+                self.family(base, Family::Docs)?;
+            }
+            Section::DocRefs => {
+                self.family(base, Family::Inodes)?;
+                self.check_fields(base)?;
+                self.family(base, Family::Docs)?;
+            }
+            Section::Strings | Section::Policy => {}
+            _ => {
+                self.family(base, Family::Inodes)?;
+                self.check_fields(base)?;
+            }
         }
-        let mut p = if let Some(parent) = &self.parent {
-            parent.load(family)?;
-            parent.projection(family).clone()
-        } else {
-            Projection::default()
-        };
+        self.check_documents(base)
+    }
+    /// The family's rows, replayed and checked on first use.
+    pub(crate) fn family(&self, base: &Loader, family: Family) -> Result<&Projection, OpenError> {
+        if let Some(p) = self.families[family as usize].get() {
+            return Ok(p);
+        }
+        let mut p = self
+            .parent
+            .as_ref()
+            .map_or_else(Projection::default, |parent| parent.projection(family).clone());
         let transactions = self.transactions(family)?;
+        let base = match family {
+            Family::Docs => base(&[Section::Docs, Section::Dormant])?,
+            _ => base(&[])?,
+        };
         if family == Family::Docs && p.dormant.is_none() {
-            self.base.load(&[Section::Dormant])?;
-            p.dormant = Some(self.base.dormant_state().clone());
+            p.dormant = Some(base.dormant_state().clone());
         }
         let mut counters = self
             .parent
             .as_ref()
-            .map_or(self.base.manifest().counters, |p| p.manifest.counters);
+            .map_or(base.manifest().counters, |p| p.manifest.counters);
         let mut counts = self
             .parent
             .as_ref()
-            .map_or(self.base.manifest().counts, |p| p.manifest.counts);
+            .map_or(base.manifest().counts, |p| p.manifest.counts);
         for (seq, next, records) in transactions {
             match family {
                 Family::Namespace => {
-                    self.check_inodes(&p, &records, counters, next, &mut counts)?
+                    check_inodes(&base, &p, &records, counters, next, &mut counts)?
                 }
-                Family::Docs => self.check_docs(&p, &records, counters, next, &mut counts)?,
+                Family::Docs => check_docs(&base, &p, &records, counters, next, &mut counts)?,
                 _ => {}
             }
             if family == Family::Docs {
-                self.advance_dormant(&mut p, &records, seq)?;
+                advance_dormant(&base, &mut p, &records, seq)?;
             }
             p.apply(seq, records.into_iter());
             counters = next;
@@ -276,19 +338,66 @@ impl Overlay {
         if family == Family::Docs && counts[3] != self.manifest.counts[3] {
             return Err(bad("live document count"));
         }
-        let _ = self.families[family as usize].set(p);
-        Ok(())
+        Ok(self.families[family as usize].get_or_init(|| p))
     }
-    /// Checks a transaction's inode lifetimes against the projection
-    /// before it, and counts its births and deaths into `counts`.
-    fn check_inodes(
-        &self,
-        p: &Projection,
-        records: &[Arc<Record>],
-        counters: [u32; 3],
-        next: [u32; 3],
-        counts: &mut [u32; 4],
-    ) -> Result<(), OpenError> {
+    /// What has loaded so far over `base`, as a view reads it.
+    pub(crate) fn snapshot(&self, base: Catalog) -> Overlay {
+        Overlay {
+            manifest: self.manifest.clone(),
+            base,
+            families: std::array::from_fn(|i| self.families[i].get().cloned().unwrap_or_default()),
+            namespace: self.namespace.get().cloned().unwrap_or_default(),
+            read: self.bytes_read(),
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn loaded(&self, section: Section) -> bool {
+        if self.families[Family::Namespace as usize].get().is_none() {
+            return false;
+        }
+        match section {
+            Section::Names
+            | Section::NameHeap
+            | Section::DirNames
+            | Section::Roots
+            | Section::Entries
+            | Section::Traversed
+            | Section::RetainedAt
+            | Section::Revealed => self.namespace.get().is_some(),
+            Section::Links | Section::Specials | Section::WorkTrees => {
+                self.families[Family::Aux as usize].get().is_some()
+            }
+            Section::Docs | Section::Dormant => {
+                self.families[Family::Docs as usize].get().is_some()
+                    && (self.families[Family::Inodes as usize].get().is_none()
+                        || self.docs_checked.get().is_some())
+            }
+            Section::DocRefs => self.docs_checked.get().is_some(),
+            Section::Strings | Section::Policy => true,
+            _ => self.fields_checked.get().is_some(),
+        }
+    }
+    pub(crate) fn generation(&self) -> crate::Generation {
+        self.manifest.generation
+    }
+    pub(crate) fn bytes_read(&self) -> u64 {
+        self.log.as_ref().map_or(0, Log::bytes_read) + self.parent.as_ref().map_or(0, |p| p.read)
+    }
+    /// Whether `id` is live by the lifetime rows `ns` of this overlay.
+    fn live_inode(&self, ns: &Projection, base: &Catalog, id: u32) -> bool {
+        live(ns, self.manifest.counters[0], base, id)
+    }
+}
+/// Checks a transaction's inode lifetimes against the projection
+/// before it, and counts its births and deaths into `counts`.
+fn check_inodes(
+    base: &Catalog,
+    p: &Projection,
+    records: &[Arc<Record>],
+    counters: [u32; 3],
+    next: [u32; 3],
+    counts: &mut [u32; 4],
+) -> Result<(), OpenError> {
         // Only LifePut/InodeDelete affect liveness and counts below;
         // most touched Namespace records are NamePut/DirPut and
         // never match. Key the last-wins map on id alone instead of
@@ -314,7 +423,7 @@ impl Overlay {
                         if old != kind {
                             return Err(bad("inode lifetime type changed"));
                         }
-                    } else if (*id < self.base.base_dir_count()) != (*kind == Kind::Dir) {
+                    } else if (*id < base.base_dir_count()) != (*kind == Kind::Dir) {
                         return Err(bad("base directory type changed"));
                     }
                 }
@@ -326,7 +435,7 @@ impl Overlay {
                     }
                     let dir = match p.get(LIFE, *id) {
                         Some(Record::LifePut { kind, .. }) => *kind == Kind::Dir,
-                        _ => *id < self.base.base_dir_count(),
+                        _ => *id < base.base_dir_count(),
                     };
                     counts[0] = counts[0]
                         .checked_sub(1)
@@ -340,17 +449,17 @@ impl Overlay {
         }
         check_births(&births, counters[0]..next[0], "inode allocation gaps")
     }
-    /// Checks a transaction's documents against the projection before it,
-    /// and counts its births and deaths into `counts`.
-    fn check_docs(
-        &self,
-        p: &Projection,
+/// Checks a transaction's documents against the projection before it,
+/// and counts its births and deaths into `counts`. `base` has Docs and
+/// Dormant.
+fn check_docs(
+    base: &Catalog,
+    p: &Projection,
         records: &[Arc<Record>],
         counters: [u32; 3],
         next: [u32; 3],
         counts: &mut [u32; 4],
     ) -> Result<(), OpenError> {
-        self.base.load(&[Section::Docs, Section::Dormant])?;
         let mut final_rows = BTreeMap::new();
         for r in records {
             final_rows.insert(record_key(r), r.as_ref());
@@ -369,8 +478,8 @@ impl Overlay {
                 Some(Record::DocDormant { hash, .. }) => (None, Some(*hash)),
                 Some(_) => (None, None),
                 None => (
-                    self.base.doc_hash(crate::DocId(id)),
-                    self.base.dormant_hash(crate::DocId(id)),
+                    base.doc_hash(crate::DocId(id)),
+                    base.dormant_hash(crate::DocId(id)),
                 ),
             };
             match r {
@@ -408,11 +517,11 @@ impl Overlay {
         }
         check_births(&births, counters[2]..next[2], "document allocation gaps")
     }
-    /// Checks a transaction's permission changes against the retained state
-    /// before it: dormant hashes stay unique and within the cap. Costs are in
-    /// the transaction's final document rows, not the retained table.
-    fn advance_dormant(
-        &self,
+/// Checks a transaction's permission changes against the retained state
+/// before it: dormant hashes stay unique and within the cap. Costs are in
+/// the transaction's final document rows, not the retained table.
+fn advance_dormant(
+        base: &Catalog,
         projection: &mut Projection,
         records: &[Arc<Record>],
         sequence: u64,
@@ -434,7 +543,7 @@ impl Overlay {
             let prior = match projection.get(DOC, id) {
                 Some(Record::DocDormant { hash, .. }) => Some(*hash),
                 Some(_) => None,
-                None => self.base.dormant_hash(crate::DocId(id)),
+                None => base.dormant_hash(crate::DocId(id)),
             };
             if let Some(hash) = prior {
                 removed.push((crate::DocId(id), hash));
@@ -450,74 +559,31 @@ impl Overlay {
             .advance(sequence, &removed, &added)
             .map_err(OpenError::Decode)
     }
-
-    pub(crate) fn loaded(&self, section: Section) -> bool {
-        if self.families[Family::Namespace as usize].get().is_none() {
-            return false;
-        }
-        match section {
-            Section::Names
-            | Section::NameHeap
-            | Section::DirNames
-            | Section::Roots
-            | Section::Entries
-            | Section::Traversed
-            | Section::RetainedAt
-            | Section::Revealed => self.namespace.get().is_some(),
-            Section::Links | Section::Specials | Section::WorkTrees => {
-                self.families[Family::Aux as usize].get().is_some()
-            }
-            Section::Docs | Section::Dormant => {
-                self.families[Family::Docs as usize].get().is_some()
-                    && (self.families[Family::Inodes as usize].get().is_none()
-                        || self.docs_checked.get().is_some())
-            }
-            Section::DocRefs => self.docs_checked.get().is_some(),
-            Section::Strings | Section::Policy => true,
-            _ => self.fields_checked.get().is_some(),
-        }
-    }
+impl Overlay {
     pub(crate) fn projection(&self, family: Family) -> &Projection {
-        let Some(rows) = self.families[family as usize].get() else {
-            panic!("overlay family {family:?} not loaded")
-        };
-        rows
+        &self.families[family as usize]
     }
     pub(crate) fn namespace(&self) -> &Namespace {
-        {
-            let Some(ns) = self.namespace.get() else {
-                panic!("namespace not loaded")
-            };
-            ns
-        }
+        &self.namespace
     }
     pub(crate) fn life(&self, id: u32) -> Option<&Record> {
         self.projection(Family::Namespace).get(LIFE, id)
     }
     pub(crate) fn live_inode(&self, id: u32) -> bool {
-        id < self.manifest.counters[0]
-            && match self.life(id) {
-                Some(Record::InodeDelete { .. }) => false,
-                Some(Record::LifePut { .. }) => true,
-                _ => id < self.base.base_inode_count(),
-            }
+        live(
+            self.projection(Family::Namespace),
+            self.manifest.counters[0],
+            &self.base,
+            id,
+        )
     }
     pub(crate) fn kind(&self, id: u32) -> Option<Kind> {
-        match self.life(id) {
-            Some(Record::LifePut { kind, .. }) => Some(*kind),
-            Some(Record::InodeDelete { .. }) => panic!("dead inode"),
-            _ => None,
-        }
+        life_kind(self.projection(Family::Namespace), id)
     }
     pub(crate) fn inode(&self, id: u32) -> Option<&Record> {
         self.projection(Family::Inodes).get(INODE, id)
     }
-    pub(crate) fn detach(&mut self) {
-        self.parent = None;
-        self.delta.clear();
-    }
     pub(crate) fn bytes_read(&self) -> u64 {
-        self.log.as_ref().map_or(0, |l| l.bytes_read())
-            + self.parent.as_ref().map_or(0, |p| p.bytes_read())
+        self.read
     }
 }

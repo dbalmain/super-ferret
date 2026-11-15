@@ -62,7 +62,8 @@ pub use dormant::Coverage;
 pub use generation::{Generation, Handle, RetryFromCurrent};
 pub use input::{InputBudget, InputLimits, InputUsage};
 pub use read::{
-    Catalog, Contents, Entry, Inode, Kind, Kinds, Name, NameReader, NameRuns, OpenError, RUN,
+    Catalog, Contents, Entry, Fields, Inode, Kind, Kinds, LazyCatalog, Name, NameReader,
+    NameRuns, OpenError, RUN, Tree,
     Resolved, Target, WorkTree,
 };
 pub use resident_names::{PackedNameLists, PackedStrings, ResidentNames};

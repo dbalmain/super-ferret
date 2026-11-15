@@ -45,10 +45,15 @@ mod changes;
 mod cursors;
 mod documents;
 mod inodes;
+mod lazy;
 mod names;
 mod sections;
+mod tree;
 
 pub use cursors::{Kinds, NameReader, NameRuns};
+pub use lazy::LazyCatalog;
+pub use tree::{Fields, Tree};
+pub(crate) use lazy::whole;
 
 /// Inodes in one run of [`Catalog::size_run`] and [`Catalog::mtime_run`]:
 /// a bitset word's worth.
@@ -255,25 +260,17 @@ pub struct Catalog {
 }
 
 enum Source {
-    Resident {
-        names: Box<crate::ResidentNames>,
-        sections: Box<[Arc<[u8]>; SECTIONS.len()]>,
-        read: u64,
-    },
     /// A whole file in memory, every section validated
     /// ([`Catalog::from_bytes`]).
     Whole(Vec<u8>),
-    /// An open file whose sections load on demand.
-    File {
-        file: File,
-        sections: Box<[OnceLock<Arc<[u8]>>; SECTIONS.len()]>,
-        /// Held while a section is read and checked, so that a second
-        /// loader waits for it rather than reading it again.
-        loading: Box<[Mutex<()>; SECTIONS.len()]>,
-        /// Bytes read from the file so far, header and table included.
-        read: AtomicU64,
-        /// What the checks of loaded sections found, for later checks.
-        facts: Facts,
+    /// Checked sections read from a file by a [`LazyCatalog`]. A section the
+    /// projection did not load is empty, and nothing reads it. Resident
+    /// views also carry interned names, with the raw heap released.
+    Sections {
+        sections: Box<[Arc<[u8]>; SECTIONS.len()]>,
+        names: Option<Box<crate::ResidentNames>>,
+        /// Bytes read from the file, header and table included.
+        read: u64,
     },
 }
 
@@ -324,7 +321,7 @@ impl Catalog {
     /// when nothing has been committed there yet.
     /// [`Self::published_generation`] reads the manifest alone.
     pub fn open(dir: &Path) -> Result<Option<Catalog>, OpenError> {
-        Ok(crate::log::Published::open(dir)?.map(crate::log::Published::into_catalog))
+        LazyCatalog::open(dir)?.map(|lazy| lazy.load_all()).transpose()
     }
 
     /// The generation stored in `dir`'s manifest. Does not open the snapshot
@@ -335,27 +332,6 @@ impl Catalog {
     /// generation; `open` returns the error instead.
     pub fn published_generation(dir: &Path) -> Result<Option<Generation>, OpenError> {
         Ok(read_manifest(dir)?.map(|manifest| manifest.generation))
-    }
-
-    pub(crate) fn open_checkpoint(file: File, manifest: &Manifest) -> Result<Catalog, OpenError> {
-        let len = file.metadata().map_err(OpenError::Io)?.len();
-        let mut head = vec![0; (len as usize).min(TABLE_END)];
-        file.read_exact_at(&mut head, 0).map_err(OpenError::Io)?;
-        let layout = format::decode_table(&head, len).map_err(OpenError::Decode)?;
-        manifest.check(&layout).map_err(OpenError::Decode)?;
-        Ok(Catalog {
-            layout,
-            overlay: None,
-            name_references: Default::default(),
-            dormant_base: Default::default(),
-            source: Arc::new(Source::File {
-                file,
-                sections: Default::default(),
-                loading: Default::default(),
-                read: AtomicU64::new(head.len() as u64),
-                facts: Facts::default(),
-            }),
-        })
     }
 
     pub(crate) fn name_references(&self) -> &[u32] {
@@ -369,45 +345,29 @@ impl Catalog {
             refs
         })
     }
-    pub(crate) fn with_log(mut self, manifest: Manifest, log: crate::log::Log) -> Self {
-        if log.transaction_count() != 0 {
-            self.overlay = Some(Arc::new(Overlay::new(self.clone(), manifest, log)));
-        }
-        self
+    /// A view of `overlay` over its checkpoint.
+    pub(crate) fn over(overlay: Arc<Overlay>) -> Self {
+        let mut view = overlay.base.clone();
+        view.overlay = Some(overlay);
+        view
     }
-    /// Converts a fully checked generation to interned names, releasing its raw
-    /// heap and offset column. Same-epoch successors share this source.
-    /// Existing pins retain their own representation; no borrowed section
-    /// is invalidated.
-    pub fn into_resident(mut self) -> Result<Self, OpenError> {
+
+    /// Converts this generation to interned names, releasing its raw heap and
+    /// offset column. Same-epoch successors share this source. Existing pins
+    /// retain their own representation; no borrowed section is invalidated.
+    pub fn into_resident(self) -> Self {
+        self.with_resident_names(None)
+    }
+
+    /// As [`Self::into_resident`], with `names` built already, if they were.
+    pub(crate) fn with_resident_names(mut self, names: Option<crate::ResidentNames>) -> Self {
         if self.resident_names().is_some() {
-            self.load_all()?;
-            return Ok(self);
+            return self;
         }
-        let mut base = self.clone();
-        base.overlay = None;
-        let rows = self.base_name_count();
-        let build = || crate::ResidentNames::build(base.name_reader(), rows);
-        // The build reads only the names; when it runs on several threads,
-        // the other sections load alongside it. `load_all` then checks
-        // everything in order, as before, and reports the first failure a
-        // serial load would.
-        let names = match crate::ResidentNames::threads(rows) {
-            1 => None,
-            _ => {
-                let tasks = vec![true, false];
-                let mut built = fan_out(tasks, 2, |names| match names {
-                    true => self.load_one(Section::Names).ok().map(|()| build()),
-                    false => {
-                        self.prefetch(&[Section::NameHeap, Section::Names]);
-                        None
-                    }
-                });
-                built.swap_remove(0)
-            }
+        let names = match names {
+            Some(names) => names,
+            None => self.build_resident_names(),
         };
-        self.load_all()?;
-        let names = names.unwrap_or_else(build);
         let sections = Box::new(std::array::from_fn(|i| {
             let section = SECTIONS[i];
             if section == Section::NameHeap {
@@ -418,28 +378,20 @@ impl Catalog {
                 return Arc::from(&self.section(section)[..end]);
             }
             match self.source.as_ref() {
-                Source::File { sections, .. } => sections[i]
-                    .get()
-                    .unwrap_or_else(|| unreachable!("checked section"))
-                    .clone(),
-                _ => Arc::from(self.section(section)),
+                Source::Sections { sections, .. } => sections[i].clone(),
+                Source::Whole(_) => Arc::from(self.section(section)),
             }
         }));
-        let read = match self.source.as_ref() {
-            Source::Whole(bytes) => bytes.len() as u64,
-            Source::File { read, .. } => read.load(Ordering::Relaxed),
-            Source::Resident { read, .. } => *read,
-        };
-        self.source = Arc::new(Source::Resident {
-            names: Box::new(names),
+        let read = self.source_read();
+        self.source = Arc::new(Source::Sections {
             sections,
+            names: Some(Box::new(names)),
             read,
         });
         if let Some(overlay) = &mut self.overlay {
-            let overlay = Arc::make_mut(overlay);
-            overlay.base.source = self.source.clone();
+            Arc::make_mut(overlay).base.source = self.source.clone();
         }
-        Ok(self)
+        self
     }
 
     /// The checked immutable checkpoint, excluding the selected log overlay.
@@ -463,7 +415,9 @@ impl Catalog {
     /// The immutable epoch base; sparse effective names are in `delta_names`.
     pub fn resident_names(&self) -> Option<&crate::ResidentNames> {
         match self.source.as_ref() {
-            Source::Resident { names, .. } => Some(names),
+            Source::Sections {
+                names: Some(names), ..
+            } => Some(names),
             _ => None,
         }
     }

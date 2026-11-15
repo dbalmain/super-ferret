@@ -244,13 +244,7 @@ impl Catalog {
         }
         self.dormant_base.get_or_init(|| {
             let bytes = match self.source.as_ref() {
-                Source::File { sections, .. } => {
-                    let Some(bytes) = sections[Section::Dormant as usize].get() else {
-                        unreachable!("Dormant loaded before metadata");
-                    };
-                    bytes.clone()
-                }
-                Source::Resident { sections, .. } => sections[Section::Dormant as usize].clone(),
+                Source::Sections { sections, .. } => sections[Section::Dormant as usize].clone(),
                 Source::Whole(_) => Arc::from(self.section(Section::Dormant)),
             };
             crate::dormant::State::new(bytes)

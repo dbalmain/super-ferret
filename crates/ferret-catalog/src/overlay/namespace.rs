@@ -6,27 +6,21 @@ use crate::{Name, NameId, Target};
 
 type ChildKey = Row<(u32, Vec<u8>), Option<u32>>;
 
-impl Overlay {
-    pub(crate) fn load_namespace(&self) -> Result<(), OpenError> {
-        if self.namespace.get().is_some() {
-            return Ok(());
+impl Pending {
+    /// The namespace, replayed and checked on first use.
+    pub(crate) fn namespace(&self, base: &Loader) -> Result<&Arc<Namespace>, OpenError> {
+        if let Some(ns) = self.namespace.get() {
+            return Ok(ns);
         }
         if let Some(parent) = &self.parent
             && !self.delta.iter().any(|r| r.family() == Family::Namespace)
         {
-            parent.load_namespace()?;
-            let Some(ns) = parent.namespace.get() else {
-                unreachable!("loaded predecessor namespace")
-            };
-            let _ = self.namespace.set(ns.clone());
-            return Ok(());
+            return Ok(self.namespace.get_or_init(|| parent.namespace.clone()));
         }
-        self.load(Family::Namespace)?;
-        self.base
-            .load(&[Section::Names, Section::DirNames, Section::Roots])?;
+        self.family(base, Family::Namespace)?;
+        let base = base(&[Section::Names, Section::DirNames, Section::Roots])?;
         let mut replay = match &self.parent {
             Some(parent) => {
-                parent.load_namespace()?;
                 let ns = parent.namespace();
                 NameReplay {
                     rows: ns.rows.clone(),
@@ -42,12 +36,12 @@ impl Overlay {
                 keys: Runs::default(),
                 touched: BTreeSet::new(),
                 references: BTreeMap::new(),
-                counter: self.base.next_name().0,
-                count: self.base.name_count(),
+                counter: base.next_name().0,
+                count: base.name_count(),
             },
         };
         for (seq, next, records) in self.transactions(Family::Namespace)? {
-            replay.apply(&self.base, seq, next, records)?;
+            replay.apply(&base, seq, next, records)?;
         }
         if replay.count != self.manifest.counts[1] {
             return Err(bad("live name count"));
@@ -59,9 +53,8 @@ impl Overlay {
             references,
             ..
         } = replay;
-        let namespace = Namespace::new(&self.base, rows, keys, touched, references);
-        let _ = self.namespace.set(Arc::new(namespace));
-        Ok(())
+        let namespace = Namespace::new(&base, rows, keys, touched, references);
+        Ok(self.namespace.get_or_init(|| Arc::new(namespace)))
     }
 }
 

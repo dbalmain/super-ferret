@@ -2,6 +2,7 @@
 //! view by one checked transaction.
 
 use super::*;
+use crate::overlay::Pending;
 
 impl Catalog {
     /// Directory coverage/count rows replaced in the selected log prefix.
@@ -67,7 +68,6 @@ impl Catalog {
     ) -> Result<Self, crate::log::Error> {
         use crate::log::Error;
         self.generation().check(expected).map_err(Error::Stale)?;
-        self.load_all().map_err(Error::Previous)?;
         let mut manifest = self
             .overlay
             .as_ref()
@@ -100,26 +100,16 @@ impl Catalog {
         manifest.counts = changes.counts;
         Manifest::decode(&manifest.encode()).map_err(Error::Invalid)?;
         crate::log::checked_size(changes, manifest.generation.sequence).map_err(Error::Invalid)?;
-        let mut view = self.clone();
-        let parent = self
-            .overlay
-            .clone()
-            .unwrap_or_else(|| Arc::new(Overlay::empty(self.clone(), self.manifest())));
-        view.overlay = Some(Arc::new(parent.advance(
-            parent.clone(),
-            manifest,
-            &changes.records,
-        )));
-        view.load_all().map_err(Error::Previous)?;
-        if let Some(overlay) = view.overlay.as_mut().and_then(Arc::get_mut) {
-            overlay.detach();
-        } else {
-            unreachable!("new view has an unshared overlay");
+        let pending = Pending::advance(self.overlay.clone(), manifest, &changes.records);
+        let base = self.checkpoint_base();
+        let loader = super::whole(&base);
+        for section in SECTIONS {
+            pending.step(&loader, section).map_err(Error::Previous)?;
         }
-        Ok(view)
+        pending.validate_all(&loader).map_err(Error::Previous)?;
+        Ok(Self::over(Arc::new(pending.snapshot(base.clone()))))
     }
     /// Number of immutable replacement runs, for carry measurements.
-    /// Requires all families loaded.
     pub fn overlay_run_count(&self) -> usize {
         self.overlay.as_ref().map_or(0, |o| {
             [Family::Namespace, Family::Inodes, Family::Aux, Family::Docs]

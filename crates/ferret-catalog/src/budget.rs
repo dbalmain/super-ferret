@@ -81,8 +81,8 @@ impl Budget {
             published.log().records(Family::Namespace)?,
             published.log().records(Family::Inodes)?,
         ];
-        let base = published.checkpoint();
-        let mut budget = Self::empty(base.inode_count(), base.name_count());
+        let (inodes, names) = published.checkpoint().checkpoint_counts();
+        let mut budget = Self::empty(inodes, names);
         // Last replacement wins across transactions. Families have disjoint
         // row kinds, so their independent replay order is sufficient here.
         for records in families {
