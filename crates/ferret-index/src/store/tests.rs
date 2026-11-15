@@ -1401,7 +1401,7 @@ fn segment_open_follows_the_thread_count_and_survives_a_refused_spawn() {
     for fail_at in [0, 1, 3] {
         FAIL_OPEN_SPAWN_AT.set(Some(fail_at));
         OPEN_SPAWNS.set(0);
-        let (segments, trigrams, _) = open_pairs(&dir.0, &manifest, 4).unwrap();
+        let (segments, trigrams, _, _) = open_pairs(&dir.0, &manifest, 4).unwrap();
         let opened = digests(&segments, &trigrams);
         assert_eq!((OPEN_SPAWNS.get(), opened), (fail_at, expected.clone()));
     }

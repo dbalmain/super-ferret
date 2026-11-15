@@ -48,6 +48,21 @@ pub(super) fn check(context: &Context, report: &mut Report) -> Pins {
                 ),
                 "",
             );
+            let degraded = view.degraded_pairs();
+            report.finding(
+                "content.pairs",
+                if degraded > 0 { Severity::Warning } else { Severity::Info },
+                if degraded > 0 { "degraded" } else { "passed" },
+                Some(&dir),
+                format!(
+                    "{degraded} degraded phrase filter files; their phrase candidates are kept, never dropped"
+                ),
+                if degraded > 0 {
+                    "a merge that retires the segment or ferret index --rebuild clears them"
+                } else {
+                    ""
+                },
+            );
             Some(view)
         }
         Ok(None) => {
@@ -324,7 +339,7 @@ fn inventory(dir: &Path, view: Option<&View>, report: &mut Report) {
     let selected: Vec<PathBuf> = view
         .into_iter()
         .flat_map(|v| v.manifest().segments.iter())
-        .flat_map(|s| [s.file_name(), s.trigram_file_name()])
+        .flat_map(|s| [s.file_name(), s.trigram_file_name(), s.pair_file_name()])
         .map(|n| dir.join(crate::engine::CONTENT_DIR).join(n))
         .collect();
     for directory in [dir.to_owned(), dir.join(crate::engine::CONTENT_DIR)] {

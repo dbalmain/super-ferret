@@ -173,6 +173,10 @@ fn index_fields(o: &mut Object<'_>, session: Option<&QuerySession>) {
                     v.manifest().segments.iter().map(|s| s.bytes).sum::<u64>()
                 }),
             )
+            .int(
+                "degraded_pair_files",
+                view.map_or(0, |v| v.degraded_pairs() as u64),
+            )
             .opt_int("last_follow", view.and_then(|v| v.manifest().last_follow))
             .opt_int("last_merge", view.and_then(|v| v.manifest().last_merge));
     });

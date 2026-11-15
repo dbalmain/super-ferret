@@ -329,11 +329,12 @@ impl IndexWriter {
         let usable = Manifest::read(dir)?.filter(|m| fits(m, catalog));
         let opened = match usable {
             Some(manifest) => match open_pairs(dir, &manifest, threads) {
-                Ok((segments, trigrams, pairs)) => Some(View {
+                Ok((segments, trigrams, pairs, bad_pairs)) => Some(View {
                     manifest,
                     segments,
                     trigrams,
                     pairs,
+                    bad_pairs,
                     pending_merge: OnceLock::new(),
                 }),
                 Err(Error::Io(error)) if error.kind() != io::ErrorKind::NotFound => {
@@ -350,6 +351,7 @@ impl IndexWriter {
                 segments: Vec::new(),
                 trigrams: Vec::new(),
                 pairs: Vec::new(),
+                bad_pairs: Vec::new(),
                 pending_merge: OnceLock::new(),
             }),
             poisoned: false,
@@ -731,11 +733,19 @@ impl IndexWriter {
             })
             .cloned()
             .map_or_else(OnceLock::new, OnceLock::from);
+        let bad_pairs = self
+            .current
+            .bad_pairs
+            .iter()
+            .copied()
+            .filter(|number| manifest.segments.iter().any(|e| e.number == *number))
+            .collect();
         self.current = Arc::new(View {
             manifest,
             segments,
             trigrams,
             pairs,
+            bad_pairs,
             pending_merge,
         });
         self.publishing = false;

@@ -334,6 +334,37 @@ fn failed_pair_write_is_retried_without_reusing_an_old_filter() {
     required(&writer.view(), &corpus, 0..20);
 }
 
+/// A merge whose pair write fails with I/O fails: I/O is not a failed
+/// check, so it must not be swallowed into an absent filter and published.
+#[test]
+fn failed_merge_pair_write_fails_the_merge_and_keeps_the_old_view() {
+    let dir = Dir::new("pairs-failed-merge-write");
+    let corpus = Corpus::new(117, 40);
+    let catalog = Catalog::new(40, &[]);
+    let mut writer = four_segments(&dir, &corpus);
+    let old = writer.view();
+    let number = old.manifest.next_number;
+    let pace = |_| {
+        if dir.0.join(format!("tmp-{number}.pair")).exists() {
+            Err(io::Error::other("pair write failed"))
+        } else {
+            Ok(())
+        }
+    };
+    let budget = Budget {
+        pace: &pace,
+        ..Budget::unbounded()
+    };
+    assert!(writer.merge_all(&catalog.view(), &budget).is_err());
+    assert_eq!(writer.view().manifest, old.manifest);
+    assert_eq!(writer.view().degraded_pairs(), 0);
+    drop(writer);
+    let writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    assert_eq!(writer.view().manifest.segments, old.manifest.segments);
+    assert_eq!(writer.view().degraded_pairs(), 0);
+    required(&writer.view(), &corpus, 0..40);
+}
+
 #[test]
 /// Option B of the open-time question: missing, obsolete, swapped (range or
 /// same-range digest) and checksum-corrupt pair files are all absent, and
@@ -384,7 +415,10 @@ fn missing_obsolete_swapped_and_corrupt_pair_files_are_absent_without_a_reset() 
                 fs::copy(other_path, &path).unwrap();
             }
         }
+        // Missing and obsolete files are expected states, not degraded ones.
+        let degraded = usize::from(mode >= 2);
         let view = View::open(&dir.0, &catalog.view()).unwrap().unwrap();
+        assert_eq!(view.degraded_pairs(), degraded, "mode {mode}");
         for doc in entries[0].first..=entries[0].last {
             assert!(view.pair_filter(doc).unwrap().is_none(), "mode {mode}");
         }
@@ -392,6 +426,7 @@ fn missing_obsolete_swapped_and_corrupt_pair_files_are_absent_without_a_reset() 
         let writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
         assert!(!writer.reset_at_open(), "mode {mode}");
         assert_eq!(writer.view().manifest.segments, entries, "mode {mode}");
+        assert_eq!(writer.view().degraded_pairs(), degraded, "mode {mode}");
     }
 }
 
@@ -422,11 +457,14 @@ fn merge_and_retry_complete_over_a_corrupt_chunk_with_its_documents_absent() {
     let damaged = corrupt_first_chunk(&dir, &entry, &corpus);
     let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
     assert!(!writer.reset_at_open());
+    assert_eq!(writer.view().degraded_pairs(), 0, "open reads no chunk");
     assert_eq!(writer.view().pair_filter(damaged).unwrap(), None);
+    assert_eq!(writer.view().degraded_pairs(), 1);
     writer
         .merge_all(&catalog.view(), &Budget::unbounded())
         .unwrap();
     assert_eq!(writer.view().manifest.segments.len(), 1);
+    assert_eq!(writer.view().degraded_pairs(), 0, "the merge retired it");
     assert_eq!(writer.view().pair_filter(damaged).unwrap(), None);
     correct_or_absent(&writer.view(), &corpus);
     required(&writer.view(), &corpus, 10..40);
@@ -449,6 +487,7 @@ fn merge_and_retry_complete_over_a_corrupt_chunk_with_its_documents_absent() {
         })
         .unwrap();
     assert!(writer.view().manifest.unreadable.is_empty());
+    assert_eq!(writer.view().degraded_pairs(), 0, "the retry rewrote it");
     assert_eq!(writer.view().pair_filter(damaged).unwrap(), None);
     correct_or_absent(&writer.view(), &corpus);
     required(&writer.view(), &corpus, [5]);

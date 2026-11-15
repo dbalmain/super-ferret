@@ -3,7 +3,7 @@
 //! manifest names.
 
 use super::*;
-use crate::pair::storage::{degrade, report_degraded};
+use crate::pair::storage::failed_check;
 use crate::regular;
 
 /// Writes and syncs one output of a pair to its temporary name.
@@ -25,10 +25,13 @@ pub(super) fn write_output(
 }
 
 type OpenPair = (Arc<Segment<File>>, Arc<Segment<File>>);
+/// An open pair file, if usable, and whether it failed its checks.
+type OpenFilter = (Option<Arc<PairFile<File>>>, bool);
 type PairedSegments = (
     Vec<Arc<Segment<File>>>,
     Vec<Arc<Segment<File>>>,
     Vec<Option<Arc<PairFile<File>>>>,
+    Vec<u64>,
 );
 
 /// Opens `entry`'s term segment, or its trigram segment when `tri`, checking
@@ -120,12 +123,16 @@ pub(super) fn open_pairs(
         })
     };
     let (segments, trigrams) = pairs?.into_iter().unzip();
-    let filters = manifest
-        .segments
-        .iter()
-        .map(|entry| open_filter(dir, entry))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok((segments, trigrams, filters))
+    let mut bad = Vec::new();
+    let mut filters = Vec::with_capacity(manifest.segments.len());
+    for entry in &manifest.segments {
+        let (filter, failed) = open_filter(dir, entry)?;
+        if failed {
+            bad.push(entry.number);
+        }
+        filters.push(filter);
+    }
+    Ok((segments, trigrams, filters, bad))
 }
 
 /// Starts segment-open thread `i` on the scope; `Err` when the OS refuses.
@@ -201,24 +208,26 @@ thread_local! {
 /// Missing, obsolete and failing filters are absent. A file that fails its
 /// own checks or does not match its manifest entry (length, head digest,
 /// range: a swapped file) is never trusted, but it costs only candidate
-/// precision, so it is reported once rather than failing the open, which
+/// precision, so it is counted (`true`) rather than failing the open, which
 /// would rebuild the whole content index. I/O errors still fail.
-fn open_filter(dir: &Path, entry: &SegmentEntry) -> Result<Option<Arc<PairFile<File>>>, Error> {
+fn open_filter(dir: &Path, entry: &SegmentEntry) -> Result<OpenFilter, Error> {
     let file = match regular::open(&dir.join(entry.pair_file_name())) {
         Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((None, false)),
         Err(error) => return Err(error.into()),
     };
     let len = file.metadata()?.len();
-    let Some(pair) = degrade(PairFile::open(file))? else {
-        return Ok(None);
+    let pair = match PairFile::open(file) {
+        Ok(Some(pair)) => pair,
+        Ok(None) => return Ok((None, false)),
+        Err(error) if failed_check(&error) => return Ok((None, true)),
+        Err(error) => return Err(error.into()),
     };
     if len != entry.pair_bytes
         || pair.digest() != entry.pair_digest
         || pair.range() != (entry.first, entry.last)
     {
-        report_degraded(&"it does not match its manifest entry");
-        return Ok(None);
+        return Ok((None, true));
     }
-    Ok(Some(Arc::new(pair)))
+    Ok((Some(Arc::new(pair)), false))
 }

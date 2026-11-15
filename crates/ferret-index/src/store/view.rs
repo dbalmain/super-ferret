@@ -11,6 +11,8 @@ pub struct View {
     pub(super) segments: Vec<Arc<Segment<File>>>,
     pub(super) trigrams: Vec<Arc<Segment<File>>>,
     pub(super) pairs: Vec<Option<Arc<PairFile<File>>>>,
+    /// Segments whose pair file failed its checks at open, so is absent.
+    pub(super) bad_pairs: Vec<u64>,
     /// Transient retry selection; no partial output is retained. Append-only
     /// follow work must not let another policy choice reset a large retry.
     pub(super) pending_merge: OnceLock<Vec<u64>>,
@@ -34,6 +36,7 @@ impl View {
                 selection.capacity() * std::mem::size_of::<u64>()
             })
             + self.pairs.capacity() * size_of::<Option<Arc<PairFile<File>>>>()
+            + self.bad_pairs.capacity() * size_of::<u64>()
             + self
                 .pairs
                 .iter()
@@ -50,6 +53,13 @@ impl View {
                 .chain(&self.trigrams)
                 .map(|s| s.resident_bytes() + std::mem::size_of::<Segment<File>>())
                 .sum::<usize>()
+    }
+
+    /// Pair files treated as absent because they failed a check: at open, or
+    /// on a later read. Their candidates are kept, never dropped; a merge
+    /// that retires the segment clears it.
+    pub fn degraded_pairs(&self) -> usize {
+        self.bad_pairs.len() + self.pairs.iter().flatten().filter(|p| p.degraded()).count()
     }
 
     /// Immutable input identities for the next policy-selected merge. The
@@ -240,12 +250,13 @@ impl View {
                 return Ok(None);
             }
             match open_pairs(dir, &manifest, threads) {
-                Ok((segments, trigrams, pairs)) => {
+                Ok((segments, trigrams, pairs, bad_pairs)) => {
                     return Ok(Some(Self {
                         manifest,
                         segments,
                         trigrams,
                         pairs,
+                        bad_pairs,
                         pending_merge: OnceLock::new(),
                     }));
                 }

@@ -310,6 +310,52 @@ fn fast_reports_the_corrupt_section_that_local_find_skips() {
     assert!(text.contains("catalog.size"));
 }
 
+/// A pair file that fails its checks is a warning naming the count and what
+/// clears it; a selected pair file is never an unselected candidate.
+#[test]
+fn fast_reports_a_degraded_phrase_filter_and_counts_pair_files_as_selected() {
+    let fixture = Fixture::new("pairs");
+    fixture.index();
+    let output = fixture.run(&["healthcheck", "--json"]);
+    assert_eq!(output.status.code(), Some(0));
+    let text = json_lines(&output);
+    assert!(text.contains("\"check\":\"content.pairs\",\"severity\":\"info\""));
+    // One inventory row each for the data and content directories.
+    assert_eq!(
+        text.matches("\"0 temporary/unselected").count(),
+        2,
+        "{text}"
+    );
+    let content = fixture.0.join("data/ferret/index");
+    let pairs: Vec<_> = fs::read_dir(&content)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "pair"))
+        .collect();
+    assert_eq!(pairs.len(), 1);
+    // The last byte is in the checksummed sums section that open verifies.
+    let mut bytes = fs::read(&pairs[0]).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&pairs[0], bytes).unwrap();
+    let output = fixture.run(&["healthcheck", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let text = json_lines(&output);
+    assert!(
+        text.contains(
+            "\"check\":\"content.pairs\",\"severity\":\"warning\",\"outcome\":\"degraded\""
+        ),
+        "{text}"
+    );
+    assert!(text.contains("1 degraded phrase filter files"));
+    assert!(text.contains("ferret index --rebuild clears them"));
+    let status = fixture.run(&["status", "--json"]);
+    assert!(
+        String::from_utf8(status.stdout)
+            .unwrap()
+            .contains("\"degraded_pair_files\":1")
+    );
+}
+
 #[test]
 fn missing_root_fails_and_other_build_is_observed_without_drain() {
     let fixture = Fixture::new("root-build");

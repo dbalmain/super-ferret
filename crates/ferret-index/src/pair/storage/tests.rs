@@ -144,14 +144,53 @@ fn offsets_past_the_payload_are_a_layout_error_not_a_panic() {
         sums: checksum(&payload).to_vec(),
         filters: (HEAD as u64, payload.len() as u64),
         universe,
+        degraded: AtomicBool::new(false),
     };
     assert!(matches!(pair.checked_filter(0), Err(ReadError::Layout)));
     assert!(matches!(
         pair.checked_contains(0, 7),
         Err(ReadError::Layout)
     ));
+    assert!(!pair.degraded());
     assert_eq!(pair.filter(0).unwrap(), None);
+    assert!(pair.degraded());
     assert_eq!(pair.contains(0, 7).unwrap(), None);
+}
+
+/// Fails every read once `failing` is set, after open has read the
+/// resident sections.
+struct Failing {
+    bytes: Vec<u8>,
+    failing: Cell<bool>,
+}
+impl ReadAt for Failing {
+    fn size(&self) -> io::Result<u64> {
+        Ok(self.bytes.len() as u64)
+    }
+    fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()> {
+        if self.failing.get() {
+            return Err(io::Error::other("injected read failure"));
+        }
+        self.bytes.read_exact_at(buf, offset)
+    }
+}
+
+/// An I/O error is not a failed check: a filter read that meets one fails
+/// its caller (a merge or retry stops and is retried) rather than reading
+/// as absent, which would publish the documents without filters for good.
+#[test]
+fn an_io_error_on_a_filter_read_fails_and_does_not_degrade() {
+    let filter = PairFilter::new(&mut (0..100).collect());
+    let pair = PairFile::open(Failing {
+        bytes: encoded(&[Some(filter)]),
+        failing: Cell::new(false),
+    })
+    .unwrap()
+    .unwrap();
+    pair.source.failing.set(true);
+    assert!(matches!(pair.filter(10), Err(ReadError::Io(_))));
+    assert!(matches!(pair.contains(10, 7), Err(ReadError::Io(_))));
+    assert!(!pair.degraded());
 }
 
 /// The open-time length check must agree with intpack's encoder, which it

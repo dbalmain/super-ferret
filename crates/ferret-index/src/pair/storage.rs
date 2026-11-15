@@ -7,6 +7,7 @@
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use intpack::elias_fano;
 
@@ -30,6 +31,8 @@ pub(crate) struct PairFile<R> {
     sums: Vec<u8>,
     filters: (u64, u64),
     universe: u32,
+    /// Set once any read of this file failed its checks and became absent.
+    degraded: AtomicBool,
 }
 
 impl<R: ReadAt> PairFile<R> {
@@ -64,6 +67,7 @@ impl<R: ReadAt> PairFile<R> {
             offsets,
             sums,
             universe,
+            degraded: AtomicBool::new(false),
         }))
     }
 
@@ -122,9 +126,9 @@ impl<R: ReadAt> PairFile<R> {
     }
 
     /// The document's filter, for merge/retry; absent differs from empty.
-    /// A corrupt chunk or offset makes it absent (see [`degrade`]).
+    /// A corrupt chunk or offset makes it absent (see [`failed_check`]).
     pub fn filter(&self, doc: u32) -> Result<Option<PairFilter>, ReadError> {
-        degrade(self.checked_filter(doc))
+        self.degrade(self.checked_filter(doc))
     }
 
     /// [`Self::filter`], with corruption as an error.
@@ -146,9 +150,25 @@ impl<R: ReadAt> PairFile<R> {
 
     /// `None` means absent (Maybe); present empty rejects every pair.
     /// Probe chunks are checked before their bits are consulted, and a
-    /// corrupt one makes the document absent (see [`degrade`]).
+    /// corrupt one makes the document absent (see [`failed_check`]).
     pub fn contains(&self, doc: u32, key: u64) -> Result<Option<bool>, ReadError> {
-        degrade(self.checked_contains(doc, key))
+        self.degrade(self.checked_contains(doc, key))
+    }
+
+    /// Whether a read of this file has failed its checks.
+    pub(crate) fn degraded(&self) -> bool {
+        self.degraded.load(Ordering::Relaxed)
+    }
+
+    /// A read that failed its checks is absent, and marks this file.
+    fn degrade<T>(&self, read: Result<Option<T>, ReadError>) -> Result<Option<T>, ReadError> {
+        match read {
+            Err(error) if failed_check(&error) => {
+                self.degraded.store(true, Ordering::Relaxed);
+                Ok(None)
+            }
+            read => read,
+        }
     }
 
     /// [`Self::contains`], with corruption as an error.
@@ -177,29 +197,13 @@ impl<R: ReadAt> PairFile<R> {
     }
 }
 
-/// A filter that fails its checks is absent: an absent filter only admits
-/// a candidate (Rule 3), while refusing it would block merge and retry of
-/// its run on every attempt. Reported once per process; I/O and
-/// cancellation still fail the caller.
-pub(crate) fn degrade<T>(read: Result<Option<T>, ReadError>) -> Result<Option<T>, ReadError> {
-    match read {
-        Err(ReadError::Io(_) | ReadError::Cancelled) => read,
-        Err(error) => {
-            report_degraded(&error);
-            Ok(None)
-        }
-        ok => ok,
-    }
-}
-
-/// One stderr line per process for a pair file or filter treated as absent.
-pub(crate) fn report_degraded(error: &dyn std::fmt::Display) {
-    static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!(
-            "ferret: a phrase pair filter failed its checks ({error}); treating it as absent"
-        );
-    }
+/// Whether `error` is a failed check, which makes a filter or file absent:
+/// an absent filter only admits a candidate (Rule 3), while refusing it
+/// would block merge and retry of its run on every attempt. I/O and
+/// cancellation are not checks and still fail the caller. Hosts see the
+/// count through [`crate::View::degraded_pairs`].
+pub(crate) fn failed_check(error: &ReadError) -> bool {
+    !matches!(error, ReadError::Io(_) | ReadError::Cancelled)
 }
 
 /// Bytes intpack's Elias-Fano `encode` writes for `n` values below
