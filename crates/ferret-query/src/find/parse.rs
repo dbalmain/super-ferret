@@ -18,6 +18,7 @@ use super::{Expression, FileKind, Follow, Options};
 #[derive(Debug)]
 pub struct Plan {
     pub(super) expression: Expression,
+    pub(super) process: super::ProcessOptions,
     pub(super) paths: Vec<PathBuf>,
     pub(super) options: Options,
     pub(super) no_ignore: bool,
@@ -103,6 +104,7 @@ pub(super) fn parse(
     parser.options.retain_parent = parser.delete;
     parser.options.delete = parser.delete;
     let plan = Plan {
+        process: process.clone(),
         local_time: parser.date_context.local_time,
         expression,
         paths,

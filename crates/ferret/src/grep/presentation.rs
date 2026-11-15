@@ -15,10 +15,10 @@ pub(super) fn resolve(presentation: &mut Presentation) -> bool {
     presentation.heading = Some(presentation.heading.unwrap_or(tty));
     if presentation.color == Color::Auto {
         presentation.color = if tty
-            && crate::environment::get().no_color.clone().is_none()
+            && crate::environment::get().no_color.is_none()
             && crate::environment::get()
                 .term
-                .clone()
+                .as_deref()
                 .is_none_or(|term| term != "dumb")
         {
             Color::Always

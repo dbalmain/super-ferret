@@ -343,7 +343,7 @@ fn context_error(args: &[OsString], global_json: bool, consumed: bool) -> Option
     }
     if crate::environment::get()
         .ripgrep_config_path
-        .clone()
+        .as_deref()
         .is_some_and(|s| !s.is_empty())
     {
         return Some(unsupported(
@@ -388,7 +388,7 @@ impl Refusal {
 fn unsupported(args: &[OsString], message: &str, consumed: bool) -> Exit {
     if let Some(rg) = crate::environment::get()
         .grep_fallback
-        .clone()
+        .as_deref()
         .filter(|rg| !rg.is_empty())
         && !consumed
     {
@@ -398,10 +398,10 @@ fn unsupported(args: &[OsString], message: &str, consumed: bool) -> Exit {
             .enumerate()
             .filter(|(at, _)| !own.contains(at))
             .map(|(_, arg)| arg);
-        let error = std::process::Command::new(&rg).args(args).exec();
+        let error = std::process::Command::new(rg).args(args).exec();
         return failure(&format!(
             "{message}; running {}: {error}",
-            Path::new(&rg).display()
+            Path::new(rg).display()
         ));
     }
     failure(message)
@@ -516,9 +516,8 @@ fn local_threads(live: Option<&live::Anchors>) -> usize {
             let available = std::thread::available_parallelism().map_or(1, |n| n.get());
             engine::search_threads(
                 engine::env_threads(
-                    crate::environment::text(crate::environment::get().search_threads.clone())
-                        .ok()
-                        .as_deref(),
+                    crate::environment::text(crate::environment::get().search_threads.as_deref())
+                        .ok(),
                 ),
                 None,
                 available,
@@ -590,14 +589,13 @@ mod seam {
             if count != 0 {
                 #[cfg(debug_assertions)]
                 if !self.appended
-                    && let Some(path) = crate::environment::get().test_grep_append_path.clone()
+                    && let Some(path) = crate::environment::get().test_grep_append_path.as_deref()
                 {
                     use std::io::Write;
                     let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
                     file.write_all(
                         crate::environment::get()
                             .test_grep_append_bytes
-                            .clone()
                             .as_deref()
                             .unwrap_or_default()
                             .as_encoded_bytes(),

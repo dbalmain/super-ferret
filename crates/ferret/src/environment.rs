@@ -2,7 +2,7 @@
 //! callers retain parsing/default rules and pass library inputs in options.
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::sync::OnceLock;
 
 pub(crate) struct Environment {
@@ -90,13 +90,12 @@ fn read() -> Environment {
     let mut values = BTreeMap::new();
     let mut environment_bytes = 0;
     for (key, value) in std::env::vars_os() {
-        environment_bytes +=
-            key.as_bytes().len() + value.as_bytes().len() + 2 + std::mem::size_of::<usize>();
+        environment_bytes += ferret_query::find::environment_entry_bytes(&key, &value);
         // getenv selects the first occurrence; ARG_MAX charges every one.
         values.entry(key).or_insert(value);
     }
     let temp_dir = values.remove(std::ffi::OsStr::new("TMPDIR")).map_or_else(
-        || std::path::PathBuf::from("/tmp"),
+        || std::path::PathBuf::from(ferret_query::find::DEFAULT_TEMP_DIR),
         std::path::PathBuf::from,
     );
     let test_injections = values
@@ -196,7 +195,10 @@ impl Environment {
         ferret_crawl::IndexOptions {
             nice: self.nice(),
             #[cfg(debug_assertions)]
-            worker_gate: self.crawl_test_gate.clone().map(std::path::PathBuf::from),
+            worker_gate: self
+                .crawl_test_gate
+                .as_deref()
+                .map(std::path::PathBuf::from),
             ..ferret_crawl::IndexOptions::default()
         }
     }
@@ -231,9 +233,9 @@ impl Environment {
     }
 }
 
-pub(crate) fn text(value: Option<OsString>) -> Result<String, std::env::VarError> {
+pub(crate) fn text(value: Option<&OsStr>) -> Result<&str, std::env::VarError> {
+    let value = value.ok_or(std::env::VarError::NotPresent)?;
     value
-        .ok_or(std::env::VarError::NotPresent)?
-        .into_string()
-        .map_err(std::env::VarError::NotUnicode)
+        .to_str()
+        .ok_or_else(|| std::env::VarError::NotUnicode(value.to_os_string()))
 }

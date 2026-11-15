@@ -103,7 +103,7 @@ fn read_requests(
     std::thread::sleep(duration(
         crate::environment::get()
             .daemon_test_reader_exit_delay_ms
-            .clone(),
+            .as_deref(),
         0,
     ));
     // Wake a blocked writer on hangup/cancel; a partial frame is a broken
@@ -257,7 +257,10 @@ fn stats_report(host: &Host, request: &Request, session: &QuerySession) -> Optio
     // Lets a test hold the writer and know this request has reached the
     // budget read before it checks that other requests still run.
     #[cfg(debug_assertions)]
-    if let Some(reached) = crate::environment::get().daemon_test_stats_reached.clone() {
+    if let Some(reached) = crate::environment::get()
+        .daemon_test_stats_reached
+        .as_deref()
+    {
         let _ = fs::write(reached, b"reached");
     }
     let usage = engine.log_budget()?;

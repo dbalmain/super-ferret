@@ -313,10 +313,6 @@ impl Output {
 }
 
 impl Effects for Output {
-    fn process_options(&self) -> ferret_query::find::ProcessOptions {
-        crate::environment::get().find_process()
-    }
-
     fn print(&mut self, path: &Path, nul: bool) -> io::Result<()> {
         self.with_writer(|writer| {
             writer.write_all(path.as_os_str().as_bytes())?;

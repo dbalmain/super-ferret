@@ -105,7 +105,7 @@ pub fn main() -> ExitCode {
         }
     }
 }
-fn duration(value: Option<OsString>, default: u64) -> Duration {
+fn duration(value: Option<&std::ffi::OsStr>, default: u64) -> Duration {
     Duration::from_millis(
         crate::environment::text(value)
             .ok()
@@ -144,10 +144,12 @@ fn take_test_accept_error() -> Option<io::Error> {
     // holds an errno name, then removes it. Release builds have no hook.
     #[cfg(debug_assertions)]
     {
-        let path = crate::environment::get().daemon_test_accept_error.clone()?;
-        let text = fs::read_to_string(&path).ok()?;
+        let path = crate::environment::get()
+            .daemon_test_accept_error
+            .as_deref()?;
+        let text = fs::read_to_string(path).ok()?;
         let code = test_accept_errno(text.trim())?;
-        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path);
         Some(io::Error::from_raw_os_error(code))
     }
     #[cfg(not(debug_assertions))]
@@ -256,7 +258,7 @@ fn arguments(args: impl Iterator<Item = OsString>) -> io::Result<(Option<PathBuf
         crate::xdg::Dirs::from_env().ok().map(|dirs| dirs.data)
     });
     // Zero: stay up and keep the index fresh between bursts of use (D116).
-    let mut idle = duration(crate::environment::get().daemon_idle_ms.clone(), 0);
+    let mut idle = duration(crate::environment::get().daemon_idle_ms.as_deref(), 0);
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -280,8 +282,11 @@ fn arguments(args: impl Iterator<Item = OsString>) -> io::Result<(Option<PathBuf
 /// Takes the endpoint's lifetime lock, or finds the host that holds it.
 /// `false` when another host already answers on the socket.
 fn win_singleton(endpoint: &Endpoint, endpoint_lock: &fs::File) -> io::Result<bool> {
-    let until =
-        Instant::now() + duration(crate::environment::get().daemon_startup_ms.clone(), 10_000);
+    let until = Instant::now()
+        + duration(
+            crate::environment::get().daemon_startup_ms.as_deref(),
+            10_000,
+        );
     loop {
         match endpoint_lock.try_lock() {
             Ok(()) => break,
@@ -426,25 +431,26 @@ fn cancel(host: &Host, cancelled: &AtomicBool) {
 }
 fn test_build() -> String {
     #[cfg(debug_assertions)]
-    if let Ok(build) = crate::environment::text(crate::environment::get().daemon_test_build.clone())
+    if let Ok(build) =
+        crate::environment::text(crate::environment::get().daemon_test_build.as_deref())
     {
-        return build;
+        return build.to_owned();
     }
     BUILD.to_owned()
 }
 fn advertised_context() -> io::Result<String> {
     #[cfg(debug_assertions)]
     if let Ok(context) =
-        crate::environment::text(crate::environment::get().daemon_test_context.clone())
+        crate::environment::text(crate::environment::get().daemon_test_context.as_deref())
     {
-        return Ok(context);
+        return Ok(context.to_owned());
     }
     endpoint::context()
 }
 fn advertised_format() -> u64 {
     #[cfg(debug_assertions)]
     if let Ok(format) =
-        crate::environment::text(crate::environment::get().daemon_test_format.clone())
+        crate::environment::text(crate::environment::get().daemon_test_format.as_deref())
         && let Ok(format) = format.parse()
     {
         return format;
@@ -567,7 +573,7 @@ fn pin(host: &Host) -> io::Result<QuerySession> {
 fn identity_checkpoint() {
     let Some(gate) = crate::environment::get()
         .daemon_test_pin_gate
-        .clone()
+        .as_deref()
         .map(PathBuf::from)
     else {
         return;

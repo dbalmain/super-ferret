@@ -103,6 +103,7 @@ pub(super) struct State {
     pub shared: Shared,
     buffer: Vec<u8>,
     limit: Option<Budget>,
+    pub(super) process: super::ProcessOptions,
     files: Vec<SharedFile>,
     pub errors: u64,
     // Batch commits share the entry record's gate, so a batch's output can
@@ -124,13 +125,18 @@ fn flush_files(files: &[SharedFile]) -> io::Result<()> {
 }
 
 impl State {
-    pub(super) fn new(gate: Arc<Mutex<()>>, shared: Shared) -> Self {
+    pub(super) fn new(
+        gate: Arc<Mutex<()>>,
+        shared: Shared,
+        process: &super::ProcessOptions,
+    ) -> Self {
         Self {
             batches: BTreeMap::new(),
             staged: BTreeMap::new(),
             shared,
             buffer: Vec::new(),
             limit: None,
+            process: process.clone(),
             files: Vec::new(),
             errors: 0,
             gate,
@@ -153,14 +159,15 @@ impl State {
         if !directories_only && !self.staged.is_empty() {
             let limit = *self
                 .limit
-                .get_or_insert_with(|| batch_limit(effects.process_options().environment_bytes));
+                .get_or_insert_with(|| batch_limit(self.process.environment_bytes));
             for batch in self.staged.values_mut() {
-                self.errors += batch.collect(&self.shared, limit, effects, &self.gate)?;
+                self.errors +=
+                    batch.collect(&self.shared, limit, effects, &self.gate, &self.process)?;
             }
         }
         for batch in self.batches.values_mut() {
             if !directories_only || batch.exec.directory {
-                self.errors += u64::from(!batch.run(effects, &self.gate)?);
+                self.errors += u64::from(!batch.run(effects, &self.gate, &self.process)?);
             }
         }
         Ok(())
@@ -182,7 +189,7 @@ impl State {
         }
         for batch in self.batches.values_mut() {
             if batch.exec.directory && batch.directory.as_deref() != Some(&directory) {
-                self.errors += u64::from(!batch.run(effects, &self.gate)?);
+                self.errors += u64::from(!batch.run(effects, &self.gate, &self.process)?);
             }
         }
         Ok(())
@@ -193,11 +200,12 @@ pub(super) fn flush_shared(
     shared: &Mutex<BTreeMap<usize, Batch>>,
     effects: &mut impl Effects,
     gate: &Mutex<()>,
+    process: &super::ProcessOptions,
 ) -> io::Result<u64> {
     let mut errors = 0;
     let mut batches = std::mem::take(&mut *lock(shared));
     for batch in batches.values_mut() {
-        errors += u64::from(!batch.run(effects, gate)?);
+        errors += u64::from(!batch.run(effects, gate, process)?);
     }
     Ok(errors)
 }
@@ -225,6 +233,7 @@ impl Batch {
         limit: Budget,
         effects: &mut impl Effects,
         gate: &Mutex<()>,
+        process: &super::ProcessOptions,
     ) -> io::Result<u64> {
         if self.paths.is_empty() {
             return Ok(0);
@@ -251,12 +260,17 @@ impl Batch {
         // Workers append to a fresh batch while detached full batches run.
         let mut errors = 0;
         for batch in &mut ready {
-            errors += u64::from(!batch.run(effects, gate)?);
+            errors += u64::from(!batch.run(effects, gate, process)?);
         }
         Ok(errors)
     }
 
-    fn run(&mut self, effects: &mut impl Effects, gate: &Mutex<()>) -> io::Result<bool> {
+    fn run(
+        &mut self,
+        effects: &mut impl Effects,
+        gate: &Mutex<()>,
+        process: &super::ProcessOptions,
+    ) -> io::Result<bool> {
         if self.paths.is_empty() {
             return Ok(true);
         }
@@ -269,6 +283,7 @@ impl Batch {
             self.handle.as_deref(),
             effects,
             gate,
+            process,
         )
     }
 }
@@ -467,6 +482,7 @@ fn execute(
         site.handle.as_deref(),
         exec.prompt,
         effects,
+        &state.process,
     )
 }
 
@@ -475,7 +491,7 @@ fn execute(
 fn stage(exec: &Exec, site: Site, effects: &mut impl Effects, state: &mut State) -> io::Result<()> {
     let limit = *state
         .limit
-        .get_or_insert_with(|| batch_limit(effects.process_options().environment_bytes));
+        .get_or_insert_with(|| batch_limit(state.process.environment_bytes));
     let batch = state
         .staged
         .entry(exec.id)
@@ -486,7 +502,8 @@ fn stage(exec: &Exec, site: Site, effects: &mut impl Effects, state: &mut State)
     // is immediately collected; only the shared batch partitions argv.
     if batch.paths.len() >= 32 || batch.bytes - command_bytes(&exec.args) >= 4096 {
         flush_files(&state.files)?;
-        state.errors += batch.collect(&state.shared, limit, effects, &state.gate)?;
+        state.errors +=
+            batch.collect(&state.shared, limit, effects, &state.gate, &state.process)?;
     }
     Ok(())
 }
@@ -501,7 +518,7 @@ fn batch_in_directory(
 ) -> io::Result<()> {
     let limit = *state
         .limit
-        .get_or_insert_with(|| batch_limit(effects.process_options().environment_bytes));
+        .get_or_insert_with(|| batch_limit(state.process.environment_bytes));
     let batch = state
         .batches
         .entry(exec.id)
@@ -509,7 +526,7 @@ fn batch_in_directory(
     let bytes = site.path.as_bytes().len() + 1;
     if batch.directory != site.directory || batch.full(bytes, limit) {
         flush_files(&state.files)?;
-        state.errors += u64::from(!batch.run(effects, &state.gate)?);
+        state.errors += u64::from(!batch.run(effects, &state.gate, &state.process)?);
     }
     batch.directory = site.directory;
     batch.handle = site.handle;
@@ -567,6 +584,7 @@ fn spawn(
     handle: Option<&File>,
     close_stdin: bool,
     effects: &mut impl Effects,
+    process: &super::ProcessOptions,
 ) -> io::Result<bool> {
     effects.flush()?;
     let mut command = if close_stdin {
@@ -586,7 +604,8 @@ fn spawn(
     } else {
         prepare(args, directory, handle)
     };
-    match effects.command(&mut command) {
+    let mut output = OutputBuffer::default().with_spill_dir(process.temp_dir.clone());
+    match effects.command(&mut command, &mut output) {
         Ok(success) => Ok(success),
         Err(error) if super::is_output_failure(&error) => Err(super::unmark_output_failure(error)),
         Err(error) => probe_launch_failure(error, args, handle, effects),
@@ -643,10 +662,11 @@ fn spawn_batch(
     handle: Option<&File>,
     effects: &mut impl Effects,
     gate: &Mutex<()>,
+    process: &super::ProcessOptions,
 ) -> io::Result<bool> {
     effects.flush()?;
     let mut command = prepare(args, directory, handle);
-    let mut buffer = OutputBuffer::default().with_spill_dir(effects.process_options().temp_dir);
+    let mut buffer = OutputBuffer::default().with_spill_dir(process.temp_dir.clone());
     match effects.capture(&mut command, &mut buffer) {
         Ok(success) => {
             // Unlike an entry's own record, a batch's already-collected

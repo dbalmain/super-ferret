@@ -52,7 +52,7 @@ impl Endpoint {
     fn open_mode(index: &Path, create: bool) -> io::Result<Self> {
         let runtime = crate::environment::get()
             .xdg_runtime_dir
-            .clone()
+            .as_deref()
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .ok_or_else(denied)?;

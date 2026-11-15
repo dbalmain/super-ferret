@@ -726,7 +726,8 @@ the companion repository and update references outside this audited scope.
 
 **Done (2026-11-16).** The host snapshots variable inputs once in
 `environment::read`, then supplies crawl priority/checkpoints and find's
-PATH, cwd, environment budget and spill directory through options/effects.
+PATH, cwd, environment budget and spill directory through options retained
+by the parsed find plan.
 Catalog and index publication faults and query thread refusal retain one
 seam reader per crate. Find's lazy TZ/TZDIR reads remain because GNU parity
 runs the library in fresh zone-specific subprocesses without the host.
@@ -740,9 +741,10 @@ has none. `search.rs` was untouched and contains no environment read.
 
 `environment_inventory_matches_runtime_readers` compares the real reader
 lists against ENV.md's runtime tables and rejects reads outside those
-readers. The ordinary gate passed: 2,183 passed, 0 failed, 11 ignored (one added
-inventory guard). The extended gate passed all 10 tests. All four gates were
-green with zero compiler warnings.
+readers. The ordinary gate passed: 2,185 passed, 0 failed, 11 ignored (the
+inventory guard and two process-input regressions were added). The extended
+gate passed all 10 tests. All four gates were green with zero compiler
+warnings.
 
 ### Noted, not listed
 

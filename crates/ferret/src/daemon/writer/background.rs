@@ -37,11 +37,11 @@ impl<'h> Background<'h> {
         context: crate::cli::Context,
     ) -> Self {
         let hourly = duration(
-            crate::environment::get().backstop_ms.clone(),
+            crate::environment::get().backstop_ms.as_deref(),
             60 * 60 * 1000,
         )
         .max(Duration::from_millis(1));
-        let polling = duration(crate::environment::get().poll_ms.clone(), 5 * 60 * 1000)
+        let polling = duration(crate::environment::get().poll_ms.as_deref(), 5 * 60 * 1000)
             .max(Duration::from_millis(1));
         let initial = watch.is_none();
         lock(&host.writer_status).fallback_backstop = initial;
@@ -176,7 +176,7 @@ impl<'h> Background<'h> {
         std::thread::sleep(duration(
             crate::environment::get()
                 .watch_test_refresh_delay_ms
-                .clone(),
+                .as_deref(),
             0,
         ));
         global_inputs(self.watch.as_ref(), self.engine, &self.context);

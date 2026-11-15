@@ -214,7 +214,7 @@ fn merge(
 fn content_checkpoint(host: &Host, phase: &str, checks: u64, interrupted: &dyn Fn() -> bool) {
     let Some(gate) = crate::environment::get()
         .content_test_gate
-        .clone()
+        .as_deref()
         .map(PathBuf::from)
     else {
         return;

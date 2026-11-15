@@ -249,7 +249,7 @@ fn load(
     let loading = Operation::start(host, "loading");
     #[cfg(debug_assertions)]
     std::thread::sleep(duration(
-        crate::environment::get().daemon_load_delay_ms.clone(),
+        crate::environment::get().daemon_load_delay_ms.as_deref(),
         0,
     ));
     // First-use tests must observe loading before releasing it, regardless
@@ -257,7 +257,7 @@ fn load(
     #[cfg(debug_assertions)]
     if let Some(gate) = crate::environment::get()
         .daemon_test_load_gate
-        .clone()
+        .as_deref()
         .map(PathBuf::from)
     {
         while gate.exists() && !host.stop.load(Ordering::Acquire) && !lock(&host.lifecycle).draining
@@ -344,7 +344,9 @@ fn serve(
     #[cfg(debug_assertions)]
     if host.stop.load(Ordering::Acquire) {
         let delay = duration(
-            crate::environment::get().daemon_test_stop_delay_ms.clone(),
+            crate::environment::get()
+                .daemon_test_stop_delay_ms
+                .as_deref(),
             0,
         );
         if !delay.is_zero() {
@@ -358,14 +360,14 @@ fn serve(
 fn open_watch() -> Option<Arc<Watch>> {
     Limits::read().ok().and_then(|limits| {
         let mut config = Config::from_limits(&limits);
-        if let Ok(cap) = crate::environment::text(crate::environment::get().watch_cap.clone())
+        if let Ok(cap) = crate::environment::text(crate::environment::get().watch_cap.as_deref())
             && let Ok(cap) = cap.parse()
         {
             config.watch_cap = cap;
         }
         #[cfg(debug_assertions)]
         if let Ok(cap) =
-            crate::environment::text(crate::environment::get().watch_test_scopes.clone())
+            crate::environment::text(crate::environment::get().watch_test_scopes.as_deref())
             && let Ok(cap) = cap.parse()
         {
             config.scopes = cap;

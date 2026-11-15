@@ -83,7 +83,7 @@ pub(super) fn run_command(
     std::thread::sleep(duration(
         crate::environment::get()
             .writer_test_command_delay_ms
-            .clone(),
+            .as_deref(),
         0,
     ));
     let (done, outcome) = mpsc::sync_channel(1);

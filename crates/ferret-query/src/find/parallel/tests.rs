@@ -82,7 +82,11 @@ impl Effects for Output {
     fn error(&mut self, error: &WalkError) {
         self.errors.lock().unwrap().push(error.path.clone());
     }
-    fn command(&mut self, command: &mut Command) -> io::Result<bool> {
+    fn command(
+        &mut self,
+        command: &mut Command,
+        _output: &mut crate::find::OutputBuffer,
+    ) -> io::Result<bool> {
         let mut bytes = Vec::new();
         let result = self.capture(command, &mut bytes)?;
         self.write(&bytes)?;
@@ -349,7 +353,7 @@ fn a_batch_boundary_output_failure_cancels_queued_workers() {
     };
     let quit = Arc::new(super::AtomicBool::new(false));
     let mut walk = plan.live_source();
-    let mut failing = super::Task::new(&quit);
+    let mut failing = super::Task::new(&quit, &plan.process);
     assert!(failing.step(
         &mut walk,
         &plan,
@@ -358,7 +362,7 @@ fn a_batch_boundary_output_failure_cancels_queued_workers() {
         crate::find::output::policy(&plan.expression)
     ));
     let later = tree.plan(&["-maxdepth", "0", "-print"]);
-    let queued = super::Task::new(&quit);
+    let queued = super::Task::new(&quit, &plan.process);
     let schedule = super::Schedule {
         workers: 2,
         starts: false,

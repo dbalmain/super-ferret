@@ -87,7 +87,11 @@ impl Effects for Output {
         self.flushes += 1;
         Ok(())
     }
-    fn command(&mut self, command: &mut Command) -> io::Result<bool> {
+    fn command(
+        &mut self,
+        command: &mut Command,
+        _output: &mut crate::find::OutputBuffer,
+    ) -> io::Result<bool> {
         let mut bytes = Vec::new();
         let result = self.capture(command, &mut bytes)?;
         self.write(&bytes)?;
@@ -881,7 +885,7 @@ fn full_batch_releases_collection_lock_before_running_child() {
     }
     state.flush(&mut effects, false).unwrap();
     assert_eq!(
-        flush_shared(&state.shared, &mut effects, &state.gate).unwrap(),
+        flush_shared(&state.shared, &mut effects, &state.gate, &state.process).unwrap(),
         0
     );
     assert_eq!(
@@ -985,7 +989,15 @@ fn batch_commit_shares_the_entry_record_gate() {
         let (gate2, mut host2) = (gate.clone(), host.clone());
         let batch = scope.spawn(move || {
             let args = [OsString::from("batch-output")];
-            spawn_batch(&args, None, None, &mut host2, &gate2).unwrap()
+            spawn_batch(
+                &args,
+                None,
+                None,
+                &mut host2,
+                &gate2,
+                &crate::find::process_options(),
+            )
+            .unwrap()
         });
         entry.join().unwrap();
         assert!(batch.join().unwrap());
@@ -1106,7 +1118,15 @@ fn spilled_printf_record_shares_the_entry_record_gate() {
         let (gate2, mut host2) = (gate.clone(), host.clone());
         let batch = scope.spawn(move || {
             let args = [OsString::from("batch-output")];
-            spawn_batch(&args, None, None, &mut host2, &gate2).unwrap()
+            spawn_batch(
+                &args,
+                None,
+                None,
+                &mut host2,
+                &gate2,
+                &crate::find::process_options(),
+            )
+            .unwrap()
         });
         printf.join().unwrap();
         assert!(batch.join().unwrap());

@@ -175,6 +175,16 @@ pub(super) fn unmark_output_failure(error: io::Error) -> io::Error {
     }
 }
 
+/// Fallback spill directory when a host has no temporary-directory override.
+pub const DEFAULT_TEMP_DIR: &str = "/tmp";
+
+/// Bytes charged against ARG_MAX for an environment entry, including its
+/// separator, terminator and pointer slot. Counts encoded bytes, not
+/// characters.
+pub fn environment_entry_bytes(key: &std::ffi::OsStr, value: &std::ffi::OsStr) -> usize {
+    key.as_encoded_bytes().len() + value.as_encoded_bytes().len() + 2 + std::mem::size_of::<usize>()
+}
+
 /// Process inputs captured by the host. An absent PATH skips execdir's PATH
 /// check; a host should supply its real PATH, environment size and spill path.
 #[derive(Clone, Debug)]
@@ -195,7 +205,7 @@ impl Default for ProcessOptions {
             path: None,
             cwd: None,
             environment_bytes: 0,
-            temp_dir: std::sync::Arc::from(Path::new("/tmp")),
+            temp_dir: std::sync::Arc::from(Path::new(DEFAULT_TEMP_DIR)),
         }
     }
 }
@@ -203,11 +213,6 @@ impl Default for ProcessOptions {
 /// The host supplies process output. A failed print stops the walk and is
 /// reported through `error`, like any other I/O failure.
 pub trait Effects {
-    /// Host process inputs used by command batching and output captures.
-    fn process_options(&self) -> ProcessOptions {
-        ProcessOptions::default()
-    }
-
     /// Checked before taking the next entry. Already started commits finish.
     fn cancelled(&self) -> bool {
         false
@@ -245,10 +250,13 @@ pub trait Effects {
     }
     /// Executes a prepared command, draining stdout through the host capture
     /// hook.
-    fn command(&mut self, command: &mut std::process::Command) -> io::Result<bool> {
-        let mut output = OutputBuffer::default().with_spill_dir(self.process_options().temp_dir);
-        let success = self.capture(command, &mut output)?;
-        self.output(&mut output).map_err(mark_output_failure)?;
+    fn command(
+        &mut self,
+        command: &mut std::process::Command,
+        output: &mut OutputBuffer,
+    ) -> io::Result<bool> {
+        let success = self.capture(command, output)?;
+        self.output(output).map_err(mark_output_failure)?;
         Ok(success)
     }
     /// Drains a child's stdout into the entry buffer while it runs. Stderr and

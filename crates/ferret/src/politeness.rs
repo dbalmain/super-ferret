@@ -47,11 +47,11 @@ impl Linux {
         Self {
             proc: crate::environment::get()
                 .signal_proc
-                .clone()
+                .as_deref()
                 .map_or_else(|| "/proc".into(), PathBuf::from),
             power: crate::environment::get()
                 .signal_power
-                .clone()
+                .as_deref()
                 .map_or_else(|| "/sys/class/power_supply".into(), PathBuf::from),
             probe: None,
         }

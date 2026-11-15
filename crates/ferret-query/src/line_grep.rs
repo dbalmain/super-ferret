@@ -131,9 +131,10 @@ pub struct Plan {
     pub multiline: bool,
     pub json: bool,
     pub replacement: Option<Box<ferret_verify::Replacement>>,
-    /// Where before-context windows spill. `None`, as parsed, uses `/tmp`;
-    /// hosts supply their captured temporary directory, and a resident host
-    /// serving another process sets that caller's absolute directory.
+    /// Where before-context windows spill. `None`, as parsed, uses
+    /// [`crate::find::DEFAULT_TEMP_DIR`]; hosts supply their captured
+    /// temporary directory, and a resident host serving another process
+    /// sets that caller's absolute directory.
     pub spill_dir: Option<Arc<Path>>,
     #[cfg(test)]
     force_per_line: bool,

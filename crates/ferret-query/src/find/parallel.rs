@@ -25,14 +25,20 @@ struct Task {
 impl Task {
     /// A run's first task: its own entry gate and shared batches, and no
     /// cancellation until it lends work.
-    fn new(quit: &Arc<AtomicBool>) -> Self {
-        Self::with(quit, Arc::default(), Arc::default(), None)
+    fn new(quit: &Arc<AtomicBool>, process: &super::ProcessOptions) -> Self {
+        Self::with(quit, Arc::default(), Arc::default(), None, process)
     }
 
     /// A task lent from `parent`, sharing its entry gate and batches.
     fn lent(parent: &Self, quit: &Arc<AtomicBool>) -> Self {
         let shared = parent.control.actions.shared.clone();
-        Self::with(quit, parent.gate.clone(), shared, Some(quit.clone()))
+        Self::with(
+            quit,
+            parent.gate.clone(),
+            shared,
+            Some(quit.clone()),
+            &parent.control.actions.process,
+        )
     }
 
     fn with(
@@ -40,13 +46,14 @@ impl Task {
         gate: Arc<Mutex<()>>,
         shared: action::Shared,
         cancelled: Option<Arc<AtomicBool>>,
+        process: &super::ProcessOptions,
     ) -> Self {
         Self {
             control: Control {
                 cancelled,
                 prune: false,
                 quit: false,
-                actions: action::State::new(gate.clone(), shared),
+                actions: action::State::new(gate.clone(), shared, process),
             },
             descend: true,
             errors: 0,
@@ -64,7 +71,7 @@ impl Task {
         effects: &mut impl Effects,
         policy: super::output::Policy,
     ) -> bool {
-        self.record.configure(effects);
+        self.record.configure(&plan.process);
         if effects.cancelled() {
             self.quit.store(true, Ordering::Release);
             return false;
@@ -191,7 +198,7 @@ pub(super) fn run(
         return Ok(outcome);
     };
     let quit = Arc::new(AtomicBool::new(false));
-    let mut task = Task::new(&quit);
+    let mut task = Task::new(&quit, &plan.process);
     let policy = super::output::policy(&expression);
     let shared = task.control.actions.shared.clone();
     let gate = task.gate.clone();
@@ -201,13 +208,16 @@ pub(super) fn run(
         }
     }
     outcome.errors += task.finish(effects)
-        + super::action::flush_shared(&shared, effects, &gate).unwrap_or_else(|error| {
-            effects.error(&WalkError {
-                path: ".".into(),
-                error,
-            });
-            1
-        });
+        + super::action::flush_shared(&shared, effects, &gate, &plan.process).map_or_else(
+            |error| {
+                effects.error(&WalkError {
+                    path: ".".into(),
+                    error,
+                });
+                1
+            },
+            std::convert::identity,
+        );
     Ok(outcome)
 }
 
@@ -347,7 +357,7 @@ impl Plan {
         let shallow_catalog =
             source.catalog().is_some() && self.options.max_depth.is_some_and(|depth| depth <= 2);
         let quit = Arc::new(AtomicBool::new(false));
-        let task = Task::new(&quit);
+        let task = Task::new(&quit, &self.process);
         let sequential = super::sequential_starts(&expression);
         let shared = task.control.actions.shared.clone();
         let gate = task.gate.clone();
@@ -367,13 +377,16 @@ impl Plan {
             |_| Worker::new(self, &expression, effects.clone(), &quit),
         );
         let errors = errors
-            + super::action::flush_shared(&shared, &mut effects, &gate).unwrap_or_else(|error| {
-                effects.error(&WalkError {
-                    path: ".".into(),
-                    error,
-                });
-                1
-            });
+            + super::action::flush_shared(&shared, &mut effects, &gate, &self.process).map_or_else(
+                |error| {
+                    effects.error(&WalkError {
+                        path: ".".into(),
+                        error,
+                    });
+                    1
+                },
+                std::convert::identity,
+            );
         Ok(Outcome { errors })
     }
 }

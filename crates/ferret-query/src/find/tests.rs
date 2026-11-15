@@ -69,9 +69,6 @@ struct Output {
 }
 
 impl Effects for Output {
-    fn process_options(&self) -> super::ProcessOptions {
-        process_options()
-    }
     fn print(&mut self, path: &Path, nul: bool) -> io::Result<()> {
         self.bytes.extend_from_slice(path.as_os_str().as_bytes());
         self.bytes.push(if nul { 0 } else { b'\n' });
@@ -83,7 +80,11 @@ impl Effects for Output {
         Ok(())
     }
 
-    fn command(&mut self, command: &mut Command) -> io::Result<bool> {
+    fn command(
+        &mut self,
+        command: &mut Command,
+        _output: &mut crate::find::OutputBuffer,
+    ) -> io::Result<bool> {
         let mut bytes = Vec::new();
         let result = self.capture(command, &mut bytes)?;
         self.write(&bytes)?;
@@ -114,9 +115,6 @@ fn run(args: &[OsString]) -> (Outcome, Output) {
 #[derive(Clone, Default)]
 struct ParallelOutput(std::sync::Arc<std::sync::Mutex<Output>>);
 impl Effects for ParallelOutput {
-    fn process_options(&self) -> super::ProcessOptions {
-        process_options()
-    }
     fn print(&mut self, path: &Path, nul: bool) -> io::Result<()> {
         self.0.lock().unwrap().print(path, nul)
     }
@@ -297,8 +295,12 @@ fn live_walk_cancels_within_one_directory_check_interval() {
         fn error(&mut self, error: &WalkError) {
             self.output.error(error);
         }
-        fn command(&mut self, command: &mut Command) -> io::Result<bool> {
-            self.output.command(command)
+        fn command(
+            &mut self,
+            command: &mut Command,
+            _output: &mut crate::find::OutputBuffer,
+        ) -> io::Result<bool> {
+            self.output.command(command, _output)
         }
     }
 
@@ -1229,10 +1231,57 @@ pub(crate) fn process_options() -> super::ProcessOptions {
         path: std::env::var_os("PATH"),
         cwd: std::env::current_dir().ok().map(std::sync::Arc::new),
         environment_bytes: std::env::vars_os()
-            .map(|(key, value)| {
-                key.as_bytes().len() + value.as_bytes().len() + 2 + std::mem::size_of::<usize>()
-            })
+            .map(|(key, value)| super::environment_entry_bytes(&key, &value))
             .sum(),
         temp_dir: std::sync::Arc::from(std::env::temp_dir()),
+    }
+}
+
+#[test]
+fn environment_entry_charge_counts_bytes_and_pointer_slots() {
+    // ARG_MAX charges bytes (including invalid UTF-8), a separator, terminator
+    // and pointer per entry. Keep the host and library test hosts on this
+    // function.
+    for (key, value, strings) in [
+        (&b""[..], &b""[..], 2),
+        (&b"A"[..], &b"bc"[..], 5),
+        (&b"\xff"[..], "é".as_bytes(), 5),
+    ] {
+        assert_eq!(
+            super::environment_entry_bytes(OsStr::from_bytes(key), OsStr::from_bytes(value)),
+            strings + std::mem::size_of::<usize>(),
+        );
+    }
+}
+
+#[test]
+fn parsed_process_options_control_all_spills_without_an_effects_override() {
+    // The old Effects default could silently ignore the parse-time TMPDIR.
+    // Exercise entry output, a single exec, and the final shared-batch flush,
+    // after the caller's options have gone out of scope, in both evaluators.
+    let tree = Tree::new("plan-process-options");
+    let literal = "x".repeat(128 << 10);
+    let cases: [&[&str]; 3] = [
+        &["-printf", &literal],
+        &["-exec", "sh", "-c", "printf '%65537s' x", "sh", "{}", ";"],
+        &["-exec", "sh", "-c", "printf '%65537s' x", "sh", "{}", "+"],
+    ];
+    for expression in cases {
+        let args = tree.args(&[&["-maxdepth", "0"][..], expression].concat());
+        let plan = {
+            let mut process = process_options();
+            process.temp_dir = std::sync::Arc::from(tree.0.join("missing-spill-directory"));
+            Plan::parse(&args, &process).unwrap()
+        };
+        for parallel in [false, true] {
+            let mut output = ParallelOutput::default();
+            let outcome = if parallel {
+                plan.run_parallel(plan.live_source(), output.clone(), 4)
+                    .unwrap()
+            } else {
+                plan.run(&mut plan.live_source(), &mut output).unwrap()
+            };
+            assert_eq!(outcome.errors, 1, "parallel={parallel}: {expression:?}");
+        }
     }
 }

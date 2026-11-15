@@ -910,9 +910,7 @@ impl Threads {
         *self.count.get_or_init(|| {
             static WARNED: AtomicBool = AtomicBool::new(false);
             let env = env_threads(
-                crate::environment::text(crate::environment::get().search_threads.clone())
-                    .ok()
-                    .as_deref(),
+                crate::environment::text(crate::environment::get().search_threads.as_deref()).ok(),
             );
             let stored = match env {
                 Some(_) => None,
