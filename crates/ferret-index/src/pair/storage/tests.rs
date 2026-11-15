@@ -72,6 +72,23 @@ fn small_crossing_and_large_filters_probe_checked_chunks_and_round_trip() {
     }
     assert_eq!(pair.contains(12, 19).unwrap(), None);
     assert_eq!(pair.contains(13, 19).unwrap(), Some(false));
+    // Several keys at once: the same answer as each alone, and a large
+    // filter reads each probe chunk once however many keys land in it
+    // (50,000 bytes is 13 chunks; 64 keys probe 384 bits).
+    let many: Vec<u64> = (0..64).collect();
+    for (doc, filter) in (10..).zip(&filters) {
+        for keys in [&many[..], &[19, 23, u64::MAX], &[]] {
+            let alone = filter.as_ref().map(|f| keys.iter().all(|&k| f.contains(k)));
+            assert_eq!(pair.admits(doc, keys).unwrap(), alone, "{doc} {keys:?}");
+        }
+    }
+    pair.source.read.set(0);
+    assert_eq!(pair.admits(14, &many).unwrap(), Some(true));
+    assert!(
+        pair.source.read.get() <= 13 * CHUNK,
+        "{}",
+        pair.source.read.get()
+    );
     // Every on-disk filter byte is integrity protected, including a chunk
     // spanning two documents. Damage is detected, never a false No, and
     // the public reads make the damaged document absent.

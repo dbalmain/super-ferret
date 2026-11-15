@@ -151,6 +151,13 @@ impl<R: ReadAt> PairFile<R> {
         let Some((start, len)) = self.location(doc)? else {
             return Ok(None);
         };
+        Ok(Some(PairFilter {
+            bytes: self.span(start, len)?,
+        }))
+    }
+
+    /// `len` filter bytes from `start`, each chunk they touch verified.
+    fn span(&self, start: u64, len: usize) -> Result<Vec<u8>, ReadError> {
         let mut bytes = Vec::with_capacity(len);
         let mut at = start;
         while bytes.len() < len {
@@ -160,7 +167,38 @@ impl<R: ReadAt> PairFile<R> {
             bytes.extend_from_slice(&chunk[from..from + count]);
             at += count as u64;
         }
-        Ok(Some(PairFilter { bytes }))
+        Ok(bytes)
+    }
+
+    /// Whether the filter at `start` of `len` bytes holds every key. One
+    /// within a chunk is read once; a larger one reads and verifies each
+    /// probe chunk once, however many keys land in it, stopping at the
+    /// first missing bit. An empty filter holds no key.
+    fn holds(&self, start: u64, len: usize, keys: &[u64]) -> Result<bool, ReadError> {
+        if len <= CHUNK {
+            let filter = PairFilter {
+                bytes: self.span(start, len)?,
+            };
+            return Ok(keys.iter().all(|&key| filter.contains(key)));
+        }
+        let mut chunks: Vec<(u64, Vec<u8>)> = Vec::new();
+        for &key in keys {
+            for bit in positions(key, len) {
+                let at = start + (bit / 8) as u64;
+                let page = at / CHUNK as u64;
+                let i = match chunks.iter().position(|&(p, _)| p == page) {
+                    Some(i) => i,
+                    None => {
+                        chunks.push((page, self.chunk(at)?));
+                        chunks.len() - 1
+                    }
+                };
+                if chunks[i].1[at as usize % CHUNK] & (1 << (bit % 8)) == 0 {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// `None` means absent (Maybe); present empty rejects every pair.
@@ -178,19 +216,10 @@ impl<R: ReadAt> PairFile<R> {
     }
 
     fn checked_admits(&self, doc: u32, keys: &[u64]) -> Result<Option<bool>, ReadError> {
-        let Some((_, len)) = self.location(doc)? else {
-            return Ok(None);
-        };
-        if len <= CHUNK {
-            let filter = self.checked_filter(doc)?;
-            return Ok(filter.map(|f| keys.iter().all(|&key| f.contains(key))));
+        match self.location(doc)? {
+            Some((start, len)) => self.holds(start, len, keys).map(Some),
+            None => Ok(None),
         }
-        for &key in keys {
-            if self.checked_contains(doc, key)? == Some(false) {
-                return Ok(Some(false));
-            }
-        }
-        Ok(Some(true))
     }
 
     /// Whether a read of this file has failed its checks.
@@ -211,27 +240,7 @@ impl<R: ReadAt> PairFile<R> {
 
     /// [`Self::contains`], with corruption as an error.
     pub(crate) fn checked_contains(&self, doc: u32, key: u64) -> Result<Option<bool>, ReadError> {
-        let Some((start, len)) = self.location(doc)? else {
-            return Ok(None);
-        };
-        if len == 0 {
-            return Ok(Some(false));
-        }
-        if len <= CHUNK {
-            return Ok(self.checked_filter(doc)?.map(|filter| filter.contains(key)));
-        }
-        let mut cached = (u64::MAX, Vec::new());
-        for bit in positions(key, len) {
-            let at = start + (bit / 8) as u64;
-            let page = at / CHUNK as u64;
-            if cached.0 != page {
-                cached = (page, self.chunk(at)?);
-            }
-            if cached.1[at as usize % CHUNK] & (1 << (bit % 8)) == 0 {
-                return Ok(Some(false));
-            }
-        }
-        Ok(Some(true))
+        self.checked_admits(doc, &[key])
     }
 }
 

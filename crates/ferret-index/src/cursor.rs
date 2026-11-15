@@ -267,6 +267,13 @@ impl<'a> Cursor<'a> {
     /// probe whose read fails admits its candidate rather than ending the
     /// walk, so a caller that never asks loses precision, never results;
     /// one that asks when its walk ends fails the query instead.
+    ///
+    /// Every walk of a tree that may hold a pair probe (any tree built from
+    /// a `text:` atom) must take the error when it ends: today
+    /// `ferret-query`'s `content_candidates` and `probe`, and
+    /// `materialise` per child. Walks that take none hold no pair probe:
+    /// `line_grep::candidates` and `candidates_among` (grep atoms compile
+    /// trigram trees only) and `ferret-bench`'s `workload::drain` (postings).
     pub fn take_error(&mut self) -> Option<ReadError> {
         match self {
             Self::And(children) => children.iter_mut().find_map(Cursor::take_error),

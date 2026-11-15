@@ -313,11 +313,12 @@ impl Fixture {
     }
 
     fn run(&self, view: &View, arg: &str) -> Ran {
-        self.try_run(view, arg).unwrap()
+        self.try_run(view, &[arg]).unwrap()
     }
 
-    fn try_run(&self, view: &View, arg: &str) -> Result<Ran, crate::RunError> {
-        let query = Query::from_args([arg], now()).unwrap();
+    /// `args` are the query's argv, so `OR` and `NOT` compose atoms.
+    fn try_run(&self, view: &View, args: &[&str]) -> Result<Ran, crate::RunError> {
+        let query = Query::from_args(args, now()).unwrap();
         let pinned = Pinned::new(Some(view), &self.history.live);
         let plan = Plan {
             pinned: &pinned,
@@ -493,12 +494,28 @@ fn a_whole_token_hit_survives_a_pair_filter_without_its_parts_pair() {
 
 /// A pair file truncated under an open view fails its reads with I/O, not a
 /// check: the probe admits its candidates but the query must fail rather
-/// than answer as though the filter had been read.
+/// than answer as though the filter had been read. Each shape surfaces the
+/// error from a different walk: several runs from the driving walk, a
+/// one-run phrase from the union its two arms materialise into, and OR and
+/// NOT from the atom's tree beside or under another.
 #[test]
 fn a_pair_read_error_fails_the_query() {
-    let fixture = Fixture::new("io", 3, &[(1, "alpha beta"), (2, "alpha gamma beta")]);
+    let fixed = [
+        (1, "alpha beta"),
+        (2, "alpha gamma beta"),
+        (3, "alphaBeta zeta"),
+    ];
+    let fixture = Fixture::new("io", 3, &fixed);
     let view = fixture.open("index");
-    assert!(fixture.try_run(&view, "text:alpha beta").is_ok());
+    let queries: [&[&str]; 4] = [
+        &["text:alpha beta"],
+        &["text:alphaBeta"],
+        &["text:alpha beta", "OR", "text:zeta"],
+        &["NOT", "text:alpha beta"],
+    ];
+    for args in queries {
+        assert!(fixture.try_run(&view, args).is_ok(), "{args:?}");
+    }
     for entry in &view.manifest().segments {
         let path = fixture.index("index").join(entry.pair_file_name());
         fs::OpenOptions::new()
@@ -508,9 +525,11 @@ fn a_pair_read_error_fails_the_query() {
             .set_len(0)
             .unwrap();
     }
-    match fixture.try_run(&view, "text:alpha beta") {
-        Err(crate::RunError::Index(ferret_index::ReadError::Io(_))) => {}
-        Err(error) => panic!("{error}"),
-        Ok(ran) => panic!("answered without its filters: {:?}", ran.rows),
+    for args in queries {
+        match fixture.try_run(&view, args) {
+            Err(crate::RunError::Index(ferret_index::ReadError::Io(_))) => {}
+            Err(error) => panic!("{args:?}: {error}"),
+            Ok(ran) => panic!("{args:?} answered without its filters: {:?}", ran.rows),
+        }
     }
 }
