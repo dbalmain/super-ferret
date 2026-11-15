@@ -6,7 +6,7 @@ Written 2026-11-14 against main at `1284e8b9`. This is the design for
 document over its adjacent-unit pairs, probed before a phrase candidate is read
 and verified.
 
-M0 census scaffolding and in-memory building are implemented; storage and
+M0 census and M1 in-memory correctness are implemented; storage and
 query-plan integration are not. Facts marked **checked** were read from the
 code at that commit. Sizes and timings are D66's, measured in the private
 `pair-fp-bench` repository, not re-measured here.
@@ -22,20 +22,13 @@ code at that commit. Sizes and timings are D66's, measured in the private
 
 ## The one property that matters
 
-**Soundness:** if `TextMatcher` accepts a document for a phrase, every adjacent
-pair of the phrase's units probes positive in that document's filter. A
-violation is a silently missing result, and no gate notices it unless a test
-compares against the unfiltered answer. Every rule below exists to keep that
-property.
+**Soundness:** for every document D and phrase P, if the
+`Maybe(And(units))` arm's units occur adjacently in D as the verifier accepts
+them, every pair of P probes positive in filter(D). Separately, the plan
+keeps candidates admitted by the whole-token alternative or an absent filter.
+The whole-token arm stays outside the pair gate; absent means Maybe.
 
-**M1 stopped (2026-11-15): this implication is false as written.** The named
-case `one_run_whole_token` is `HttpRequest` against `httprequest`:
-`TextMatcher` accepts the whole-token arm, but the document has one unit and
-an empty filter, which rejects `(http, request)`. The plan shapes below
-already keep this whole-token arm outside the filter. The proposed correction
-is to state the pair implication for the adjacent-unit arm, and separately
-prove that the whole-token alternative and absent filters keep candidates.
-This is a proposal, not a narrowed property implemented as M1's proof.
+Found by `one_run_whole_token`: `HttpRequest` matches `httprequest`.
 
 ## Rule 1: the unit stream is the verifier's
 
@@ -212,20 +205,47 @@ These are census measurements, not phrase-query latency measurements.
 
 ## Tests
 
-The property is the test. In `ferret-verify` or `ferret-query`, with a generator
-and a table of named cases:
+The adjacent-unit property is tested in `ferret-query`, with a generator and
+a table of named cases:
 
 ```text
 for every document D and phrase P:
-    TextMatcher(P).find(D) is a match  ⇒  every pair of P probes positive in filter(D)
+    TextMatcher(P).find_units(D) is a match
+        ⇒ every adjacent pair of P probes positive in filter(D)
 ```
 
-Cases the generator must reach, each named in the table so a failure says which:
-a unit longer than 64 bytes on either side; `Σ` at the end of a part that is not
-the end of its run, with `text:` and with `case:text:`; `İ` and the Kelvin sign;
-a phrase whose units sit inside a base64-like span in the document; a one-run
-argument with parts against a document holding only the whole token; a document
-with zero or one unit; a repeated unit (`a a a`).
+`find_units` runs the real verifier's walk and equality with only the
+independent whole-token alternative disabled. Both verifier and pair builder
+use `Token::is_unit` from `ferret-text`; tests never restate splitting or fold.
+The generated cases also drive ordinary `TextMatcher::find`.
+
+The separate admission property is:
+
+```text
+whole-token alternative admits ⇒ keep, without consulting the pair arm
+filter absent                 ⇒ keep
+```
+
+M1 implements this in-memory decision in `PairFilter::admits`. M3 must wire
+that decision into the actual plan shapes above; M1 does not claim planner
+integration or storage-history coverage.
+
+The generator's named cases are `long_left`, `long_right`, `unicode_cap`,
+`sigma_text`, `sigma_case`, `dotted_kelvin`, `inside_blob`,
+`one_run_whole_token`, `one_run_parts`, `zero_units`, `one_unit`,
+`single_unit_phrase`, `repeated_unit` and `generated_units`. They cover a
+unit longer than 64 bytes on either side, a UTF-8 cap boundary, final `Σ` in
+a part before its run's end in both case modes, `İ` and Kelvin, units inside
+a document blob but outside a query blob, both single-run alternatives,
+zero/one document units, and `a a a`. Generated unit spans come directly
+from the shared stream, with punctuation, invalid UTF-8, NUL and whitespace
+between runs. Every case checks expected matcher acceptance so implications
+cannot pass vacuously.
+
+`one_run_whole_token` separately asserts that the whole-token alternative
+admits `HttpRequest` against `httprequest`, while the unit matcher rejects
+it. A poison pair iterator proves the pair arm is not consulted.
+`absent_filter` distinguishes an absent filter from a present empty filter.
 
 Then, end to end: for a generated corpus and phrase set, the filtered query
 returns exactly the rows the unfiltered query does, with merges, a D142 retry, a

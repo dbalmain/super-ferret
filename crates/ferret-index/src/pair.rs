@@ -40,6 +40,21 @@ impl PairFilter {
                 .all(|bit| self.bytes[bit / 8] & (1 << (bit % 8)) != 0)
     }
 
+    /// Admission at the pair gate. `alternative` means an independent arm
+    /// (a one-run whole-token hit) already keeps the candidate. Its pairs
+    /// must not be consulted. This is an in-memory decision; the planner
+    /// will supply the arms in M3.
+    pub fn admits(
+        alternative: bool,
+        filter: Option<&Self>,
+        keys: impl IntoIterator<Item = u64>,
+    ) -> bool {
+        if alternative {
+            return true;
+        }
+        Self::allows(filter, keys)
+    }
+
     /// Absent filters keep candidates, including uncovered documents and
     /// filters discarded for a version mismatch. Zero query pairs also pass.
     pub fn allows(filter: Option<&Self>, keys: impl IntoIterator<Item = u64>) -> bool {
@@ -51,4 +66,21 @@ fn positions(key: u64, bytes: usize) -> impl Iterator<Item = usize> {
     let h1 = u64::from(key as u32);
     let h2 = (key >> 32) | 1;
     (0..6).map(move |i| ((h1 + i * h2) % (bytes as u64 * 8)) as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PairFilter;
+
+    #[test]
+    fn bloom_eight_deduplicates_and_sets_six_double_hash_probes() {
+        // At 16 bits, key 0 visits 0..5, and MAX visits 15 down to 10.
+        let mut keys = vec![u64::MAX, 0, u64::MAX];
+        let filter = PairFilter::new(&mut keys);
+        assert_eq!(keys, [0, u64::MAX]);
+        assert_eq!(filter.bytes, [0x3f, 0xfc]);
+        assert!(filter.contains(0));
+        assert!(filter.contains(u64::MAX));
+        assert!(!filter.contains(1));
+    }
 }

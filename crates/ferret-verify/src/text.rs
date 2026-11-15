@@ -209,6 +209,7 @@ impl Text {
         let mut runs = 0;
         let mut units = Vec::new();
         tokenize(arg, &mut Scratch::default(), |token| {
+            let is_unit = token.is_unit();
             let unit = Unit {
                 token: token.bytes.to_vec(),
                 raw: token.run,
@@ -217,7 +218,7 @@ impl Text {
                 runs += 1;
                 whole = Some(unit.clone());
             }
-            if token.is_unit {
+            if is_unit {
                 units.push(unit);
             }
         });
@@ -373,11 +374,11 @@ impl TextMatcher {
         let needles = text.needles.as_ref().and_then(Needles::regexes);
         let Some((anchor, others)) = needles else {
             self.stats.whole += 1;
-            return self.walk(text, doc, 0..doc.len());
+            return self.walk(text, doc, 0..doc.len(), true);
         };
         if !text.case && UNSAFE.as_ref().is_none_or(|unsafe_| unsafe_.is_match(doc)) {
             self.stats.whole += 1;
-            return self.walk(text, doc, 0..doc.len());
+            return self.walk(text, doc, 0..doc.len(), true);
         }
         if others.iter().any(|n| !n.is_match(doc)) {
             self.stats.rejected += 1;
@@ -395,7 +396,7 @@ impl TextMatcher {
                 }
                 _ => {
                     if let Some(done) = window.replace(next)
-                        && let Some(found) = self.walk(text, doc, done)
+                        && let Some(found) = self.walk(text, doc, done, true)
                     {
                         return Some(found);
                     }
@@ -407,8 +408,18 @@ impl TextMatcher {
                 self.stats.rejected += 1;
                 None
             }
-            Some(last) => self.walk(text, doc, last),
+            Some(last) => self.walk(text, doc, last, true),
         }
+    }
+
+    /// Finds only the adjacent-unit alternative, tokenizing all of `doc`.
+    /// Uses the same walk and equality as [`Self::find`], with the independent
+    /// whole-token alternative disabled. Necessary screens for the unit arm
+    /// can be checked against this without treating whole-token hits as units.
+    pub fn find_units(&mut self, text: &Text, doc: &[u8]) -> Option<Range<usize>> {
+        self.stats.documents += 1;
+        self.stats.whole += 1;
+        self.walk(text, doc, 0..doc.len(), false)
     }
 
     pub fn is_match(&mut self, text: &Text, doc: &[u8]) -> bool {
@@ -421,7 +432,13 @@ impl TextMatcher {
 
     /// Tokenizes `doc[range]`, whose edges are safe (module point 3), and
     /// returns its first match, in `doc`'s offsets.
-    fn walk(&mut self, text: &Text, doc: &[u8], range: Range<usize>) -> Option<Range<usize>> {
+    fn walk(
+        &mut self,
+        text: &Text,
+        doc: &[u8],
+        range: Range<usize>,
+        whole: bool,
+    ) -> Option<Range<usize>> {
         let base = range.start;
         let doc = &doc[range];
         let width = text.units.len();
@@ -431,6 +448,7 @@ impl TextMatcher {
             text,
             doc,
             starts: &mut self.starts,
+            whole,
             whole_match: None,
             matched: 0,
             fed: 0,
@@ -447,7 +465,7 @@ impl TextMatcher {
     /// must agree with.
     #[cfg(test)]
     fn find_whole(&mut self, text: &Text, doc: &[u8]) -> Option<Range<usize>> {
-        self.walk(text, doc, 0..doc.len())
+        self.walk(text, doc, 0..doc.len(), true)
     }
 }
 
@@ -520,6 +538,8 @@ struct Walk<'t, 'd, 's> {
     text: &'t Text,
     doc: &'d [u8],
     starts: &'s mut [usize],
+    /// Whether the independent whole-token alternative is enabled.
+    whole: bool,
     /// A whole-token match waiting for an earlier unit prefix to settle.
     whole_match: Option<Range<usize>>,
     /// Units of the argument matched so far, the KMP state.
@@ -531,7 +551,8 @@ struct Walk<'t, 'd, 's> {
 impl Walk<'_, '_, '_> {
     /// Breaks with the match's span when `token` completes one.
     fn token(&mut self, token: &Token<'_>) -> ControlFlow<Range<usize>> {
-        if let Some(whole) = &self.text.whole
+        if self.whole
+            && let Some(whole) = &self.text.whole
             && self.text.is(whole, self.doc, token)
         {
             if self.matched == 0 {
@@ -539,7 +560,7 @@ impl Walk<'_, '_, '_> {
             }
             self.whole_match = Some(token.run.clone());
         }
-        if token.is_unit {
+        if token.is_unit() {
             self.feed(self.text.id(self.doc, token), token.run.clone())
         } else {
             ControlFlow::Continue(())

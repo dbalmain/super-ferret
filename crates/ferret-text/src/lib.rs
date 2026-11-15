@@ -52,7 +52,15 @@ pub struct Token<'a> {
     pub kind: Kind,
     /// Whether this token belongs to the unit stream: a part, or a whole
     /// run with no parts. Shared by the verifier and pair extraction.
-    pub is_unit: bool,
+    is_unit: bool,
+}
+
+impl Token<'_> {
+    /// Whether this token belongs to the verifier's unit stream. Whole runs
+    /// with parts are alternatives, not units; their parts carry the stream.
+    pub fn is_unit(&self) -> bool {
+        self.is_unit
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,7 +131,7 @@ pub fn tokenize_until<B>(
 /// Borrows the tokenizer's buffers; no allocation per unit.
 pub fn units(bytes: &[u8], scratch: &mut Scratch, mut emit: impl FnMut(Token<'_>)) {
     tokenize(bytes, scratch, |token| {
-        if token.is_unit {
+        if token.is_unit() {
             emit(token);
         }
     });
