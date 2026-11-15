@@ -8,9 +8,21 @@ mod fixture;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Output, Stdio};
+use std::process::{Command, Output, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 const FERRET: &str = env!("CARGO_BIN_EXE_ferret");
+
+/// Serialises process creation within this test binary. A sibling test's
+/// fork copies every open descriptor until its exec closes them, so it can
+/// briefly hold the read end of a pipe that a broken-pipe test has closed,
+/// and the write that test expects to fail succeeds. The two broken-pipe
+/// tests hold this for their whole run; every other spawn takes it briefly.
+static SPAWN: Mutex<()> = Mutex::new(());
+
+fn spawn_guard() -> MutexGuard<'static, ()> {
+    SPAWN.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 struct Tree(PathBuf);
 impl Tree {
@@ -26,11 +38,13 @@ impl Tree {
     fn raw(&self, args: &[&str]) -> Output {
         let mut command = fixture::command(FERRET, &self.0);
         command.arg("find").args(args);
+        let _spawn = spawn_guard();
         command.output().unwrap()
     }
     fn json(&self, args: &[&str]) -> Output {
         let mut command = fixture::command(FERRET, &self.0);
         command.args(["--json", "find"]).args(args);
+        let _spawn = spawn_guard();
         command.output().unwrap()
     }
 }
@@ -145,6 +159,7 @@ fn an_exec_childs_stderr_reaches_a_stderr_event() {
 
 #[test]
 fn a_failed_json_begin_stops_before_find_actions() {
+    let _spawn = spawn_guard();
     let tree = Tree::new("begin-broken-pipe");
     let marker = tree.0.join("marker");
     let mut command = fixture::command(FERRET, &tree.0);
@@ -171,21 +186,20 @@ fn a_failed_json_begin_stops_before_find_actions() {
 
 #[test]
 fn a_failed_json_end_flush_is_an_error_after_find_actions() {
+    let _spawn = spawn_guard();
     let tree = Tree::new("end-broken-pipe");
     let marker = tree.0.join("marker");
+    // The action holds the end flush back until the test has closed its read
+    // end, so the flush always meets a broken pipe rather than racing it.
+    let gate = tree.0.join("gate");
+    let made = Command::new("mkfifo").arg(&gate).status().unwrap();
+    assert!(made.success());
     let mut command = fixture::command(FERRET, &tree.0);
     command
-        .args([
-            "--json",
-            "find",
-            "-I",
-            "d",
-            "-maxdepth",
-            "0",
-            "-exec",
-            "touch",
-        ])
+        .args(["--json", "find", "-I", "d", "-maxdepth", "0", "-exec"])
+        .args(["sh", "-c", r#"touch "$1" && read -r _ < "$2""#, "sh"])
         .arg(&marker)
+        .arg(&gate)
         .arg(";")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -196,6 +210,7 @@ fn a_failed_json_end_flush_is_an_error_after_find_actions() {
     reader.read_line(&mut begin).unwrap();
     assert!(begin.contains("\"event\":\"begin\""), "{begin}");
     drop(reader);
+    fs::write(&gate, b"\n").unwrap();
     let output = child.wait_with_output().unwrap();
     assert_ne!(output.status.code(), Some(0));
     assert!(
@@ -254,7 +269,11 @@ fn json_find_begin_names_the_selected_view() {
     assert!(String::from_utf8_lossy(&missing.stdout).contains("\"code\":\"resolve\""));
 
     let mut index = fixture::command(FERRET, &tree.0);
-    assert!(index.args(["index", "d"]).status().unwrap().success());
+    let indexed = {
+        let _spawn = spawn_guard();
+        index.args(["index", "d"]).status().unwrap()
+    };
+    assert!(indexed.success());
     let live = tree.json(&["-I", "d", "-maxdepth", "0"]);
     assert_eq!(live.status.code(), Some(0));
     assert_eq!(begin(&live), NULL);
