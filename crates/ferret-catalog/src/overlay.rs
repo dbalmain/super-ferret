@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
+/// One transaction of a family: its sequence, counters after it, and records.
+type Transaction = (u64, [u32; 3], Vec<Arc<Record>>);
 /// Child keys `(parent, basename)` mapped to a name id, `None` for a removal.
 type ChildKeys = Runs<(u32, Vec<u8>), Option<u32>>;
 
@@ -205,17 +207,20 @@ impl Overlay {
             docs_checked: OnceLock::new(),
         }
     }
-    fn transactions(&self, family: Family) -> Vec<(u64, [u32; 3], Vec<Arc<Record>>)> {
+    /// This family's transactions, each with its counters and records,
+    /// reading and checking the log's payloads for it.
+    fn transactions(&self, family: Family) -> Result<Vec<Transaction>, OpenError> {
         if let Some(log) = &self.log {
             let mut groups: BTreeMap<u64, Vec<Arc<Record>>> = BTreeMap::new();
-            for (seq, r) in log.records(family) {
+            for (seq, r) in log.records(family)? {
                 groups.entry(seq).or_default().push(Arc::new(r.clone()));
             }
-            log.frames()
+            Ok(log
+                .frames()
                 .map(|(seq, counters)| (seq, counters, groups.remove(&seq).unwrap_or_default()))
-                .collect()
+                .collect())
         } else {
-            vec![(
+            Ok(vec![(
                 self.manifest.generation.sequence,
                 self.manifest.counters,
                 self.delta
@@ -223,7 +228,7 @@ impl Overlay {
                     .filter(|r| r.family() == family)
                     .cloned()
                     .collect(),
-            )]
+            )])
         }
     }
     pub(crate) fn load(&self, family: Family) -> Result<(), OpenError> {
@@ -236,9 +241,7 @@ impl Overlay {
         } else {
             Projection::default()
         };
-        if let Some(log) = &self.log {
-            log.load(family)?;
-        }
+        let transactions = self.transactions(family)?;
         if family == Family::Docs && p.dormant.is_none() {
             self.base.load(&[Section::Dormant])?;
             p.dormant = Some(self.base.dormant_state().clone());
@@ -251,7 +254,7 @@ impl Overlay {
             .parent
             .as_ref()
             .map_or(self.base.manifest().counts, |p| p.manifest.counts);
-        for (seq, next, records) in self.transactions(family) {
+        for (seq, next, records) in transactions {
             match family {
                 Family::Namespace => {
                     self.check_inodes(&p, &records, counters, next, &mut counts)?

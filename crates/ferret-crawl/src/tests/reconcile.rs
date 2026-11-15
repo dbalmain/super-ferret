@@ -109,13 +109,14 @@ fn metadata_only_change_keeps_docid_and_inoid() {
         ferret_catalog::log::Family::Aux,
         ferret_catalog::log::Family::Docs,
     ] {
-        assert_eq!(published.log().records(family).count(), 0);
+        assert_eq!(published.log().records(family).unwrap().len(), 0);
     }
     assert_eq!(
         published
             .log()
             .records(ferret_catalog::log::Family::Inodes)
-            .count(),
+            .unwrap()
+            .len(),
         1
     );
     oracle(&tmp, &roots, &opts, &current);

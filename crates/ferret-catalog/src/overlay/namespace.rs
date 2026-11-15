@@ -46,7 +46,7 @@ impl Overlay {
                 count: self.base.name_count(),
             },
         };
-        for (seq, next, records) in self.transactions(Family::Namespace) {
+        for (seq, next, records) in self.transactions(Family::Namespace)? {
             replay.apply(&self.base, seq, next, records)?;
         }
         if replay.count != self.manifest.counts[1] {

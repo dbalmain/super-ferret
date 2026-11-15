@@ -246,56 +246,56 @@ impl Log {
     pub fn bytes_read(&self) -> u64 {
         self.read.load(Ordering::Relaxed)
     }
-    /// Checks only this family, leaving unrelated payloads unread. Successfully
-    /// loaded records are cached and immutable for this pinned prefix.
-    pub fn load(&self, family: Family) -> Result<(), OpenError> {
+    /// This family's records in commit order, reading and checking each
+    /// payload block on first use and leaving unrelated payloads unread.
+    /// Checked records are cached and immutable for this pinned prefix.
+    pub fn records(&self, family: Family) -> Result<Vec<(u64, &Record)>, OpenError> {
+        let mut out = Vec::new();
         for t in &self.transactions {
             for b in t.blocks.iter().filter(|b| b.family == family) {
-                if b.records.get().is_some() {
-                    continue;
-                }
-                let mut bytes = vec![0; b.length];
-                let Some(file) = &self.file else {
-                    return Err(corrupt("missing log descriptor"));
-                };
-                let checked = (|| {
-                    file.read_exact_at(&mut bytes, b.offset).map_err(io_error)?;
-                    self.read.fetch_add(bytes.len() as u64, Ordering::Relaxed);
-                    if checksum(&bytes) != b.digest {
-                        return Err(corrupt("log payload checksum"));
+                let records = match b.records.get() {
+                    Some(records) => records,
+                    None => {
+                        let records = self.read_block(t, b, family)?;
+                        b.records.get_or_init(|| records)
                     }
-                    records::decode(&bytes, b.count, family, t.counters, t.sequence)
-                        .map_err(OpenError::Decode)
-                })();
-                let records = checked.map_err(|cause| OpenError::Log {
-                    checkpoint: self.checkpoint,
-                    sequence: Some(t.sequence),
-                    family: Some(family),
-                    cause: Box::new(cause),
-                })?;
-                let _ = b.records.set(records);
+                };
+                out.extend(records.iter().map(|r| (t.sequence, r)));
             }
         }
-        Ok(())
+        Ok(out)
     }
+    fn read_block(
+        &self,
+        t: &Envelope,
+        b: &Block,
+        family: Family,
+    ) -> Result<Vec<Record>, OpenError> {
+        let checked = (|| {
+            let Some(file) = &self.file else {
+                return Err(corrupt("missing log descriptor"));
+            };
+            let mut bytes = vec![0; b.length];
+            file.read_exact_at(&mut bytes, b.offset).map_err(io_error)?;
+            self.read.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+            if checksum(&bytes) != b.digest {
+                return Err(corrupt("log payload checksum"));
+            }
+            records::decode(&bytes, b.count, family, t.counters, t.sequence)
+                .map_err(OpenError::Decode)
+        })();
+        checked.map_err(|cause| OpenError::Log {
+            checkpoint: self.checkpoint,
+            sequence: Some(t.sequence),
+            family: Some(family),
+            cause: Box::new(cause),
+        })
+    }
+    /// Reads and checks every family's payloads.
     pub fn load_all(&self) -> Result<(), OpenError> {
         FAMILIES
             .into_iter()
-            .try_for_each(|family| self.load(family))
-    }
-    /// Records in commit order; call `load(family)` first.
-    pub fn records(&self, family: Family) -> impl Iterator<Item = (u64, &Record)> {
-        self.transactions.iter().flat_map(move |t| {
-            t.blocks
-                .iter()
-                .filter(move |b| b.family == family)
-                .flat_map(move |b| {
-                    let Some(records) = b.records.get() else {
-                        panic!("log family {family:?} was not loaded");
-                    };
-                    records.iter().map(move |r| (t.sequence, r))
-                })
-        })
+            .try_for_each(|family| self.records(family).map(drop))
     }
 }
 

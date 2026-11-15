@@ -77,14 +77,16 @@ impl Budget {
         }
     }
     pub(crate) fn open(published: &Published) -> Result<Self, OpenError> {
-        published.log().load(Family::Namespace)?;
-        published.log().load(Family::Inodes)?;
+        let families = [
+            published.log().records(Family::Namespace)?,
+            published.log().records(Family::Inodes)?,
+        ];
         let base = published.checkpoint();
         let mut budget = Self::empty(base.inode_count(), base.name_count());
         // Last replacement wins across transactions. Families have disjoint
         // row kinds, so their independent replay order is sufficient here.
-        for family in [Family::Namespace, Family::Inodes] {
-            for (_, record) in published.log().records(family) {
+        for records in families {
+            for (_, record) in records {
                 budget.apply(record);
             }
         }

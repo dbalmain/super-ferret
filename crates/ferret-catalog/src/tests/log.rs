@@ -81,13 +81,15 @@ fn framing_open_is_header_only_and_families_load_once() {
     assert_eq!(p.checkpoint().bytes_read(), crate::format::TABLE_END as u64);
     assert_eq!(p.log().bytes_read(), 64 + 64 + 4 * 48 + 32);
     for f in [Family::Namespace, Family::Inodes, Family::Aux, Family::Docs] {
-        p.log().load(f).unwrap();
+        p.log().records(f).map(drop).unwrap();
         let bytes = p.log().bytes_read();
-        p.log().load(f).unwrap();
+        p.log().records(f).map(drop).unwrap();
         assert_eq!(p.log().bytes_read(), bytes);
         assert_eq!(
             p.log()
                 .records(f)
+                .unwrap()
+                .into_iter()
                 .map(|(_, r)| r.clone())
                 .collect::<Vec<_>>(),
             changes
@@ -204,9 +206,9 @@ fn unloaded_corruption_and_later_append_do_not_change_pinned_reads() {
     bytes[offset] ^= 1;
     fs::write(log_path(&s), bytes).unwrap();
     let new = Published::open(&s.path).unwrap().unwrap();
-    new.log().load(Family::Namespace).unwrap();
+    new.log().records(Family::Namespace).map(drop).unwrap();
     new.checkpoint().load(&[Section::Names]).unwrap();
-    assert!(new.log().load(Family::Inodes).is_err());
+    assert!(new.log().records(Family::Inodes).map(drop).is_err());
     assert!(Writer::open(&s.path).is_err());
 }
 
@@ -363,6 +365,8 @@ fn pinned_log_payloads_and_snapshot_sections_survive_unlink() {
         pinned
             .log()
             .records(Family::Inodes)
+            .unwrap()
+            .into_iter()
             .map(|(_, r)| r.clone())
             .collect::<Vec<_>>(),
         c.records
@@ -532,6 +536,8 @@ fn all_record_shapes_round_trip_and_invalid_records_publish_nothing() {
             valid
                 .log()
                 .records(family)
+                .unwrap()
+                .into_iter()
                 .map(|(_, r)| r.clone())
                 .collect::<Vec<_>>(),
             c.records
@@ -651,9 +657,9 @@ fn signed_bad_framing_and_payload_invariants_are_not_hidden_by_checksums() {
         reseal_framing(&mut bad);
         fs::write(log_path(&s), bad).unwrap();
         let p = Published::open(&s.path).unwrap().unwrap();
-        p.log().load(Family::Docs).unwrap();
+        p.log().records(Family::Docs).map(drop).unwrap();
         assert!(
-            p.log().load(Family::Namespace).is_err(),
+            p.log().records(Family::Namespace).map(drop).is_err(),
             "signed record at {at}"
         );
         assert!(Writer::open(&s.path).is_err());
@@ -1055,11 +1061,13 @@ fn only_a_name_put_carries_the_revealed_flag() {
         .commit(p.generation(), &c)
         .unwrap();
     let valid = Published::open(&s.path).unwrap().unwrap();
-    valid.log().load(Family::Namespace).unwrap();
+    valid.log().records(Family::Namespace).map(drop).unwrap();
     assert!(
         valid
             .log()
             .records(Family::Namespace)
+            .unwrap()
+            .into_iter()
             .any(|(_, r)| matches!(r, Record::NamePut { revealed: true, .. }))
     );
     let bytes = fs::read(log_path(&s)).unwrap();
@@ -1086,7 +1094,7 @@ fn only_a_name_put_carries_the_revealed_flag() {
         fs::write(log_path(&s), bad).unwrap();
         let p = Published::open(&s.path).unwrap().unwrap();
         assert!(
-            p.log().load(Family::Namespace).is_err(),
+            p.log().records(Family::Namespace).map(drop).is_err(),
             "flag byte {value} at {at}"
         );
     }
