@@ -264,6 +264,12 @@ each). The 2.52 s difference is 10.4 ns a byte, about M0's build cost, so
 extraction dominates, not the third write. Filter bytes also count toward
 the follow buffer: the same corpus published 7 segments instead of 6.
 
+After review, follow tokenizes once for terms and pairs. Re-measured the
+same way (13,684 documents, 241,910,345 bytes): 5.50 s against 4.13 s,
++1.37 s or +33% (5.65 ns a byte), down from +2.52 s or +60%. The rest is
+pair hashing, sort/dedup and the Bloom build; the review measured
+sort/dedup at about 2.2 ns a byte.
+
 Retained entries cannot be sized from history, so a replay purged 545
 live filters (M0's retained-entry count; the lowest DocIds): the pair
 files shrank by 556,728 bytes, payload plus 7,638 bytes of chunk sums,
