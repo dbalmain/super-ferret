@@ -222,7 +222,7 @@ pub fn candidates(
 
 /// The members of `among` that [`candidates`] holds. The cursor seeks to
 /// each, so postings far from them are skipped rather than decoded: a small
-/// subtree of a large index costs its own documents, not the index's (S5).
+/// subtree of a large index costs its own documents, not the index's.
 pub fn candidates_among(
     atom: &crate::GrepAtom,
     pinned: &ferret_index::Pinned<'_>,

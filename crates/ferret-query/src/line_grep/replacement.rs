@@ -111,7 +111,7 @@ pub(super) fn region(
             |piece| output.push(piece, true, stopped, emit),
         )?;
         if only {
-            // D79 D: `-o` prints a non-empty expansion, never an empty record.
+            // `-o` prints a non-empty expansion, never an empty record.
             output.flush(false, stopped, emit)?;
         }
         at = span.end.min(region.range.end);

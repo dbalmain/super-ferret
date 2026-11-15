@@ -1,5 +1,4 @@
-//! Running a query with content atoms (docs/S2.md § Composition with S1's
-//! name and metadata predicates, § Planning order, § Coverage).
+//! Running a query with content atoms and name and metadata predicates.
 //!
 //! ```text
 //! refuse      uncovered > bound, unless the caller scans them
@@ -10,9 +9,9 @@
 //!                      below the name side's × 1.2 inodes per document;
 //!                      its cursor tree, live-filtered, gives the documents,
 //!                      and DocNames their names
-//!             names:   S1's plan gives the rows, and so the documents
+//!             names:   the name plan gives the rows, and so the documents
 //! read        every atom's lists; probe each atom per document, ascending
-//! emit        S1's tests per name, then the residual conjuncts in Kleene
+//! emit        name and metadata tests per name, then the residual conjuncts in Kleene
 //!             logic; a Maybe row reads its document once, through its own
 //!             name, checked against the catalog, and evaluates every
 //!             content atom against current bytes. Content facts from the
@@ -45,7 +44,7 @@ pub(crate) use doc_names::order;
 pub use explain::{Bounds, ContentPlan, NodeReport};
 
 /// The default bound on uncovered documents a query verifies rather than
-/// refusing (docs/S2.md § Coverage): a judgement, not a measurement.
+/// refusing: a judgement, not a measurement.
 pub const UNCOVERED_BOUND: u32 = 10_000;
 
 /// Inodes per document in the 10M fixture (9.96M / 8.13M), which scales a
@@ -368,7 +367,7 @@ impl Query {
         Ok((rows <= self.name_estimate(catalog, index)?).then_some(tree))
     }
 
-    /// The name side's candidates: S1's rows, and their documents, sorted
+    /// The name side's candidates: rows and their documents, sorted
     /// and deduplicated.
     fn name_candidates(
         &self,
@@ -392,8 +391,8 @@ impl Query {
         Ok((ids, docs))
     }
 
-    /// The name side's row estimate: D54's count for a name test, else
-    /// every name.
+    /// The name side's row estimate: the name index's count for a name test,
+    /// else every name.
     fn name_estimate(&self, catalog: &Catalog, index: &NameIndex) -> Result<u64, RunError> {
         if self.names.is_empty() && self.driver.is_none() {
             return Ok(u64::from(catalog.name_count()));

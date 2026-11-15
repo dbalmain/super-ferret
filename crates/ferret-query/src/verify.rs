@@ -2,9 +2,9 @@
 //! bounded pool of workers (D76 C).
 //!
 //! The candidate names arrive as one array in name order. Each position is
-//! handled whole by one thread: S1's tests, the index truth, reading and
-//! matching the document, and the residual, which leaves a finished row or
-//! nothing. Workers claim positions in batches, in order, from an atomic
+//! handled whole by one thread: name and metadata tests, the index truth,
+//! reading and matching the document, and the residual, which leaves a finished
+//! row or nothing. Workers claim positions in batches, in order, from an atomic
 //! counter, and post each finished position into its batch's slot of a
 //! bounded ring before starting the next, so a finished position never
 //! waits for a slower one after it in its batch. The calling thread takes
@@ -154,8 +154,9 @@ pub(crate) struct Probed<'t> {
 }
 
 impl Query {
-    /// Tests the names `ids` against S1, settles each Maybe row by reading
-    /// its document, and emits the rows that hold, in the order of `ids`.
+    /// Tests the names `ids` against the name and metadata tests, settles each
+    /// Maybe row by reading its document, and emits the rows that hold, in
+    /// the order of `ids`.
     pub(crate) fn verify_rows(
         &self,
         catalog: &Catalog,
@@ -459,9 +460,9 @@ fn holds(
 
 /// What one position left for the calling thread.
 enum Item {
-    /// No row: S1 or the index truth rejected the name.
+    /// No row: the name tests or the index truth rejected the name.
     Skip,
-    /// S1 saw the query cancelled.
+    /// The name test saw the query cancelled.
     Cancelled,
     Failed(RunError),
     Row(Pending),
@@ -475,7 +476,7 @@ impl Placed for Item {
     }
 }
 
-/// A row S1 passed whose index truth is Yes or Maybe.
+/// A row the name tests passed whose index truth is Yes or Maybe.
 struct Pending {
     /// Its path, in its batch's `paths`.
     path: Range<usize>,

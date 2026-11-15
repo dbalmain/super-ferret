@@ -164,9 +164,9 @@ fn a_nul_in_any_atom_is_refused() {
     }
 }
 
-/// D62 A's operators. Adjacent atoms AND, which binds tighter than `OR`;
+/// Adjacent atoms AND, which binds tighter than `OR`;
 /// `NOT` binds tightest; a parenthesised group is one operand. The plain
-/// name atoms of the top-level AND still plan as S1's, so the S1 driver
+/// name atoms of the top-level AND use the name plan, so its driver
 /// shows through; everything else is evaluated per row as a tree.
 #[test]
 fn operators_parse_with_and_tighter_than_or_and_not_tightest() {
@@ -282,7 +282,8 @@ fn misplaced_operators_are_errors_that_say_what_is_missing() {
     }
 }
 
-/// D71 reserves every operator case while keeping prefixed words and phrases.
+/// The parser reserves every operator case while keeping prefixed words and
+/// phrases.
 #[test]
 fn operator_cases_and_content_alias_use_the_same_grammar() {
     for op in ["and", "And", "aNd", "AND"] {
@@ -307,8 +308,8 @@ fn operator_cases_and_content_alias_use_the_same_grammar() {
     }
 }
 
-/// D71 catches a whole query in one shell argument without reserving phrase
-/// words.
+/// The parser catches a whole query in one shell argument without reserving
+/// phrase words.
 #[test]
 fn embedded_queries_error_but_operator_phrases_remain_atoms() {
     for arg in [

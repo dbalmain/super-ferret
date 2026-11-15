@@ -38,7 +38,7 @@ fn own_flags_are_the_rg_flags_the_parser_took() {
     }
 }
 
-// D128: hidden names show unless `--rg`; an explicit switch wins in
+// hidden names show unless `--rg`; an explicit switch wins in
 // either mode, in argv order.
 #[test]
 fn rg_mode_decides_hidden_unless_a_switch_does() {
@@ -601,7 +601,7 @@ fn resolved_names_only_never_reads_pattern_files_or_stdin() {
     }
 }
 
-// M2: compile, matching and necessary keys see the same resolved profile.
+// Compile, matching and necessary keys see the same resolved profile.
 #[test]
 fn fixed_folded_and_repeated_profiles_are_sound_over_original_bytes() {
     let profiles: &[(&[&str], &[u8])] = &[
@@ -837,7 +837,7 @@ fn long_lines_tiny_reads_and_cancelled_reads_use_the_shared_stream() {
     );
     assert!(result.is_err());
 }
-// R1/P2 and M4 R1: an already-read NUL survives the selected-line limit,
+// An already-read NUL survives the selected-line limit,
 // including a NUL after a complete line; no mode requests another read.
 #[test]
 fn binary_sentinel_stops_before_another_read_or_buffer_growth() {

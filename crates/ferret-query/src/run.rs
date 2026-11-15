@@ -98,7 +98,7 @@ pub enum RunError {
     Open(OpenError),
     Stale(ferret_catalog::RetryFromCurrent),
     /// More live documents are uncovered than the bound allows: the query
-    /// would verify each by reading it (docs/S2.md § Coverage). The caller
+    /// would verify each by reading it. The caller
     /// may run it anyway with `scan_uncovered`.
     IndexIncomplete {
         uncovered: u32,
@@ -224,7 +224,8 @@ impl Query {
         })
     }
 
-    /// Runs S1's tests alone: the residual conjuncts are the caller's.
+    /// Runs name and metadata tests alone: the residual conjuncts are the
+    /// caller's.
     pub(crate) fn s1_indexed(
         &self,
         catalog: &Catalog,
@@ -272,7 +273,7 @@ impl Query {
         Ok(run.stats)
     }
 
-    /// Runs a name-only query's S1 tests through `run`, keeping the rows
+    /// Runs a name-only query's tests through `run`, keeping the rows
     /// its residual conjuncts (`OR`, `NOT`, groups) also hold for. A query
     /// with a content atom cannot run here.
     fn with_residual<E: FnMut(&Row<'_>) -> ControlFlow<()>>(
@@ -328,9 +329,9 @@ impl Query {
     }
 }
 
-/// S1's tests on one name at a time, in any order the caller gives: a
-/// content-driven plan's rows, tested by each verifying thread for its own
-/// names. Each tester keeps its own path cache, so threads share nothing.
+/// name and metadata tests on one name at a time, in any order the caller
+/// gives: a content-driven plan's rows, tested by each verifying thread for its
+/// own names. Each tester keeps its own path cache, so threads share nothing.
 pub(crate) struct NameTester<'q, 'c> {
     run: Run<'q, 'c>,
     kinds: Kinds<'c>,

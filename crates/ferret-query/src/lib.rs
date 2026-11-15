@@ -1,6 +1,6 @@
 //! Query syntax, planning, execution and result rows.
 //!
-//! Content atoms (from S2) are planned over the index's candidate sources
+//! Content atoms are planned over the index's candidate sources
 //! by estimate; name and metadata atoms go to the catalog; non-exact
 //! candidates go to the verifier. Results are one row per path (D15).
 //!
@@ -8,7 +8,7 @@
 //! must not require reading this crate.
 //!
 //! - `content`: [`TextAtom`], a `text:ARG` compiled into the index's cursor
-//!   tree (S2).
+//!   tree.
 //! - `query`: [`Query`], parsing and the plan ([`Strategy`],
 //!   [`Query::explain`]).
 //! - `pattern`: globs lowered to regexes; the literal a glob or regex
@@ -50,19 +50,18 @@
 //!        | "type:" (f|d|l|file|dir|link)
 //! ```
 //!
-//! - `name-term:TOKEN` matches an exact D9-normalised basename token, including
+//! - `name-term:TOKEN` matches an exact normalised basename token, including
 //!   whole identifiers and camel/snake/digit parts. It always normalises case;
 //!   it does not change the substring meaning of a bare word.
 //! - A **word** is a substring of the name. A word containing `/` is a
 //!   substring of the whole path instead, as is `path:TEXT`. `name:WORD` is a
 //!   word whatever it spells, so a file named `OR` is `name:OR` (folded) or
 //!   `case:OR` (exact).
-//! - `text:ARG` (alias `content:ARG`, also after `case:`) matches file content
-//!   (docs/S2.md § What `text:ARG` means): ARG goes through the content
-//!   tokenizer, one token is a term, several are a phrase over their parts.
-//!   `case:text:ARG` compares the original bytes. A row with no document (a
-//!   directory, an unindexed file) holds no `text:` atom, so `NOT text:x` holds
-//!   there (D4).
+//! - `text:ARG` (alias `content:ARG`, also after `case:`) matches file content:
+//!   ARG goes through the content tokenizer, one token is a term, several are a
+//!   phrase over their parts. `case:text:ARG` compares the original bytes. A
+//!   row with no document (a directory, an unindexed file) holds no `text:`
+//!   atom, so `NOT text:x` holds there (D4).
 //! - A **glob** is a word containing `*`, `?` or `[`. Without a `/` it matches
 //!   the whole name (`*.rs`); with one it matches the path's trailing
 //!   components (`src/**/*.rs`), or the whole path if it starts with `/`. `*`

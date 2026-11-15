@@ -247,7 +247,7 @@ impl Render<'_> {
             cancelled(self.stopped)?;
             let from = span.start.max(at.range.start);
             let to = span.end.min(at.content_end);
-            // D79 D: `-o` never prints an empty record.
+            // `-o` never prints an empty record.
             if from >= to {
                 continue;
             }

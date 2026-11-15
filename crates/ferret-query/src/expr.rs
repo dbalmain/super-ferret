@@ -13,7 +13,7 @@
 //!
 //! Adjacent atoms AND, which binds tighter than `OR`; `NOT` binds tightest.
 //! [`crate::Query`] flattens the top-level AND: its plain name and metadata
-//! atoms become S1's tests, which plan and run exactly as before, and every
+//! atoms become name and metadata tests, and every
 //! other conjunct is kept as a tree and evaluated per row.
 
 use crate::query::{MetaTest, NameTest, ParseError, PathTest};
@@ -54,7 +54,7 @@ pub(crate) enum Test {
 }
 
 /// Three-valued truth: Kleene's logic, as the index's certainty algebra
-/// uses (docs/S2.md § The Rust shape). Maybe is settled by verification.
+/// uses. Maybe is settled by verification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Truth {
     No,
@@ -69,7 +69,7 @@ impl From<bool> for Truth {
 }
 
 /// Parses lexed arguments. No arguments is the empty conjunction, which
-/// every row satisfies (S1's "all names").
+/// every row satisfies.
 pub(crate) fn parse<A>(tokens: Vec<Token<A>>) -> Result<Node<A>, ParseError> {
     let mut parser = Parser {
         tokens: tokens.into_iter().peekable(),

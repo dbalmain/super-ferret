@@ -478,7 +478,7 @@ fn a_directory_removed_after_its_visit_faults_without_losing_siblings() {
 
 #[test]
 fn directories_removed_by_exec_rm_rf_mid_walk_match_observed_gnu() {
-    // Regression guard for the reused path buffer (m3b): a listed child whose
+    // Regression guard for the reused path buffer: a listed child whose
     // directory vanished is reported once, post-order still yields the names
     // already listed, and nothing is printed twice. Expectations are GNU
     // 4.11.0's observed output on the same shapes.
@@ -512,7 +512,7 @@ fn directories_removed_by_exec_rm_rf_mid_walk_match_observed_gnu() {
 
 #[test]
 fn a_chain_past_path_max_spells_every_level_and_the_walk_continues() {
-    // Regression guard for the reused path buffer (m3b): each level is the
+    // Regression guard for the reused path buffer: each level is the
     // exact join of its parent and the overlong directory is reported once.
     // GNU walks past PATH_MAX; the live walk opens and lstats by path, so it
     // stops at the first open that fails with ENAMETOOLONG.
@@ -953,7 +953,7 @@ fn d_spells_depth_and_a_path_ending_in_slash_warns() {
     assert!(plan.warnings.is_empty());
 }
 
-// Review M2 R2: observe actual listing iterations, including work after the
+// Observe actual listing iterations, including work after the
 // cancellation flag is set, independently of polling or yielded entries.
 fn check_listing_cancellation(opaque: bool) {
     use ferret_catalog::{Content, Kind, Stat, Transaction};

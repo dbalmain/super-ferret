@@ -1,6 +1,5 @@
 //! Content atoms over the index's candidate seam: [`TextAtom`] compiles a
-//! `text:ARG` into a cursor tree (docs/S2.md § What `text:ARG` means,
-//! § Planning order step 2).
+//! `text:ARG` into a cursor tree.
 //!
 //! The meaning is [`ferret_verify::Text`]'s, which also verifies; this
 //! module only says which index answers can stand for it:
@@ -12,7 +11,7 @@
 //! holds a base64-like run the trigram screen of its units                Maybe
 //! ```
 //!
-//! The last row is T1 (DECISIONS.md D65 update — token policy): the term
+//! The last row handles the token policy (D65): the term
 //! index leaves out every token of a base64-like run, so an argument holding
 //! one ([`answered_by_trigrams`], the indexer's own detector run on the
 //! argument) is screened by trigrams instead, as a `grep:` literal is, and
@@ -56,7 +55,7 @@ pub fn answered_by_trigrams(text: &Text) -> bool {
 
 impl TextAtom {
     /// Reads the atom's terms from the first of `pinned`'s sources that
-    /// answers terms (S2 has one). Checks cancellation at every term and
+    /// answers terms. Checks cancellation at every term and
     /// segment.
     pub fn read(
         text: Text,

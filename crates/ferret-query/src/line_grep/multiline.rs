@@ -261,7 +261,7 @@ fn select(
         }
     }
     if plan.invert {
-        // D80 A: select the lines no match touches, then limit those.
+        // select the lines no match touches, then limit those.
         let mut left = plan.max_count.unwrap_or(u64::MAX);
         let mut selected = Vec::new();
         let mut next = 0;
@@ -574,7 +574,7 @@ mod tests {
 
     #[test]
     fn inversion_counts_lines_no_match_touches_up_to_the_limit() {
-        // D80 A: -U -v selects the lines no match intersects, -m limits them,
+        // -U -v selects the lines no match intersects, -m limits them,
         // and both count modes report selected lines.
         for (args, count) in [
             (vec!["-Uvcm2", "a"], 2),

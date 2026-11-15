@@ -268,9 +268,9 @@ fn not_of_a_term_only_an_uncovered_document_holds_is_maybe() {
 const BLOB: &str = "nkzzCi5csBBZh21Dh5Z7n8pP1UaPL+fox+KKcXB0xYeDUnGtBJe3j1LIyw==";
 const OTHER_BLOB: &str = "1JOTcOPq4q3fcyTvh2TyF4M5UUU/RrO8u3Z0y+bzGU4Kq4CjigRY3CWFBF1S3Q==";
 
-/// T1: the term index leaves out a blob's tokens, so a blob argument is
+/// The term index leaves out a blob's tokens, so a blob argument is
 /// screened by trigrams and verified by the same matcher, finding what the
-/// terms would have found before T1, respellings included.
+/// terms would find, respellings included.
 #[test]
 fn a_blob_argument_is_screened_by_trigrams_and_verified() {
     let respelled = BLOB.replace(['+', '='], " ");

@@ -253,13 +253,8 @@ fn symlink_following_and_cycles_go_through_entry_metadata() {
 
 #[test]
 fn output_files_open_during_prepare_and_same_name_shares_one_stream() {
-    // #6: files used to open (and truncate) at parse time, before any
-    // `-newer`-style reference sharing the same path could observe it.
-    // They now open during `prepare`'s ordered pass instead - still
-    // unconditionally (even behind a leading `-false`, since `prepare`
-    // visits every leaf regardless of runtime truthiness), but late enough
-    // that a reference test earlier in the expression sees the file before
-    // it is truncated.
+    // Output files open during `prepare` in expression order, even behind
+    // `-false`, so an earlier reference test sees the file before truncation.
     let tree = Tree::new();
     let path = tree.0.join("output");
     fs::write(&path, b"old").unwrap();
@@ -892,9 +887,8 @@ fn full_batch_releases_collection_lock_before_running_child() {
 
 #[test]
 fn batch_commit_shares_the_entry_record_gate() {
-    // #4: an entry's buffered record and a batch's output used to commit
-    // through separate mechanisms, so one worker's batch write could land in
-    // the middle of another worker's entry record. Drive both sides by hand
+    // An entry record and a batch must share a gate so a batch write cannot
+    // split another worker's record. Drive both sides by hand
     // through a deterministic handshake (no sleeps) and check that the
     // batch's write cannot land until the entry's commit has released the
     // gate, even though the batch finishes capturing its own output first.
@@ -990,13 +984,9 @@ fn batch_commit_shares_the_entry_record_gate() {
 
 #[test]
 fn spilled_printf_record_shares_the_entry_record_gate() {
-    // Residual gap left by #9/#4: a lone `-printf`/`-fprintf` (no
-    // `-print`/`-exec` beside it) isn't wrapped by `EntryEffects`, so its
-    // record used to commit straight to the host with no gate at all. A
-    // record that fits in memory still committed in one `write_to` call and
-    // was atomic by accident; a record that spills past the 64 KiB memory
-    // cap commits in several chunks, and nothing stopped another worker's
-    // batch output from landing between them. Drive a spilled `-printf`
+    // A lone `-printf`/`-fprintf` is not wrapped by `EntryEffects`; a spilled
+    // record needs the gate because it commits in several chunks that batch
+    // output could otherwise interleave. Drive a spilled `-printf`
     // record and a concurrent batch through a deterministic handshake (no
     // sleeps) and check the batch's write cannot land until every chunk of
     // the printf record has been written.

@@ -109,10 +109,9 @@ struct DocNameBase {
     names: Vec<NameId>,
 }
 
-/// Every live name of each document, by DocId: D30's lazy `DocId →
-/// [InoId]` inverse, taken one step further to names, which is what rows
-/// need. Built by one pass over the names; the host keeps it for the
-/// catalog generation it was built from, and a later view of the same
+/// Every live name of each document, by DocId: an inverse mapping to names,
+/// which is what rows need. Built by one pass over the names; the host keeps it
+/// for the catalog generation it was built from, and a later view of the same
 /// epoch adopts it ([`DocNames::adopt`]), replacing only the rows of
 /// documents its overlay touched.
 #[derive(Debug)]

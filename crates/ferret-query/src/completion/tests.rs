@@ -30,7 +30,7 @@ fn completion_child(name: &str) -> bool {
     }
 }
 
-// D106 B: the owner cannot step or lend while task zero is blocked.
+// the owner cannot step or lend while task zero is blocked.
 // Every other task in its run must still reach the real publisher.
 #[test]
 fn indexed_run_is_stolen_while_its_head_is_blocked() {
@@ -761,7 +761,7 @@ fn walk_jobs(jobs: Vec<Job>) -> Vec<String> {
     })
 }
 
-// P2 of the D105 review: a walker panicking inside the scheduler stops
+// A walker panicking inside the scheduler stops
 // the lane pool, so a sibling waiting for bytes, or reading until the
 // run stops, wakes and the panic reaches the caller.
 #[test]

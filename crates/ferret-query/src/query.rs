@@ -27,7 +27,8 @@ pub struct Query {
     pub(crate) now: i64,
     /// Top-level conjuncts that are not plain name or metadata atoms: a
     /// content atom, `OR`, `NOT` or a group. Each must hold; they are
-    /// evaluated per row, after the tests above. Empty for an S1 query.
+    /// evaluated per row, after the tests above. Empty for a query without
+    /// residual expressions.
     pub(crate) residual: Vec<Node<Test>>,
     /// The content atoms `Test::Content` indexes.
     pub(crate) atoms: Vec<ContentAtom>,
@@ -354,7 +355,7 @@ impl Query {
     }
 }
 
-/// D67 spelling policy; the parser and help use this same value.
+/// Content-regex prefix shared by the parser and help (D67).
 pub const GREP_PREFIX: &str = "grep:";
 
 enum Atom {

@@ -91,7 +91,7 @@ pub(super) fn scan_records(
             // `runs` ends a run just after the sentinel, and every byte before
             // it was searched for one, so a NUL can only be the last byte.
             let binary = (!plan.text && run.last() == Some(&0)).then(|| run.len() - 1);
-            // M4 R1: a selected-line limit cannot hide a sentinel already
+            // A selected-line limit cannot hide a sentinel already
             // received, even when it follows a complete selected line.
             result.binary = binary.is_some();
             if let Some(at) = binary {
@@ -331,7 +331,7 @@ fn render(
             if stopped() {
                 return Err(io::ErrorKind::ConnectionAborted.into());
             }
-            // D79 D: `-o` never prints an empty record.
+            // `-o` never prints an empty record.
             if !span.is_empty() {
                 printed = true;
                 emit(Line {
@@ -417,7 +417,7 @@ fn emit_selected(
                 return Err(ScanError::Input(io::ErrorKind::Interrupted.into()));
             }
             *count += 1;
-            // D79 D: `-o` never prints an empty record.
+            // `-o` never prints an empty record.
             if fragments && !span.is_empty() {
                 printed = true;
                 emit(at.line(&line[span], LineKind::Match, true)).map_err(ScanError::Output)?;

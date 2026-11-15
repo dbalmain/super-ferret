@@ -450,9 +450,8 @@ fn metadata_passes_over_many_runs_match_each_inode_tested_alone() {
     }
 }
 
-/// 4a: every candidate strategy must skip ignored child tags before looking
-/// up stat columns. A metadata scan previously indexed by every raw child id.
-/// Newly catalogued special files must also preserve search's existing counts.
+/// Every candidate strategy must skip ignored child tags before looking up
+/// stat columns. Special files must also preserve search counts.
 #[test]
 fn ignored_names_and_specials_never_become_search_rows() {
     let scratch = Scratch::new("ignored-search");

@@ -574,8 +574,7 @@ fn directory_cycle_is_refused_by_real_writer_without_publication() {
     assert_eq!(std::fs::read(s.0.join("current")).unwrap(), prior);
 }
 /// A deterministic property runner with replayable seed and minimal failing
-/// prefix (the oracle runs after every operation). No property crate exists in
-/// this workspace, and M3 forbids adding a manifest dependency.
+/// prefix (the oracle runs after every operation).
 #[test]
 fn generated_change_sequences_match_real_materialised_checkpoint_oracle() {
     for seed in 0..16u64 {
@@ -697,7 +696,7 @@ fn generated_change_sequences_match_real_materialised_checkpoint_oracle() {
                 }
             }
             // Generate complete catalogued observations: a directory without
-            // any retained child is ordinary, rather than a D29 re-inclusion
+            // any retained child is ordinary, rather than a re-inclusion
             // ancestor which the checkpoint writer collapses to an ignored tag.
             let empty: Vec<_> = state
                 .nodes

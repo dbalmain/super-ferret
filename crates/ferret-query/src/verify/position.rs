@@ -1,13 +1,13 @@
-//! Handling one position whole: S1's tests, the index truth, the read if
-//! this thread owns the document, and the residual; and settling a later
-//! name of a document already read.
+//! Handling one position whole: name and metadata tests, the index truth, the
+//! read if this thread owns the document, and the residual; and settling a
+//! later name of a document already read.
 
 use super::*;
 
 impl<'q, 'c, 'p> Scan<'q, 'c, 'p> {
-    /// Handles position `at` whole: S1's tests, the index truth, the read
-    /// if this thread owns it, and the residual. A row's path goes into
-    /// `paths`.
+    /// Handles position `at` whole: name and metadata tests, the index truth,
+    /// the read if this thread owns it, and the residual. A row's path goes
+    /// into `paths`.
     pub(super) fn item(
         &self,
         at: usize,
@@ -29,8 +29,8 @@ impl<'q, 'c, 'p> Scan<'q, 'c, 'p> {
         }
     }
 
-    /// A row S1 passed: whether its index truth keeps it, and if its
-    /// document is this position's to read, the read and the residual.
+    /// A row the name tests passed: whether its index truth keeps it, and if
+    /// its document is this position's to read, the read and the residual.
     fn admit(
         &self,
         at: usize,
