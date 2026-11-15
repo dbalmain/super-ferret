@@ -1,4 +1,4 @@
-//! Typed walker faults to checked protection boundaries and D26 opaque denials.
+//! Typed walker faults to checked protection boundaries and opaque denials.
 //! This runs only after all workers finish, so a late fault overrides
 //! observations on other workers. Reconcile retains old subtrees by stopping
 //! sweeps, never copying descendants.

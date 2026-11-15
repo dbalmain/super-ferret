@@ -159,7 +159,7 @@ impl Anchors {
         self.git_global = Arc::new(rules);
         Ok(self)
     }
-    /// The walk applies rg's rules rather than D13.
+    /// The walk applies rg's ignore rules rather than ferret's.
     pub(super) fn rg_rules(&self) -> bool {
         self.fallback && self.rg
     }

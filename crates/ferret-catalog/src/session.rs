@@ -88,7 +88,7 @@ impl WriterSession {
         let mut documents: Vec<_> = (0..view.base_doc_count()).collect();
         documents.sort_by_cached_key(|&row| view.base_hash(row));
         // The overlay's rows come in id order, not transaction order, and
-        // under D60 A′ a lower id can revive after a higher id with the same
+        // a lower id can revive after a higher id with the same
         // hash died. Every put here is live in this view, so a death only
         // fills a hash no put claims.
         let mut document_changes = BTreeMap::new();

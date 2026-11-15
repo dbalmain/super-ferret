@@ -1,7 +1,7 @@
 //! Which walked entries a grep walk visits: depth, then the `-g`/`-t`/hidden
-//! selection, then live policy (rg's rules for an uncovered tree, D13 under
-//! `--live`). Content search and `--files` share it; what each does with a
-//! selected file is its own.
+//! selection, then live policy (rg's rules for an uncovered tree, ferret's
+//! under `--live`). Content search and `--files` share it; what each does with
+//! a selected file is its own.
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;

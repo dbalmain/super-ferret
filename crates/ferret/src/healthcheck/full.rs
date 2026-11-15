@@ -314,7 +314,7 @@ fn scoped(catalog: &Catalog, report: &mut Report) {
             Err(error) => {
                 // A directory replaced, unmounted or denied since indexing:
                 // neither its inputs nor its descendants' can be read, so the
-                // requested check is incomplete, an error under D141. A crawl
+                // requested check is incomplete and fails (D141). A crawl
                 // open failure also skips the grep loader's attempt.
                 let below = descendants(catalog, id);
                 unopened += 1;

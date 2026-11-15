@@ -71,7 +71,7 @@ pub struct Stat {
 
 impl Stat {
     /// Whether `other` describes the same version of the same inode: equal
-    /// `(dev, ino, size, mtime, ctime)`, the D26 carry-over key. Mode and
+    /// `(dev, ino, size, mtime, ctime)`, the carry-over key. Mode and
     /// ownership changes bump ctime, so they are covered too.
     pub fn same_version(&self, other: &Stat) -> bool {
         (self.dev, self.ino, self.size) == (other.dev, other.ino, other.size)

@@ -241,7 +241,7 @@ fn a_root_inside_a_work_tree_ignores_gitignore_files_above_it() {
     assert_eq!(decision(&walked, "b"), Decision::Index);
 }
 
-/// Positive control for D22: starting at the work-tree root applies both its
+/// Starting at the work-tree root applies both its
 /// rules and rules in descended directories. The named root itself is walked.
 #[test]
 fn a_work_tree_root_applies_its_gitignore_files_below_it() {

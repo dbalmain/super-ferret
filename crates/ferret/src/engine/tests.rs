@@ -634,7 +634,7 @@ fn the_uncovered_build_stops_in_an_empty_bitmap() {
     );
 }
 
-/// The cases that separate D77 C from its neighbours: a stored count caps
+/// A stored thread count caps
 /// at the CPUs available, is not itself capped at 16, and gives way to the
 /// environment; without one, the old `min(16, available)`.
 #[test]

@@ -334,7 +334,7 @@ fn adding_a_faulted_root_keeps_the_old_roots_and_publishes_the_healthy_addition(
     );
 }
 
-/// The input limit can trip after D119 has withdrawn a root: here the
+/// The input limit can trip after a root is withdrawn: here the
 /// healthy addition's walk fits the budget and reconciling it does not, so
 /// the run falls back to a full rewalk. The fallback must still withdraw and
 /// report the faulted root rather than publish as if it had never been asked

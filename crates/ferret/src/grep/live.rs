@@ -1,6 +1,7 @@
-//! Current-tree policy over find's live source: D13 for --live, rg rules
-//! for uncovered operands. Coverage is resolved before engine/daemon routing.
-//! ferret-policy owns rule decisions; ferret-crawl owns scoped input reads.
+//! Current-tree policy over find's live source: ferret policy for --live, rg
+//! rules for uncovered operands. Coverage is resolved before engine/daemon
+//! routing. ferret-policy owns rule decisions; ferret-crawl owns scoped input
+//! reads.
 
 use std::os::unix::ffi::OsStrExt;
 use std::sync::{Arc, OnceLock};
@@ -104,7 +105,7 @@ pub(super) struct Policy {
     warnings: Option<Vec<String>>,
 }
 impl Policy {
-    /// Entries are selected by rg's rules rather than D13.
+    /// Entries are selected by rg's ignore rules rather than ferret's.
     pub fn rg(&self) -> bool {
         self.anchors.rg_rules()
     }

@@ -552,8 +552,8 @@ mod spill_tests {
         assert_eq!(actual, expected);
     }
 
-    // No deferred staging survives D103: a spill write fault is returned by
-    // that write, with its spill path, before the host can publish the capture.
+    // A spill write fault is returned by the write, with its spill path,
+    // before the host can publish the capture.
     #[test]
     fn immediate_spill_faults_name_the_spill_before_publication() {
         for zero in [false, true] {

@@ -417,7 +417,7 @@ struct Walker<'b, F> {
     /// a component that cannot be traversed) starts no work tree, while an
     /// execute-only directory is opened `O_PATH` so `info/exclude` can be
     /// read by name. A `.git` file's `info/exclude` applies only through a
-    /// `commondir`. D13 opens nothing through a symlinked `.git`, counts
+    /// `commondir`. Ferret opens nothing through a symlinked `.git`, counts
     /// any `.git` entry, and reads a gitdir's own exclude.
     rg_git: bool,
 }

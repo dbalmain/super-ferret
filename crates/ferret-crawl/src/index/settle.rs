@@ -45,9 +45,9 @@ pub(super) fn protect(
     }
 }
 
-/// Settles an initial checkpoint's faults. D26 directory EACCES is opaque even
+/// Settles an initial checkpoint's faults. Directory EACCES is opaque even
 /// for an initial root; every other initial fault lacks a trustworthy
-/// retention anchor, so its root is withdrawn where D119 allows and the run
+/// retention anchor, so a disjoint new root is withdrawn and the run
 /// publishes nothing otherwise.
 pub(super) fn initial(
     txn: &Transaction,
