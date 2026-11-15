@@ -178,9 +178,11 @@ may lose a lucky hit on its new bytes, which is acceptable for a stale index.
 ## Reading
 
 For a candidate DocId: find its segment by range, read its `Offsets` entry, then
-read the filter. A filter of at most one chunk is read whole; a larger one is
-read a word at a time, one positional read per probe, stopping at the first
-missing bit. No `unsafe` and no memory map, as elsewhere.
+read the filter. Reads include the whole checksummed chunks they touch,
+including a small filter crossing a chunk boundary. Larger filters read
+the chunks containing their probe bits, stopping at the first missing bit.
+A word-only positional read cannot verify the chunk checksum; this corrects
+the original reading proposal. No `unsafe` and no memory map, as elsewhere.
 
 D66 measured probing at under 0.6 ms a query with filters in memory. Here each
 candidate costs one or more positional reads, so the number to watch is
@@ -299,6 +301,6 @@ M1 is the step to give the most review: it decides correctness, and it is about
 
 ## Open points for Dave
 
-None block M0 or M1. One will need an answer at M2: whether the pair file is on
-by default with an opt-out setting, or opt-in. D66 accepted the size, so the
-design assumes on by default.
+D150 remains open. M2 proceeds as option A: always on, with no setting,
+because its code is a subset of option B. This is the implementation scope
+for M2, not an answer closing D150.
