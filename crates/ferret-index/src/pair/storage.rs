@@ -125,6 +125,21 @@ impl<R: ReadAt> PairFile<R> {
         Ok(bytes)
     }
 
+    /// Checks every Filters chunk against its checksum, for `healthcheck
+    /// --full`, returning the bytes read and the chunks that failed. Damage
+    /// is counted, not marked: a damaged chunk degrades itself when read.
+    pub fn verify(&self) -> Result<(u64, u64), ReadError> {
+        let mut bad = 0;
+        for at in (0..self.filters.1).step_by(CHUNK) {
+            match self.chunk(at) {
+                Ok(_) => {}
+                Err(ReadError::Corrupt(_)) => bad += 1,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok((self.filters.1, bad))
+    }
+
     /// The document's filter, for merge/retry; absent differs from empty.
     /// A corrupt chunk or offset makes it absent (see [`failed_check`]).
     pub fn filter(&self, doc: u32) -> Result<Option<PairFilter>, ReadError> {

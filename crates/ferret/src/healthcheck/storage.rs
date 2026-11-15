@@ -48,21 +48,9 @@ pub(super) fn check(context: &Context, report: &mut Report) -> Pins {
                 ),
                 "",
             );
-            let degraded = view.degraded_pairs();
-            report.finding(
-                "content.pairs",
-                if degraded > 0 { Severity::Warning } else { Severity::Info },
-                if degraded > 0 { "degraded" } else { "passed" },
-                Some(&dir),
-                format!(
-                    "{degraded} degraded phrase filter files; their phrase candidates are kept, never dropped"
-                ),
-                if degraded > 0 {
-                    "a merge that retires the segment or ferret index --rebuild clears them"
-                } else {
-                    ""
-                },
-            );
+            if !report.full {
+                pairs(report, &dir, view.degraded_pairs(), None);
+            }
             Some(view)
         }
         Ok(None) => {
@@ -333,6 +321,28 @@ fn disk(context: &Context, catalog: &Catalog, report: &mut Report) {
             format!("{available} user-available bytes; {required} controller checkpoint headroom required; future merges and quotas are not certified"), if available < required { "free space before indexing" } else { "" }),
         Err(error) => report.finding("disk.headroom", Severity::Warning, "unknown", Some(&context.index), error.to_string(), "inspect filesystem availability"),
     }
+}
+
+/// The `content.pairs` finding: pair files that failed their checks and,
+/// under `--full`, filter chunks that failed theirs. Both cost only phrase
+/// precision, so it is a warning, never an error.
+pub(super) fn pairs(report: &mut Report, dir: &Path, files: usize, chunks: Option<u64>) {
+    let damaged = files as u64 + chunks.unwrap_or(0) > 0;
+    let swept = chunks.map_or(String::new(), |n| format!(", {n} damaged chunks"));
+    report.finding(
+        "content.pairs",
+        if damaged { Severity::Warning } else { Severity::Info },
+        if damaged { "observed" } else { "passed" },
+        Some(dir),
+        format!(
+            "{files} degraded phrase filter files{swept}; their phrase candidates are kept, never dropped"
+        ),
+        if damaged {
+            "a merge that retires the segment or ferret index --rebuild clears them"
+        } else {
+            ""
+        },
+    );
 }
 
 fn inventory(dir: &Path, view: Option<&View>, report: &mut Report) {

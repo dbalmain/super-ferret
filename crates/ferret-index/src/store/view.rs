@@ -62,6 +62,18 @@ impl View {
         self.bad_pairs.len() + self.pairs.iter().flatten().filter(|p| p.degraded()).count()
     }
 
+    /// Checks every chunk of every open pair file: the bytes read and
+    /// the chunks that failed their checksums.
+    pub fn verify_pairs(&self) -> Result<(u64, u64), ReadError> {
+        self.pairs
+            .iter()
+            .flatten()
+            .try_fold((0, 0), |(bytes, bad), pair| {
+                let (b, n) = pair.verify()?;
+                Ok((bytes + b, bad + n))
+            })
+    }
+
     /// Immutable input identities for the next policy-selected merge. The
     /// host can retain these across stopped attempts even as unrelated
     /// follow publications append segments to the manifest.

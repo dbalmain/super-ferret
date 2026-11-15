@@ -342,7 +342,7 @@ fn fast_reports_a_degraded_phrase_filter_and_counts_pair_files_as_selected() {
     let text = json_lines(&output);
     assert!(
         text.contains(
-            "\"check\":\"content.pairs\",\"severity\":\"warning\",\"outcome\":\"degraded\""
+            "\"check\":\"content.pairs\",\"severity\":\"warning\",\"outcome\":\"observed\""
         ),
         "{text}"
     );
@@ -455,6 +455,52 @@ fn full_finds_payload_damage_the_fast_tier_leaves_to_it() {
     let text = json_lines(&output);
     assert!(text.contains("\"check\":\"query_log.history\""));
     assert!(text.contains("\"check\":\"policy.scoped\""));
+}
+
+/// A damaged pair-file chunk is read only by --full, which counts it into
+/// the same `content.pairs` warning; the fast tier checks resident sections.
+#[test]
+fn full_counts_a_damaged_pair_chunk_the_fast_tier_leaves_to_it() {
+    let fixture = Fixture::new("pair-payload");
+    fixture.index();
+    let dir = fixture.0.join("data/ferret/index");
+    let pair = fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|e| e == "pair"))
+        .unwrap();
+    let healthy = fs::read(&pair).unwrap();
+    // As for segment payload: the file is left holding the first flip the
+    // fast tier passed, which must lie in a chunk only --full reads.
+    let escaped = (0..healthy.len()).any(|at| {
+        let mut bytes = healthy.clone();
+        bytes[at] ^= 0xff;
+        fs::write(&pair, &bytes).unwrap();
+        fixture.run(&["healthcheck"]).status.code() == Some(0)
+    });
+    assert!(escaped, "no pair byte escaped the fast tier");
+    let output = fixture.run(&["healthcheck", "--full", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let text = json_lines(&output);
+    assert!(
+        text.contains(
+            "\"check\":\"content.pairs\",\"severity\":\"warning\",\"outcome\":\"observed\""
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("0 degraded phrase filter files, 1 damaged chunks"),
+        "{text}"
+    );
+    assert_eq!(text.matches("\"check\":\"content.pairs\"").count(), 1);
+    fs::write(&pair, &healthy).unwrap();
+    let output = fixture.run(&["healthcheck", "--full", "--json"]);
+    assert_eq!(output.status.code(), Some(0));
+    let text = json_lines(&output);
+    assert!(
+        text.contains("0 degraded phrase filter files, 0 damaged chunks"),
+        "{text}"
+    );
 }
 
 /// The `policy.scoped` and `query_log.history` rows of a full run.

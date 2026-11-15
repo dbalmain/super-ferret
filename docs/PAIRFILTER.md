@@ -204,11 +204,11 @@ for its whole segment. A chunk that fails its checksum, or offsets that
 decode outside the payload, make that document absent at query time and in
 merge and retry output. I/O errors still fail. The view counts degraded
 files (`View::degraded_pairs`): `ferret healthcheck` reports them as a
-`content.pairs` warning, and `ferret status` as
-`index.degraded_pair_files`; a merge that retires the segment clears one.
-Why: an absent filter only admits a candidate (Rule 3), so the cost is
-precision, while refusing would rebuild the whole content index at open and
-block merge and retry of the run on every attempt.
+`content.pairs` warning (`--full` adds chunks that fail their checksums),
+and `ferret status` as `index.degraded_pair_files`; a merge that retires
+the segment clears one. Why: an absent filter only admits a candidate
+(Rule 3), so the cost is precision, while refusing would rebuild the whole
+content index at open and block merge and retry of the run on every attempt.
 The cost: a pair file that does not match its manifest no longer signals a
 mixed or tampered directory.
 

@@ -334,6 +334,35 @@ fn failed_pair_write_is_retried_without_reusing_an_old_filter() {
     required(&writer.view(), &corpus, 0..20);
 }
 
+/// A pair file that failed at open stays counted while its segment is
+/// published, through a follow that appends another, and stops being
+/// counted once a merge retires the segment.
+#[test]
+fn a_bad_pair_file_is_counted_until_a_merge_retires_its_segment() {
+    let dir = Dir::new("pairs-bad-until-merge");
+    let corpus = Corpus::new(119, 50);
+    let writer = four_segments(&dir, &corpus);
+    let path = dir
+        .0
+        .join(writer.view().manifest.segments[0].pair_file_name());
+    drop(writer);
+    // The last byte is in Sums, which open verifies.
+    let mut bytes = fs::read(&path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&path, bytes).unwrap();
+    let catalog = Catalog::new(50, &[]);
+    let mut writer = IndexWriter::open(&dir.0, &Catalog::new(40, &[]).view()).unwrap();
+    assert_eq!(writer.view().degraded_pairs(), 1);
+    follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
+    assert_eq!(writer.view().manifest.segments.len(), 5);
+    assert_eq!(writer.view().degraded_pairs(), 1);
+    writer
+        .merge_all(&catalog.view(), &Budget::unbounded())
+        .unwrap();
+    assert_eq!(writer.view().manifest.segments.len(), 1);
+    assert_eq!(writer.view().degraded_pairs(), 0);
+}
+
 /// A merge whose pair write fails with I/O fails: I/O is not a failed
 /// check, so it must not be swallowed into an absent filter and published.
 #[test]

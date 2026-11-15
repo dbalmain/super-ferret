@@ -101,6 +101,20 @@ fn payload(dir: &Path, view: &View, report: &mut Report) {
             }
         }
     }
+    match view.verify_pairs() {
+        Ok((bytes, chunks)) => {
+            swept += bytes;
+            super::storage::pairs(report, dir, view.degraded_pairs(), Some(chunks));
+        }
+        Err(error) => report.finding(
+            "content.pairs",
+            Severity::Error,
+            "failed",
+            Some(dir),
+            error.to_string(),
+            "retry; if persistent, inspect the filesystem holding the index",
+        ),
+    }
     report.bytes += swept;
     if failed == 0 {
         report.finding(
