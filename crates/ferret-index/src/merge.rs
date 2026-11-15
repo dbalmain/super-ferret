@@ -15,8 +15,8 @@
 //! largest level remaining; a group of [`MERGE_FACTOR`] or more merges its
 //! first ten, the group with the lowest top level first. Failing that, the
 //! segment with the largest dead fraction above [`DEAD_FRACTION`] is
-//! rewritten alone. Levels use whole-file bytes because the dictionary can
-//! dominate segment size; postings bytes would misjudge merge costs and
+//! rewritten alone. Levels use whole-file bytes because the dictionary was
+//! measured at 87% of a segment; postings bytes would misjudge merge costs and
 //! savings. A span groups similarly sized segments across decade boundaries,
 //! where requiring a whole decade can leave too few adjacent segments to merge.
 

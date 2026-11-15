@@ -12,8 +12,8 @@
 //! ferret-bench segment-build <catalog-dir> <out-dir> [--breakdown]  real segments: bytes by section, CPU, RSS
 //! ferret-bench index-build <catalog-dir> <index-dir>  follow, merge to steady state, full merge
 //! ferret-bench index-refresh <index-dir>   512 × 64 KiB, 40 paired follow refreshes
-//! ferret-bench trigram-build <catalog-dir> <out-dir>  offline trigrams at measured boundaries
-//! ferret-bench trigram-census <catalog-dir>  distinct-key and trigram frequency histogram
+//! ferret-bench trigram-build <catalog-dir> <out-dir>  offline trigrams at term-flush boundaries
+//! ferret-bench trigram-census <catalog-dir>  per-document distinct-key histogram and saturation counts (D69)
 //! ferret-bench trigram-memory <catalog-dir> <out-dir> a <tri-MiB> | b  paired-buffer memory measurements
 //! ferret-bench index-churn <index-dir> <rounds>   synthetic churn: merge write amplification
 //! ferret-bench verify-100k [--smoke]  checked reads and follow on 100k files

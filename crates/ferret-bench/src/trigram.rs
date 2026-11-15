@@ -1,7 +1,7 @@
 //! Offline layouts and census, without regex derivation or manifests.
-//! The measured boundaries use the production term inverter's legacy flush rule
+//! Term-flush boundaries use the production term inverter's legacy flush rule
 //! in a separate planning process. The paired modes feed both structures from
-//! each read, charges capacities, and merges pairs by combined file bytes.
+//! each read, charge capacities, and merge pairs by combined file bytes.
 
 use std::cell::Cell;
 use std::cmp::Reverse;

@@ -574,7 +574,8 @@ fn directory_cycle_is_refused_by_real_writer_without_publication() {
     assert_eq!(std::fs::read(s.0.join("current")).unwrap(), prior);
 }
 /// A deterministic property runner with replayable seed and minimal failing
-/// prefix (the oracle runs after every operation).
+/// prefix (the oracle runs after every operation). Hand-written because the
+/// workspace has no property-testing dependency.
 #[test]
 fn generated_change_sequences_match_real_materialised_checkpoint_oracle() {
     for seed in 0..16u64 {

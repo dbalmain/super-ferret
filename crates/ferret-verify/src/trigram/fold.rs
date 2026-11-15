@@ -12,7 +12,8 @@ use crate::trigram::tree::Facts;
 // ── limits ──
 
 /// The simplification's caps bound expansion. `exact` and `set` correspond
-/// to Cox's `maxExact` and `maxSet`.
+/// to Cox's `maxExact` and `maxSet`. The class and key limits are starting
+/// points; coverage tests report how often they discard information.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Limits {
     /// A class with more members than this, after folding, is unknown.

@@ -34,7 +34,8 @@ pub enum Certainty {
 }
 
 /// An `Or` wider than this many children is materialised into bitmaps
-/// to bound the cost of merging a wide disjunction.
+/// to bound the cost of merging a wide disjunction. The width is a starting
+/// point, not a measured threshold.
 pub const OR_WIDTH: usize = 64;
 
 /// An `Or` whose children's summed cost exceeds `bound / OR_DENSITY` is

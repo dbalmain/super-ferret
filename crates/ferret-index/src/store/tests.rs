@@ -2530,7 +2530,7 @@ fn retry_publication_crashes_keep_either_the_marker_or_all_recovered_postings() 
     }
 }
 
-// K recoveries in one owner must publish exactly one replacement,
+// With k recoveries, one owner must publish exactly one replacement,
 // even when a tiny buffer spills each recovered document separately.
 #[test]
 fn retries_batch_each_owner_into_one_publication_with_bounded_buffers() {

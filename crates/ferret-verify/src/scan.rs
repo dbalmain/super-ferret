@@ -221,7 +221,7 @@ fn swar(finder: &Finder, hay: &[u8], from: usize) -> Option<usize> {
 // AVX2 intrinsics need `unsafe` for their unaligned loads and for
 // calling a `target_feature` function. Every load is inside the haystack by
 // the loop bound in `scan`, and `scan` runs only after runtime detection.
-// Justified by the bench row in the toolchain ledger.
+// Justified by the bench row in the toolchain ledger (D11).
 #[allow(unsafe_code)]
 mod avx2 {
     use core::arch::x86_64::{

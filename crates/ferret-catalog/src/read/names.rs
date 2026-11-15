@@ -8,8 +8,8 @@ use crate::seek::gallop;
 
 impl Catalog {
     /// Every name, NUL-terminated, in `NameId` order: the bytes a filename
-    /// scan reads. Needs [`Section::NameHeap`]. Resident catalogs
-    /// do not retain this heap. A NUL never occurs inside a name.
+    /// scan reads. Needs [`Section::NameHeap`]. Resident catalogs do not
+    /// retain this heap. A NUL never occurs inside a name.
     pub fn name_heap(&self) -> &[u8] {
         self.section(Section::NameHeap)
     }

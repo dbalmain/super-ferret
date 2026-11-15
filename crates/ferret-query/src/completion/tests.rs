@@ -30,8 +30,8 @@ fn completion_child(name: &str) -> bool {
     }
 }
 
-// The owner cannot step or lend while task zero is blocked.
-// Every other task in its run must still reach the real publisher.
+// The owner cannot step or lend while task zero is blocked, but every other
+// task in its run must still reach the real publisher.
 #[test]
 fn indexed_run_is_stolen_while_its_head_is_blocked() {
     let published = AtomicUsize::new(0);
@@ -761,9 +761,9 @@ fn walk_jobs(jobs: Vec<Job>) -> Vec<String> {
     })
 }
 
-// A walker panicking inside the scheduler stops
-// the lane pool, so a sibling waiting for bytes, or reading until the
-// run stops, wakes and the panic reaches the caller.
+// A walker panicking inside the scheduler stops the lane pool, so a sibling
+// waiting for bytes or reading until the run stops wakes and the panic reaches
+// the caller.
 #[test]
 fn a_walker_panic_stops_sibling_walkers() {
     if completion_child("a_walker_panic_stops_sibling_walkers") {

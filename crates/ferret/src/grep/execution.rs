@@ -175,8 +175,8 @@ impl<'a> Execution<'a> {
             .map_err(|error| runtime.failure(&error.to_string()))?;
         // The catalog documents the walks below can reach: candidates are
         // decoded for these alone. Listing a name costs about what decoding a
-        // candidate does, so past half the candidates' bound,
-        // decoding them all is the cheaper answer.
+        // candidate does, so past half the candidates' bound, decoding them
+        // all is the cheaper answer.
         let mut reachable = candidates.as_ref().zip(pin).map(|(candidates, pin)| {
             (
                 ferret_index::DocSet::empty(pin.catalog().doc_count()),

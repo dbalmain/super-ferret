@@ -619,7 +619,7 @@ mod tests {
         }
     }
 
-    /// Reject an invalid magic after reading the header, even for a large file.
+    /// A 32 MiB zero-filled manifest is refused after reading only its head.
     #[test]
     fn a_large_zero_filled_manifest_is_refused_after_its_head() {
         let dir = Scratch::new("zeros");

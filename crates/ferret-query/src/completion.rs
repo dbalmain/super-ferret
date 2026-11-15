@@ -77,7 +77,8 @@ impl Drop for StopOnPanic<'_> {
 
 /// Tasks the [`completion_groups`] producer may run ahead of the workers, per
 /// worker. A few per worker keep the queue from emptying between the
-/// producer's wakes; the backlog is paths, and capture buffers stay bounded.
+/// producer's wakes; the backlog is paths. Held capture batches are bounded
+/// by `HANDOFF_BYTES` per worker; a larger group travels alone (D93).
 const FEED_PER_THREAD: usize = 4;
 
 /// At most this many consecutive indexed paths, and this many input bytes,
@@ -120,7 +121,7 @@ struct FeedState<Task> {
 
 impl<Task> Feed<Task> {
     fn new(threads: usize, indexed: bool) -> Self {
-        // The wake threshold must fit even with only two workers.
+        // The `RUN_TASKS` wake threshold must fit even with two workers (D107).
         let capacity = (threads * FEED_PER_THREAD).max(if indexed { RUN_TASKS } else { 1 });
         Self {
             state: Mutex::new(FeedState {

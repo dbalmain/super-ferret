@@ -2,7 +2,8 @@
 //! estimate**, not a bound: it assumes a lazy reader would visit only the
 //! anchor's marked chunks, while the real matcher
 //! ([`ferret_verify::TextMatcher`]) always runs a whole-document İ/Kelvin check
-//! first and can find a substring anchor inside an unrelated token.
+//! first and can find a substring anchor inside an unrelated token. The census
+//! can motivate a design task but cannot close the experiment.
 //!
 //! `chunk-census <catalog-dir> <index-dir>` regenerates 50 phrase
 //! queries through the same code path

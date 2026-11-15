@@ -11,9 +11,9 @@
 //!                      and DocNames their names
 //!             names:   the name plan gives the rows, and so the documents
 //! read        every atom's lists; probe each atom per document, ascending
-//! emit        name and metadata tests per name, then the residual conjuncts in Kleene
-//!             logic; a Maybe row reads its document once, through its own
-//!             name, checked against the catalog, and evaluates every
+//! emit        name and metadata tests per name, then residual conjuncts in
+//!             Kleene logic; a Maybe row reads its document once through its
+//!             own name, checked against the catalog, and evaluates every
 //!             content atom against current bytes. Content facts from the
 //!             catalogued version may be reused, with a fresh stat per copy.
 //! ```

@@ -412,8 +412,8 @@ impl ResidentNames {
     /// previous part's and the parts' sorted tables concatenate into the
     /// whole one. Each part interns, sorts and posts its own names; no merge
     /// is needed. Interning still streams rows and sorts only distinct
-    /// names, never one borrowed slice per row; the split
-    /// adds a byte and a row number per row.
+    /// names, never one borrowed slice per row; the split adds a byte and a
+    /// row number per row.
     pub(crate) fn build_with(names: NameReader<'_>, rows: u32, threads: usize) -> Self {
         let started = std::time::Instant::now();
         let parts = threads.clamp(1, u8::MAX as usize);
