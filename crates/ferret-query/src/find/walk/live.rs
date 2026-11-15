@@ -72,7 +72,7 @@ enum Loaded {
 /// and never sorts child names.
 /// A descriptor exhaustion error is reported just like a listing failure.
 pub struct LiveWalk {
-    pub(super) catalog: Option<Arc<Catalog>>,
+    pub(super) catalog: Option<Arc<Tree>>,
     /// Counts only successful catalog-child removals made by this walk.
     pub(super) removed_children: Option<Arc<Mutex<Removals>>>,
     pub(super) nested_roots: Vec<(InoId, InoId, Vec<u8>)>,
@@ -381,7 +381,13 @@ impl LiveWalk {
                     return Err(self.entry.error(error));
                 }
                 if self.options.xdev {
-                    self.root_dev = catalog.identity(id).0;
+                    self.root_dev = match catalog.identity(id) {
+                        Some((dev, _)) => dev,
+                        None => match self.entry.metadata() {
+                            Ok(stat) => stat.dev(),
+                            Err(error) => return Err(self.entry.error(error)),
+                        },
+                    };
                 }
                 return Ok(Loaded::Entry);
             }
@@ -479,7 +485,10 @@ impl LiveWalk {
             && entry.state.catalog.is_some()
             && entry.state.kind == Some(FileKind::Directory)
         {
-            let stat = entry.stat().map_err(|error| entry.error(error))?;
+            let identity = entry
+                .stat()
+                .and_then(|stat| Ok((stat.dev()?, stat.ino()?)))
+                .map_err(|error| entry.error(error))?;
             if self.levels.iter().any(|level| {
                 level
                     .own
@@ -490,7 +499,7 @@ impl LiveWalk {
                         let Target::Inode(id) = target else {
                             return false;
                         };
-                        catalog.identity(id) == (stat.dev(), stat.ino())
+                        catalog.identity(id) == Some(identity)
                     })
             }) {
                 return Err(entry.error(io::Error::other("File system loop detected")));
@@ -531,7 +540,7 @@ impl LiveWalk {
                         .zip(level.own.target)
                         .is_some_and(|(catalog, target)| {
                             matches!(target,
-                            Target::Inode(id) if catalog.identity(id) == (stat.dev(), stat.ino()))
+                            Target::Inode(id) if catalog.identity(id) == Some((stat.dev(), stat.ino())))
                         })
                 }
             }) {
@@ -554,7 +563,12 @@ impl LiveWalk {
             return Ok(true);
         }
         // xdev directories still evaluate, even when not descended.
-        if self.options.xdev && entry.stat().is_ok_and(|stat| stat.dev() != self.root_dev) {
+        if self.options.xdev
+            && entry
+                .stat()
+                .and_then(|stat| stat.dev())
+                .is_ok_and(|dev| dev != self.root_dev)
+        {
             return Ok(true);
         }
         self.descend(before_directory, stopped)?;
@@ -609,7 +623,7 @@ impl LiveWalk {
 }
 
 impl EntrySource for LiveWalk {
-    fn catalog(&self) -> Option<&Catalog> {
+    fn catalog(&self) -> Option<&Tree> {
         self.catalog.as_deref()
     }
     fn next(&mut self, descend: bool) -> Option<Result<&Entry, WalkError>> {

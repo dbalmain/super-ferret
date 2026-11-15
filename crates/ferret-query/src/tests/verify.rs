@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use ferret_catalog::{Catalog, Content, NameId, Transaction};
 use ferret_index::{DocSet, Pinned};
 
-use super::{Scratch, dir, file, lazy, now};
+use super::{Scratch, dir, file, reopen, now};
 use crate::verify::seam::{Poll, Seams};
 use crate::{
     Content as Plan, DocNames, NameIndex, Query, ReadRequest, ReadVersion, Reader, Row, Stats,
@@ -86,7 +86,7 @@ fn fixture(name: &str, files: &[(&str, u64, u8)]) -> Fixture {
     }
     txn.add(w);
     txn.commit().unwrap();
-    let catalog = lazy(&scratch).into_resident().unwrap();
+    let catalog = reopen(&scratch).into_resident();
     Fixture::of(scratch, catalog)
 }
 
@@ -952,7 +952,7 @@ fn content_query_stops_inside_a_disjoint_cursor_advance() {
     }
     txn.add(batch);
     txn.commit().unwrap();
-    let catalog = lazy(&scratch).into_resident().unwrap();
+    let catalog = reopen(&scratch).into_resident();
     let fx = Fixture::of(scratch, catalog);
     assert_eq!(fx.live.len(), DOCUMENTS);
     let catalog = CatalogView {

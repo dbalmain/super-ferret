@@ -141,8 +141,6 @@ impl DocNames {
         if stopped() {
             return Ok(None);
         }
-        catalog.load(&Section::INODE)?;
-        catalog.load(&[Section::Names, Section::Doc])?;
         if stopped() {
             return Ok(None);
         }
@@ -229,8 +227,6 @@ impl DocNames {
         previous_catalog: &Catalog,
         previous: &Self,
     ) -> Result<Option<Self>, OpenError> {
-        catalog.load(&Section::INODE)?;
-        catalog.load(&[Section::Names, Section::Doc])?;
         let changes = Changes::between(previous_catalog, catalog);
         if !changes.gained_names_rewritten(catalog) {
             return Ok(None);

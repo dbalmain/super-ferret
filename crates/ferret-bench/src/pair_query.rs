@@ -57,7 +57,7 @@ pub(crate) fn run(dir: &Path, work: &Path) -> crate::Result<()> {
     let (pairs_dir, plain_dir) = (work.join("pairs"), work.join("plain"));
     fs::create_dir(work)?;
     {
-        let catalog = crate::open_catalog(dir)?.into_resident()?;
+        let catalog = crate::open_catalog(dir)?.into_resident();
         let (mut writer, live) = pair_storage::follow(&catalog, &pairs_dir)?;
         let view = CatalogView {
             incarnation: catalog.generation().incarnation,

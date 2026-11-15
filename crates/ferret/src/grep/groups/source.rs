@@ -33,6 +33,8 @@ impl Candidates for engine::GrepCandidates<'_> {
 /// ignore filters, live policy, then the catalog's view of the file.
 pub(in super::super) struct Filter<'a> {
     catalog: Option<&'a ferret_catalog::Catalog>,
+    /// `catalog`'s namespace, which catalogued walks list.
+    tree: Option<ferret_catalog::Tree>,
     candidates: Option<&'a dyn Candidates>,
     holders: Option<&'a Holders>,
     emit_absent: bool,
@@ -57,7 +59,7 @@ impl Filter<'_> {
     ) -> Option<(u64, Job)> {
         let visibility = Visibility {
             selection: self.selection,
-            revealed: self.catalog.filter(|_| self.traversal.rg),
+            revealed: self.tree.as_ref().filter(|_| self.traversal.rg),
             cwd: &self.cwd,
             max_depth: self.traversal.max_depth,
             content: true,
@@ -245,6 +247,7 @@ impl<'a> Source<'a> {
             descend: true,
             filter: Filter {
                 catalog,
+                tree: catalog.map(ferret_catalog::Catalog::tree),
                 candidates,
                 holders: None,
                 emit_absent: false,
@@ -410,7 +413,7 @@ impl<'a> Source<'a> {
         };
         match sources::Directory::new(
             &path,
-            self.filter.catalog,
+            self.filter.tree.as_ref(),
             &self.filter.cwd,
             self.filter.traversal.unrestricted,
             self.policy.is_some(),

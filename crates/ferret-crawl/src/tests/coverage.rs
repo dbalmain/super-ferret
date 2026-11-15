@@ -36,7 +36,6 @@ fn options() -> IndexOptions {
 }
 fn open(path: &Path) -> Catalog {
     let c = Catalog::open(path).unwrap().unwrap();
-    c.load_all().unwrap();
     c
 }
 fn directory(c: &Catalog, root: &Path, name: &[u8]) -> InoId {
@@ -1137,7 +1136,6 @@ fn observation_replay_keeps_independent_suppression() {
         txn.add(batch);
     }
     let after = txn.commit().unwrap();
-    after.load_all().unwrap();
     for catalog in [&after, &open(&tmp.cat())] {
         let dir = directory(catalog, &tmp.tree(), b"dir");
         assert!(!catalog.is_traversed(dir));

@@ -505,7 +505,6 @@ fn read_global(path: &Path) -> io::Result<Option<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
-    use ferret_catalog::Section;
     use ferret_query::find::EntrySource;
 
     use super::anchors::OPENED;
@@ -545,21 +544,12 @@ mod tests {
             files.sort();
             assert_eq!(files, vec![root.join("plain"), root.join("sub/new")]);
         }
+        // The anchors and the policy walk read exactly what the roots read.
+        let roots = ferret_catalog::LazyCatalog::open(&index).unwrap().unwrap();
+        roots.root_paths().unwrap();
         OPENED.with_borrow_mut(|opened| {
             let catalog = opened.take().unwrap();
-            assert!(catalog.is_loaded(Section::Roots));
-            // Roots' validation dependency chain includes DirNames/Names.
-            assert!(catalog.is_loaded(Section::Names));
-            for section in [
-                Section::Links,
-                Section::Entries,
-                Section::Doc,
-                Section::States,
-                Section::Docs,
-                Section::DocRefs,
-            ] {
-                assert!(!catalog.is_loaded(section), "{section:?}");
-            }
+            assert_eq!(catalog.bytes_read(), roots.bytes_read());
         });
         fs::remove_dir_all(base).unwrap();
     }

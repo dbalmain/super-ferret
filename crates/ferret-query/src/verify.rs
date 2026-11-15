@@ -165,7 +165,6 @@ impl Query {
         options: &crate::RunOptions<'_>,
         emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<(Stats, Tally), RunError> {
-        NameTester::load(catalog)?;
         let stopped = options.stopped();
         let scan = Scan::new(self, catalog, probed, &stopped);
         match readers {

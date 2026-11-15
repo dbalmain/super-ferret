@@ -151,7 +151,6 @@ fn listing(catalog: &Catalog) -> BTreeMap<PathBuf, Row> {
 
 fn published(tmp: &Tmp) -> (Catalog, BTreeMap<PathBuf, Row>) {
     let catalog = Catalog::open(&tmp.cat()).unwrap().unwrap();
-    catalog.load_all().unwrap();
     let rows = listing(&catalog);
     let ignored = catalog
         .names()
@@ -557,7 +556,6 @@ fn an_unreadable_directory_is_opaque_and_other_listing_faults_retain_old_childre
     assert!(rows.contains_key(&tmp.at("shut")));
     assert!(!rows.contains_key(&tmp.at("shut/b.txt")));
     let catalog = Catalog::open(&tmp.cat()).unwrap().unwrap();
-    catalog.load_all().unwrap();
     let dir = catalog
         .names()
         .map(|(id, _)| id)
@@ -573,7 +571,6 @@ fn an_unreadable_directory_is_opaque_and_other_listing_faults_retain_old_childre
     let oracle = tmp.base.join("oracle-denied");
     index(&oracle, &roots, Refresh::All, &options(1)).unwrap();
     let fresh = Catalog::open(&oracle).unwrap().unwrap();
-    fresh.load_all().unwrap();
     assert_eq!(
         checkpoint_oracle::listings(&catalog),
         checkpoint_oracle::listings(&fresh)
@@ -622,7 +619,6 @@ fn a_new_or_initial_denied_root_publishes_one_opaque_root() {
         let report = index(&tmp.cat(), &roots, Refresh::All, &opts).unwrap();
         assert!(report.published.is_some());
         let catalog = Catalog::open(&tmp.cat()).unwrap().unwrap();
-        catalog.load_all().unwrap();
         let root = catalog.roots().next().unwrap().0;
         assert_eq!(catalog.roots().count(), 1);
         assert_eq!(catalog.entry_count(root), None);
@@ -633,7 +629,6 @@ fn a_new_or_initial_denied_root_publishes_one_opaque_root() {
         let oracle = tmp.base.join("opaque-oracle");
         index(&oracle, &roots, Refresh::All, &opts).unwrap();
         let fresh = Catalog::open(&oracle).unwrap().unwrap();
-        fresh.load_all().unwrap();
         assert_eq!(
             checkpoint_oracle::listings(&catalog),
             checkpoint_oracle::listings(&fresh)
@@ -676,7 +671,6 @@ fn a_readlink_failure_retains_the_old_edge_and_publishes_trustworthy_siblings() 
         matches!(faults.as_slice(), [f] if f.op == IoOp::Readlink && f.path.ends_with("link")),
         "{faults:?}"
     );
-    before.load_all().unwrap();
     assert_eq!(before.name_count(), 2);
     let oracle = tmp.base.join("readlink-oracle");
     index(&oracle, &roots, Refresh::All, &options(1)).unwrap();
@@ -1249,7 +1243,6 @@ fn the_deferred_backlog_does_not_carry_across_roots() {
 fn fault_pass_timing() {
     let dir = PathBuf::from(std::env::var_os("FERRET_FAULT_BENCH").unwrap());
     let catalog = Catalog::open(&dir).unwrap().unwrap();
-    catalog.load_all().unwrap();
     let roots: Vec<PathBuf> = catalog
         .roots()
         .map(|(_, path)| PathBuf::from(std::ffi::OsStr::from_bytes(path)))
@@ -1412,7 +1405,6 @@ fn ignored_names_opaque_directories_and_special_stats_round_trip() {
         );
         assert_eq!(report.counts.specials, 2);
         let catalog = Catalog::open(&tmp.cat()).unwrap().unwrap();
-        catalog.load_all().unwrap();
         let root = catalog.roots().next().unwrap().0;
         let entries: BTreeMap<_, _> = catalog
             .entries(root)

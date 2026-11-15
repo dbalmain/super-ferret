@@ -922,7 +922,7 @@ fn unsupported_plans_fail_before_the_source_or_effects_are_used() {
     .unwrap();
     struct UnusedSource;
     impl EntrySource for UnusedSource {
-        fn catalog(&self) -> Option<&ferret_catalog::Catalog> {
+        fn catalog(&self) -> Option<&ferret_catalog::Tree> {
             panic!("unsupported plans must not inspect the source");
         }
         fn next(&mut self, _: bool) -> Option<Result<&Entry, WalkError>> {
@@ -1057,7 +1057,7 @@ fn check_listing_cancellation(opaque: bool) {
         batch.entry_count(listed, FILES as u32);
     }
     transaction.add(batch);
-    let catalog = transaction.commit().unwrap().into_resident().unwrap();
+    let catalog = transaction.commit().unwrap().into_resident();
     let resolved = catalog.resolve(directory.as_os_str().as_bytes()).unwrap();
     assert_eq!(
         catalog.contents(resolved.target),
@@ -1072,7 +1072,7 @@ fn check_listing_cancellation(opaque: bool) {
         let seen = Arc::new(AtomicUsize::new(0));
         let after = Arc::new(AtomicUsize::new(0));
         let mut source =
-            CatalogSource::paths(catalog.clone(), vec![directory.clone()], tree.0.clone());
+            CatalogSource::paths(catalog.tree(), vec![directory.clone()], tree.0.clone());
         assert_eq!(source.next(true).unwrap().unwrap().path(), directory);
         let (count, cancelled, extra) = (seen.clone(), flag.clone(), after.clone());
         source.walk.on_listed = Some(Arc::new(move || {

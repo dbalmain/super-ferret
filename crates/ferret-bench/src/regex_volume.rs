@@ -153,7 +153,7 @@ pub(crate) fn run(catalog_dir: &Path, index_dir: &Path, snapshot_dir: &Path) -> 
         }
     }
     let mut sizes = vec![0; live.bound() as usize];
-    for doc in crate::census::hashed_documents(&catalog)? {
+    for doc in crate::census::hashed_documents(&catalog) {
         sizes[doc.doc.0 as usize] = doc.size;
     }
     let mut readable = vec![None; live.bound() as usize];

@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use ferret_catalog::{Catalog, InoId, Kind, NameId, Target};
+use ferret_catalog::{InoId, Kind, NameId, Target, Tree};
 use rustix::fs::{AtFlags, CWD, readlinkat};
 
 use super::Options;
@@ -274,12 +274,12 @@ impl Entry {
                 )
             })
     }
-    pub(super) fn catalog(&self) -> Option<&Catalog> {
+    pub(super) fn catalog(&self) -> Option<&Tree> {
         self.state.catalog.as_deref()
     }
     pub(super) fn stat(&self) -> io::Result<Stat<'_>> {
         match (&self.state.catalog, self.state.target) {
-            (Some(catalog), Some(Target::Inode(id))) => Ok(Stat::Stored(catalog, id)),
+            (Some(catalog), Some(Target::Inode(id))) => Ok(Stat::Stored(catalog, id, self)),
             _ => self.metadata().map(Stat::Live),
         }
     }
@@ -536,7 +536,7 @@ impl WalkError {
 /// Entries are lent: each one is valid until the next fetch.
 pub trait EntrySource {
     /// Catalog snapshot used by this source, if any, for reference operands.
-    fn catalog(&self) -> Option<&Catalog> {
+    fn catalog(&self) -> Option<&Tree> {
         None
     }
     /// Fetches the next entry or recoverable error. No work follows exhaustion.
@@ -564,7 +564,7 @@ pub trait EntrySource {
 }
 
 impl<S: EntrySource + ?Sized> EntrySource for &mut S {
-    fn catalog(&self) -> Option<&Catalog> {
+    fn catalog(&self) -> Option<&Tree> {
         (**self).catalog()
     }
     fn next(&mut self, descend: bool) -> Option<Result<&Entry, WalkError>> {
@@ -602,7 +602,7 @@ struct Saved {
     target: Option<Target>,
     parent: Option<InoId>,
     id: Option<NameId>,
-    catalog: Option<Arc<Catalog>>,
+    catalog: Option<Arc<Tree>>,
     /// The listing directory's `(dev, ino)`, where a walk bounded by
     /// [`Charge`] closed it instead of retaining it.
     listed: Option<(u64, u64)>,

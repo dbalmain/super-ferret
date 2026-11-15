@@ -20,7 +20,7 @@ use ferret_catalog::{Catalog, Content, Transaction};
 use ferret_index::{Budget, CatalogView, DocSet, Fault, IndexWriter, Pinned, Stopped, View};
 use ferret_verify::{Text, TextMatcher};
 
-use super::{Scratch, dir, file, lazy, now};
+use super::{Scratch, dir, file, reopen, now};
 use crate::{Content as Plan, ContentReport, DocNames, NameIndex, Query, ReadRequest, ReadVersion};
 
 const INCARNATION: [u8; 16] = [9; 16];
@@ -226,7 +226,7 @@ fn catalog(scratch: &Scratch, docs: &[Doc]) -> Catalog {
     }
     txn.add(w);
     txn.commit().unwrap();
-    lazy(scratch).into_resident().unwrap()
+    reopen(scratch).into_resident()
 }
 
 /// Copies an index directory, then lets `change` damage the copy.

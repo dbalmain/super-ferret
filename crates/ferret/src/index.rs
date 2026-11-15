@@ -19,7 +19,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
-use ferret_catalog::{Catalog, DecodeError, OpenError, Section};
+use ferret_catalog::{Catalog, DecodeError, OpenError};
 use ferret_crawl::{IndexError, IndexOptions, Refresh, Report, RootChange, index_change_then};
 use ferret_policy::DEFAULT_IGNORE;
 
@@ -201,13 +201,13 @@ pub fn open_failed(context: &Context, e: &OpenError) -> String {
 
 /// The roots the current generation holds; none before the first index.
 fn configured(context: &Context) -> Result<Vec<PathBuf>, OpenError> {
-    let Some(catalog) = Catalog::open(&context.index)? else {
+    let Some(catalog) = ferret_catalog::LazyCatalog::open(&context.index)? else {
         return Ok(Vec::new());
     };
-    catalog.load(&[Section::Roots])?;
     Ok(catalog
-        .roots()
-        .map(|(_, path)| PathBuf::from(OsStr::from_bytes(path)))
+        .root_paths()?
+        .into_iter()
+        .map(|path| PathBuf::from(OsStr::from_bytes(&path)))
         .collect())
 }
 

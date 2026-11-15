@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ferret_catalog::{Catalog, Generation};
+use ferret_catalog::{Generation, LazyCatalog, Tree};
 use ferret_query::find::{Effects, Outcome, OutputBuffer, Plan, Unsupported, WalkError};
 
 use crate::cli::{self, Exit};
@@ -31,7 +31,7 @@ pub(crate) const PERMISSION_WARNING: &str =
 /// unrestricted tree and selects no view.
 pub(crate) enum FindSource {
     Pinned(Box<QuerySession>),
-    Sections(Box<Catalog>),
+    Sections(Box<Tree>),
     Live,
 }
 
@@ -117,9 +117,9 @@ fn open_catalog(plan: &Plan, index: &Path) -> Result<FindSource, String> {
     // plan reads (D140 A): damage elsewhere is left to the daemon's open and
     // `ferret search`.
     let failed = |error| format!("{}: {error}; re-index or use -I", index.display());
-    let catalog = Catalog::open(index).map_err(failed)?.ok_or_else(missing)?;
-    catalog.load(&plan.catalog_sections()).map_err(failed)?;
-    Ok(FindSource::Sections(Box::new(catalog)))
+    let catalog = LazyCatalog::open(index).map_err(failed)?.ok_or_else(missing)?;
+    let tree = catalog.tree(plan.catalog_fields()).map_err(failed)?;
+    Ok(FindSource::Sections(Box::new(tree)))
 }
 
 // Routing must precede catalog open. Effects stay local; so do live routes.

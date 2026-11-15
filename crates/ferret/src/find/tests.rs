@@ -44,14 +44,19 @@ fn local_plans_open_the_catalog_without_resident_names() {
         Plan::parse(&argv, &crate::environment::get().find_process()).unwrap()
     };
 
-    // Neither plan reads sizes, so neither loads them (D140 A).
-    for args in [&["-exec", "true", "{}", "+"][..], &["-name", "one"]] {
-        let Ok(FindSource::Sections(catalog)) = open_catalog(&plan(args), &index) else {
+    // Neither plan reads sizes, so neither loads them (D140 A); the control
+    // reads them.
+    for (args, sizes) in [
+        (&["-exec", "true", "{}", "+"][..], false),
+        (&["-name", "one"], false),
+        (&["-size", "+0"], true),
+    ] {
+        let Ok(FindSource::Sections(tree)) = open_catalog(&plan(args), &index) else {
             panic!("{args:?} opened the engine");
         };
-        assert!(catalog.resident_names().is_none());
-        assert!(
-            !catalog.is_loaded(ferret_catalog::Section::Size),
+        assert_eq!(
+            tree.fields().contains(ferret_catalog::Fields::SIZE),
+            sizes,
             "{args:?}"
         );
     }

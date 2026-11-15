@@ -80,7 +80,7 @@ fn directory_bytes(dir: &Path) -> crate::Result<u64> {
 
 pub(crate) fn run(dir: &Path, index: &Path) -> crate::Result<()> {
     let catalog = crate::open_catalog(dir)?;
-    let docs = crate::census::hashed_documents(&catalog)?;
+    let docs = crate::census::hashed_documents(&catalog);
     let mut census = Census::default();
     let (mut unreadable, mut changed) = (0, 0);
     let mut path = Vec::new();

@@ -141,7 +141,7 @@ impl QuerySession {
             pinned: &pinned,
             docs,
         };
-        let documents = ferret_crawl::Documents::by_name(catalog)?;
+        let documents = ferret_crawl::Documents::by_name();
         let fork = || -> Box<ferret_query::Reader<'_>> {
             let mut checked = reader::checked(catalog, &documents);
             Box::new(move |name, request| match checked(name, request) {

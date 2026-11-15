@@ -206,7 +206,6 @@ impl State {
         tx.commit().unwrap()
     }
     fn adopt_epoch(&mut self, base: &Catalog) {
-        base.load_all().unwrap();
         let ids: BTreeMap<_, _> = base
             .inode_ids()
             .map(|i| (base.inode(i).stat.ino, i.0))
@@ -407,8 +406,7 @@ fn find_paths(c: &Catalog, args: &[&str]) -> Vec<Vec<u8>> {
         .chain(args.iter().map(OsString::from))
         .collect();
     let plan = Plan::parse(&args, &crate::find::process_options()).unwrap();
-    c.load(&plan.catalog_sections()).unwrap();
-    let mut source = plan.catalog_source(c.clone());
+    let mut source = plan.catalog_source(c.tree());
     let mut out = Output::default();
     plan.run(&mut source, &mut out).unwrap();
     assert!(out.errors.is_empty(), "{:?}", out.errors);

@@ -21,7 +21,6 @@ fn options() -> IndexOptions {
 }
 fn open(path: &Path) -> Catalog {
     let c = Catalog::open(path).unwrap().unwrap();
-    c.load_all().unwrap();
     c
 }
 fn oracle(tmp: &Tmp, roots: &[PathBuf], options: &IndexOptions, effective: &Catalog) {
@@ -103,7 +102,6 @@ fn metadata_only_change_keeps_docid_and_inoid() {
     let published = ferret_catalog::log::Published::open(&tmp.cat())
         .unwrap()
         .unwrap();
-    published.log().load_all().unwrap();
     for family in [
         ferret_catalog::log::Family::Namespace,
         ferret_catalog::log::Family::Aux,

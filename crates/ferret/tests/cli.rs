@@ -2381,7 +2381,6 @@ fn stats_effective_depth_census_matches_a_fresh_checkpoint() {
         tx.commit().unwrap();
     }
     let c = Catalog::open(&env.index()).unwrap().unwrap();
-    c.load_all().unwrap();
     let r = c.roots().next().unwrap().0;
     let name = c.lookup(r, b"a").unwrap();
     let a = c.name(name).child;

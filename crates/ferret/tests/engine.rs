@@ -736,7 +736,6 @@ fn a_moved_cwd_with_an_external_symlink_back_to_a_catalog_ancestor_reports_the_f
 
 fn assert_projection(pin: &QuerySession, tree: &Tree) {
     let disk = Catalog::open(&tree.index()).unwrap().unwrap();
-    disk.load_all().unwrap();
     let base = disk.checkpoint_base();
     let names = pin.catalog().resident_names().unwrap();
     let mut distinct: Vec<_> = base.names().map(|(_, name)| name.to_vec()).collect();
@@ -1058,7 +1057,7 @@ fn pure_name_postings_preserve_operand_spelling_and_live_fault_fallback() {
         .unwrap();
         let expected = Output::default();
         plan.run(
-            &mut plan.catalog_source(pin.catalog().clone()),
+            &mut plan.catalog_source(pin.catalog().tree()),
             &mut expected.clone(),
         )
         .unwrap();
@@ -1360,7 +1359,6 @@ fn grep_walks_a_listing_whose_overlay_renames_swaps_and_deletes_base_names() {
     drop(engine);
     // The CLI opens this, so it is what must hold the changes as an overlay.
     let disk = Catalog::open(&tree.index()).unwrap().unwrap();
-    disk.load_all().unwrap();
     assert!(
         disk.overlay_run_count() > 0,
         "the changes were checkpointed"

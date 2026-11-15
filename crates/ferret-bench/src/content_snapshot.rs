@@ -61,7 +61,7 @@ pub(crate) fn capture(catalog_dir: &Path, out: &Path) -> crate::Result<()> {
     meta.extend_from_slice(&catalog.next_doc().0.to_le_bytes());
     let mut path = Vec::new();
     let (mut count, mut bytes, mut missing) = (0u64, 0u64, 0u64);
-    for document in hashed_documents(&catalog)? {
+    for document in hashed_documents(&catalog) {
         if count.is_multiple_of(256) {
             crate::trigram::check_disk()?;
         }

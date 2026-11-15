@@ -16,7 +16,6 @@ fn options() -> IndexOptions {
 }
 fn open(path: &std::path::Path) -> Catalog {
     let view = Catalog::open(path).unwrap().unwrap();
-    view.load_all().unwrap();
     view
 }
 fn oracle(tmp: &Tmp, view: &Catalog) {

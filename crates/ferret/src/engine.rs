@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
-use ferret_catalog::{Catalog, Generation, OpenError, Section, WriterSession};
+use ferret_catalog::{Catalog, Generation, OpenError, WriterSession};
 use ferret_crawl::{IndexOptions, RefreshReport, RefreshRequest};
 use ferret_index::{Budget, CatalogView, DocSet, Fault, Followed, IndexWriter, Merged};
 use ferret_query::{DocNames, NameIndex};
@@ -103,9 +103,7 @@ impl Derived {
         {
             return derived;
         }
-        if let Some(live) = previous.derived.live.get()
-            && view.load(&[Section::Docs]).is_ok()
-        {
+        if let Some(live) = previous.derived.live.get() {
             let mut live = live.clone();
             live.grow_to(view.next_doc().0);
             for (doc, is_live) in view.changed_docs() {
@@ -175,14 +173,13 @@ impl Engine {
         one_shot: bool,
         threads: Arc<Threads>,
     ) -> Result<Option<Self>, OpenError> {
-        let Some(catalog) = Catalog::open(index)? else {
+        let Some(catalog) = ferret_catalog::LazyCatalog::open(index)? else {
             return Ok(None);
         };
         #[cfg(test)]
         tests::catalog_load_checkpoint();
         let (catalog, names) = if one_shot {
-            catalog.load_all()?;
-            (catalog, Arc::default())
+            (catalog.load_all()?, Arc::default())
         } else {
             let catalog = catalog.into_resident()?;
             let names = Arc::new(OnceLock::from(NameIndex::new(&catalog)));
@@ -453,9 +450,7 @@ impl Engine {
         let Some(names) = pin.doc_names(&|| false).map_err(Error::Catalog)? else {
             unreachable!("a build that is never cancelled completes");
         };
-        let mut documents = ferret_crawl::Documents::by_name(view)
-            .map_err(Error::Catalog)?
-            .holding_directories();
+        let mut documents = ferret_crawl::Documents::by_name().holding_directories();
         // Paced background work reads one document at a time. An explicit
         // `ferret index` reads and tokenizes with a reader per walk worker.
         let readers = match limiter {
@@ -557,9 +552,7 @@ impl Engine {
         let Some(names) = pin.doc_names(&|| false).map_err(Error::Catalog)? else {
             unreachable!("a build that is never cancelled completes");
         };
-        let mut documents = ferret_crawl::Documents::by_name(&view)
-            .map_err(Error::Catalog)?
-            .holding_directories();
+        let mut documents = ferret_crawl::Documents::by_name().holding_directories();
         if let Some(limiter) = limiter {
             documents = documents.with_limiter(limiter);
         }

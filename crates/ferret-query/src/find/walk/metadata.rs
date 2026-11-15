@@ -5,77 +5,61 @@ use rustix::fs::{FileType as RawType, Stat as RawStat, Statx, StatxFlags, makede
 
 use super::*;
 
+/// One entry's stat fields: stored in the catalog, or from a live stat.
 pub(in crate::find) enum Stat<'a> {
-    Stored(&'a Catalog, InoId),
+    /// A catalogued inode. A field the tree was not opened with (the plan's
+    /// [`Plan::catalog_fields`](crate::find::Plan::catalog_fields) names
+    /// every field it reads) is read from a live stat of the entry instead.
+    Stored(&'a Tree, InoId, &'a Entry),
     Live(&'a Metadata),
 }
 
 impl Stat<'_> {
-    pub(in crate::find) fn size(&self) -> u64 {
+    fn field<T>(
+        &self,
+        stored: impl FnOnce(&Tree, InoId) -> Option<T>,
+        live: impl FnOnce(&Metadata) -> T,
+    ) -> io::Result<T> {
         match *self {
-            Self::Stored(catalog, id) => catalog.size(id),
-            Self::Live(stat) => stat.size(),
+            Self::Stored(tree, id, entry) => match stored(tree, id) {
+                Some(value) => Ok(value),
+                None => entry.metadata().map(live),
+            },
+            Self::Live(stat) => Ok(live(stat)),
         }
     }
-    pub(in crate::find) fn mode(&self) -> u32 {
-        match *self {
-            Self::Stored(catalog, id) => catalog.mode(id),
-            Self::Live(stat) => stat.mode(),
-        }
+    pub(in crate::find) fn size(&self) -> io::Result<u64> {
+        self.field(Tree::size, Metadata::size)
     }
-    pub(in crate::find) fn uid(&self) -> u32 {
-        match *self {
-            Self::Stored(catalog, id) => catalog.owner(id).0,
-            Self::Live(stat) => stat.uid(),
-        }
+    pub(in crate::find) fn mode(&self) -> io::Result<u32> {
+        self.field(Tree::mode, Metadata::mode)
     }
-    pub(in crate::find) fn gid(&self) -> u32 {
-        match *self {
-            Self::Stored(catalog, id) => catalog.owner(id).1,
-            Self::Live(stat) => stat.gid(),
-        }
+    pub(in crate::find) fn uid(&self) -> io::Result<u32> {
+        self.field(|t, id| t.owner(id).map(|o| o.0), Metadata::uid)
     }
-    pub(in crate::find) fn nlink(&self) -> u64 {
-        match *self {
-            Self::Stored(catalog, id) => catalog.nlink(id),
-            Self::Live(stat) => stat.nlink(),
-        }
+    pub(in crate::find) fn gid(&self) -> io::Result<u32> {
+        self.field(|t, id| t.owner(id).map(|o| o.1), Metadata::gid)
     }
-    pub(in crate::find) fn dev(&self) -> u64 {
-        match *self {
-            Self::Stored(catalog, id) => catalog.identity(id).0,
-            Self::Live(stat) => stat.dev(),
-        }
+    pub(in crate::find) fn nlink(&self) -> io::Result<u64> {
+        self.field(Tree::nlink, Metadata::nlink)
     }
-    pub(in crate::find) fn ino(&self) -> u64 {
-        match *self {
-            Self::Stored(catalog, id) => catalog.identity(id).1,
-            Self::Live(stat) => stat.ino(),
-        }
+    pub(in crate::find) fn dev(&self) -> io::Result<u64> {
+        self.field(|t, id| t.identity(id).map(|i| i.0), Metadata::dev)
     }
-    pub(in crate::find) fn mtime(&self) -> i64 {
-        match *self {
-            Self::Stored(catalog, id) => catalog.mtime(id),
-            Self::Live(stat) => stat.mtime(),
-        }
+    pub(in crate::find) fn ino(&self) -> io::Result<u64> {
+        self.field(|t, id| t.identity(id).map(|i| i.1), Metadata::ino)
     }
-    pub(in crate::find) fn mtime_nsec(&self) -> i64 {
-        match *self {
-            Self::Stored(catalog, id) => catalog.mtime_nsec(id),
-            Self::Live(stat) => stat.mtime_nsec(),
-        }
+    pub(in crate::find) fn mtime(&self) -> io::Result<i64> {
+        self.field(Tree::mtime, Metadata::mtime)
     }
-    pub(in crate::find) fn ctime(&self) -> i64 {
-        match *self {
-            Self::Stored(catalog, id) => catalog.ctime(id),
-            Self::Live(stat) => stat.ctime(),
-        }
+    pub(in crate::find) fn mtime_nsec(&self) -> io::Result<i64> {
+        self.field(Tree::mtime_nsec, Metadata::mtime_nsec)
     }
-    pub(in crate::find) fn ctime_nsec(&self) -> i64 {
-        match *self {
-            Self::Stored(catalog, id) => catalog.ctime_nsec(id),
-            Self::Live(stat) => stat.ctime_nsec(),
-        }
+    pub(in crate::find) fn ctime(&self) -> io::Result<i64> {
+        self.field(Tree::ctime, Metadata::ctime)
+    }
+    pub(in crate::find) fn ctime_nsec(&self) -> io::Result<i64> {
+        self.field(Tree::ctime_nsec, Metadata::ctime_nsec)
     }
 }
 

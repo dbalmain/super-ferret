@@ -149,7 +149,11 @@ impl LiveWalk {
             return Ok(());
         }
         if self.options.xdev
-            && entry.stat().map_err(|error| entry.error(error))?.dev() != self.root_dev
+            && entry
+                .stat()
+                .and_then(|stat| stat.dev())
+                .map_err(|error| entry.error(error))?
+                != self.root_dev
         {
             return Ok(());
         }

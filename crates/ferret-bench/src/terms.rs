@@ -218,7 +218,7 @@ fn report(
 pub(crate) fn run(dir: &Path) -> crate::Result<()> {
     let start = Instant::now();
     let catalog = crate::open_catalog(dir)?;
-    let docs = hashed_documents(&catalog)?;
+    let docs = hashed_documents(&catalog);
     let (total, jsonl, no_extension, other, skipped) = count(&catalog, &docs);
     let wall_ms = start.elapsed().as_secs_f64() * 1e3;
     let status = fs::read_to_string("/proc/self/status")?;
@@ -264,7 +264,7 @@ mod tests {
             ],
             &[],
         );
-        let docs = hashed_documents(&catalog).unwrap();
+        let docs = hashed_documents(&catalog);
         assert_eq!(docs.len(), 4);
 
         // Find d.bin's path through the catalog and grow it past the size

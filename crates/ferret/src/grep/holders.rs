@@ -4,7 +4,7 @@
 //! that held three candidates (2026-10-30).
 
 use super::groups::Candidates;
-use ferret_catalog::{Catalog, Contents, InoId, NameId, OpenError, Section, Target};
+use ferret_catalog::{Catalog, Contents, InoId, NameId, OpenError, Target};
 use ferret_policy::GrepSelection;
 use std::os::unix::ffi::OsStrExt;
 
@@ -36,14 +36,6 @@ impl Holders {
         text: bool,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Option<Self>, OpenError> {
-        catalog.load(&[
-            Section::Names,
-            Section::Entries,
-            Section::Roots,
-            Section::Doc,
-            Section::Size,
-            Section::States,
-        ])?;
         let inodes = catalog.next_inode().0 as usize;
         // Each directory's parent, read from its name row as the pass goes:
         // marking then follows memory, not a name lookup a level.

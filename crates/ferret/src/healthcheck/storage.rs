@@ -76,13 +76,13 @@ pub(super) fn check(context: &Context, report: &mut Report) -> Pins {
             None
         }
     };
-    let catalog = match Catalog::open(&context.index) {
-        Ok(Some(catalog)) => {
-            report.generation = Some(catalog.generation());
-            let result = catalog.load_all();
-            report.bytes += catalog.bytes_read();
+    let catalog = match ferret_catalog::LazyCatalog::open(&context.index) {
+        Ok(Some(lazy)) => {
+            report.generation = Some(lazy.generation());
+            let result = lazy.load_all();
+            report.bytes += lazy.bytes_read();
             match result {
-                Ok(()) => {
+                Ok(catalog) => {
                     report.finding(
                         "catalog.sections",
                         Severity::Info,

@@ -73,7 +73,7 @@ fn add_terms(
 /// reads in ranges. No output keys or document bytes leave this process.
 pub(crate) fn boundaries(dir: &Path, out: &Path) -> crate::Result<()> {
     let catalog = crate::open_catalog(dir)?;
-    let docs = hashed_documents(&catalog)?;
+    let docs = hashed_documents(&catalog);
     let mut inverter = Inverter::new(BUFFER);
     let mut scratch = Scratch::default();
     let mut path = Vec::new();
@@ -114,7 +114,7 @@ pub(crate) fn boundaries(dir: &Path, out: &Path) -> crate::Result<()> {
 pub(crate) fn census(dir: &Path) -> crate::Result<()> {
     check_disk()?;
     let catalog = crate::open_catalog(dir)?;
-    let docs = hashed_documents(&catalog)?;
+    let docs = hashed_documents(&catalog);
     let mut inverter = TrigramInverter::new();
     let mut overall = vec![0u64; (1 << 24) / 64];
     let mut histogram = [(0u64, 0u64, 0u64); 25];
@@ -354,7 +354,7 @@ pub(crate) fn build(dir: &Path, out: &Path, policy: Policy) -> crate::Result<()>
         }
     }
     let catalog = crate::open_catalog(dir)?;
-    let docs = hashed_documents(&catalog)?;
+    let docs = hashed_documents(&catalog);
     let live = DocSet::new(catalog.next_doc().0, docs.iter().map(|d| d.doc.0));
     let paired = !matches!(policy, Policy::M3);
     match policy {

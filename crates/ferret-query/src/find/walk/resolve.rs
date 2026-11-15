@@ -19,7 +19,7 @@ use super::*;
 // knows), so the walk stops there and hands the whole reference to the
 // caller's live fallback (#5) rather than guessing a lexical answer.
 pub(in crate::find) fn resolve(
-    catalog: &Catalog,
+    catalog: &Tree,
     path: &Path,
     follow: bool,
 ) -> io::Result<Option<(Target, bool)>> {
@@ -27,7 +27,7 @@ pub(in crate::find) fn resolve(
 }
 
 pub(in crate::find) fn resolve_observed(
-    catalog: &Catalog,
+    catalog: &Tree,
     path: &Path,
     follow: bool,
     observed: &Path,
@@ -51,7 +51,7 @@ pub(in crate::find) fn resolve_observed(
 }
 
 fn resolve_catalog(
-    catalog: &Catalog,
+    catalog: &Tree,
     path: &Path,
     follow: bool,
 ) -> io::Result<Option<(Target, bool)>> {
@@ -72,22 +72,22 @@ pub trait Namespace {
     fn is_directory(&self, node: &Self::Node) -> bool;
 }
 
-impl Namespace for Catalog {
+impl Namespace for Tree {
     type Node = Target;
     fn resolve(&self, path: &Path) -> Option<(Target, bool)> {
-        Catalog::resolve(self, path.as_os_str().as_bytes())
+        Tree::resolve(self, path.as_os_str().as_bytes())
             .map(|resolved| (resolved.target, !resolved.remainder.is_empty()))
     }
     fn link_target(&self, node: &Target) -> Option<PathBuf> {
         match *node {
             Target::Inode(id) if self.kind(id) == Kind::Symlink => Some(PathBuf::from(
-                OsStr::from_bytes(Catalog::link_target(self, id).unwrap_or_default()),
+                OsStr::from_bytes(Tree::link_target(self, id).unwrap_or_default()),
             )),
             _ => None,
         }
     }
     fn is_directory(&self, node: &Target) -> bool {
-        matches!(*node, Target::Inode(dir) if Catalog::is_directory(self, dir))
+        matches!(*node, Target::Inode(dir) if Tree::is_directory(self, dir))
     }
 }
 

@@ -15,6 +15,7 @@ mod walk;
 mod zone;
 
 use crate::threads::lock;
+use ferret_catalog::{Fields, Tree};
 use std::ffi::OsString;
 use std::io;
 use std::path::Path;
@@ -619,7 +620,7 @@ fn sequential_starts(expression: &Expression) -> bool {
 /// does both rather than two passes racing on order.
 fn prepare_expression(
     expression: &mut Expression,
-    catalog: Option<&ferret_catalog::Catalog>,
+    catalog: Option<&ferret_catalog::Tree>,
     options: &Options,
 ) -> io::Result<()> {
     expression.try_visit_mut(&mut |leaf| match leaf {

@@ -296,7 +296,7 @@ fn build_segments(
     segment_text: u64,
     breakdown: bool,
 ) -> crate::Result<(Build, u64)> {
-    let docs = hashed_documents(catalog)?;
+    let docs = hashed_documents(catalog);
     fs::create_dir_all(out)?;
     let mut build = Build::new(out, segment_text, breakdown);
     let skipped = read_documents(catalog, &docs, |doc, bytes| {

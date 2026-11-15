@@ -156,7 +156,7 @@ pub(crate) fn verify(smoke: bool) -> Result<()> {
     assert_eq!(names.len(), dirs * files);
     let text = ferret_verify::Text::new(b"alpha beta", false).ok_or("empty verification text")?;
     for pass in 0..passes {
-        let mut documents = ferret_crawl::Documents::by_name(catalog)?;
+        let mut documents = ferret_crawl::Documents::by_name();
         let mut matcher = ferret_verify::TextMatcher::new();
         let mut bytes = Vec::new();
         let cpu_before = cpu()?;

@@ -101,7 +101,7 @@ pub(crate) fn run(dir: &Path, out: &Path, n: &str) -> crate::Result<()> {
         .parse()
         .map_err(|_| format!("sample size must be a count: {n}"))?;
     let catalog = crate::open_catalog(dir)?;
-    let docs = hashed_documents(&catalog)?;
+    let docs = hashed_documents(&catalog);
     print!("{}", write_sample(&catalog, &docs, out, n)?);
     Ok(())
 }
@@ -146,7 +146,7 @@ mod tests {
             .map(|(name, bytes)| (name.as_str(), *bytes))
             .collect();
         let catalog = fixture.commit(&files, &[("binary.dat", Content::Binary)]);
-        let docs = hashed_documents(&catalog).unwrap();
+        let docs = hashed_documents(&catalog);
         assert_eq!(docs.len(), 42, "the binary file is not in the population");
 
         // `n` at the population keeps every document: all but the one over

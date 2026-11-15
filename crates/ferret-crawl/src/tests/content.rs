@@ -23,7 +23,6 @@ fn indexed(tmp: &Tmp, files: &[(&str, &[u8])]) -> (Catalog, Vec<DocId>) {
     )
     .unwrap();
     let catalog = Catalog::open(&tmp.cat()).unwrap().unwrap();
-    catalog.load_all().unwrap();
     let docs = files
         .iter()
         .map(|(rel, _)| {
@@ -153,7 +152,7 @@ fn current_reads_check_cancellation_between_chunks() {
         calls.set(calls.get() + 1);
         calls.get() >= 4
     };
-    let mut reader = Documents::by_name(&catalog).unwrap();
+    let mut reader = Documents::by_name();
     let mut bytes = Vec::new();
     let result = reader.read_current_name(&catalog, name, &mut bytes, &cancelled);
     assert!(
@@ -189,7 +188,7 @@ fn a_held_directory_is_checked_only_when_opened() {
                 &tmp,
                 &[FILES[0], FILES[1], FILES[2], ("a/c/three.txt", b"third\n")],
             );
-            let mut documents = Documents::by_name(&catalog).unwrap().holding_directories();
+            let mut documents = Documents::by_name().holding_directories();
             let read = |documents: &mut Documents, rel| {
                 let mut out = Vec::new();
                 let name = name_of(&tmp, &catalog, rel);
@@ -228,7 +227,7 @@ fn a_directory_replaced_before_its_first_open_is_refused() {
     for ancestor in ["", "a", "a/b"] {
         let tmp = Tmp::new("held-before-open");
         let (catalog, _) = indexed(&tmp, &FILES);
-        let mut documents = Documents::by_name(&catalog).unwrap().holding_directories();
+        let mut documents = Documents::by_name().holding_directories();
         let path = if ancestor.is_empty() {
             tmp.tree()
         } else {
@@ -301,7 +300,7 @@ fn a_stream_reads_the_current_version_once() {
         let name = name_of(&tmp, &catalog, rel);
         catalog.inode(catalog.name(name).child).stat
     };
-    let mut documents = Documents::by_name(&catalog).unwrap().holding_directories();
+    let mut documents = Documents::by_name().holding_directories();
     let (stat, calls) = stream_with(&tmp, &catalog, &mut documents, "a/b/one.txt", &|| {});
     assert!(stat.unwrap().same_version(&recorded("a/b/one.txt")));
     assert_eq!(calls, [(b"first file\n".to_vec(), 11)]);
@@ -327,7 +326,7 @@ fn a_stream_rejects_a_file_unlinked_or_replaced_during_its_read() {
             "stream-unlinked"
         });
         let (catalog, _) = indexed(&tmp, &FILES);
-        let mut documents = Documents::by_name(&catalog).unwrap().holding_directories();
+        let mut documents = Documents::by_name().holding_directories();
         let path = tmp.at("a/b/one.txt");
         // Strict reads already reject the ctime change even if an alias
         // survives.
@@ -360,7 +359,7 @@ fn a_stream_refuses_a_fifo_before_reading() {
     let path = tmp.at("a/b/one.txt");
     fs::remove_file(&path).unwrap();
     super::mkfifo(&path);
-    let mut documents = Documents::by_name(&catalog).unwrap();
+    let mut documents = Documents::by_name();
     let (stat, calls) = stream_with(&tmp, &catalog, &mut documents, "a/b/one.txt", &|| {});
     assert!(matches!(stat, Err(ContentFault::Changed)), "{stat:?}");
     assert!(calls.is_empty(), "the consumer was given a FIFO");
@@ -393,8 +392,7 @@ fn held_directories_stay_within_their_budget() {
             .map(|_| out)
     };
     for budget in [0, 1, 3, 7, 20] {
-        let first = Documents::by_name(&catalog)
-            .unwrap()
+        let first = Documents::by_name()
             .holding_at_most(budget);
         let mut readers = [first.fork(), first];
         // Two readers on different branches, a path each in turn: each
@@ -476,7 +474,6 @@ fn readers_out_of_descriptors_close_held_ones_and_retry() {
 fn pressure_child(mode: &str, base: &std::path::Path) {
     use rustix::process::{Resource, getrlimit, setrlimit};
     let catalog = Catalog::open(&base.join("cat")).unwrap().unwrap();
-    catalog.load_all().unwrap();
     let files: Vec<_> = pressure_files()
         .into_iter()
         .map(|(rel, bytes)| {
@@ -489,7 +486,7 @@ fn pressure_child(mode: &str, base: &std::path::Path) {
     let mut limit = getrlimit(Resource::Nofile);
     limit.current = Some(256);
     setrlimit(Resource::Nofile, limit).unwrap();
-    let mut reader = Documents::by_name(&catalog).unwrap().holding_directories();
+    let mut reader = Documents::by_name().holding_directories();
     let open = fs::read_dir("/proc/self/fd").unwrap().count() - 1;
     let _filler: Vec<_> = (open..256 - FREE)
         .map(|_| fs::File::open("/dev/null").unwrap())

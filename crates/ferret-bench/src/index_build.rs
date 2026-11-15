@@ -167,7 +167,7 @@ type Named = HashMap<u32, (NameId, u64)>;
 
 /// The live documents and how to read them.
 fn documents(catalog: &Catalog) -> crate::Result<(DocSet, Named)> {
-    let docs = hashed_documents(catalog)?;
+    let docs = hashed_documents(catalog);
     let live = DocSet::new(catalog.next_doc().0, catalog.docs().map(|(doc, _)| doc.0));
     let named = docs.iter().map(|d| (d.doc.0, (d.name, d.size))).collect();
     Ok((live, named))

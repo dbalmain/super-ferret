@@ -5,7 +5,7 @@
 use std::fmt;
 use std::ops::ControlFlow;
 
-use ferret_catalog::{Catalog, InoId, Kind, Kinds, Name, NameId, OpenError, RUN, Section};
+use ferret_catalog::{Catalog, InoId, Kind, Kinds, Name, NameId, OpenError, RUN};
 
 use crate::query::{Cmp, MetaTest, NameTest, Query, Strategy};
 
@@ -153,24 +153,6 @@ impl From<OpenError> for RunError {
     }
 }
 
-/// What testing and emitting a name needs, by the accessor that reads it:
-/// `name`, `name_start` and `child` read Names and NameHeap; `dir_path`
-/// reads DirNames, Names and Roots (Roots loads Strings); `is_traversed`
-/// reads Traversed; `kind`, for a row and for `type:`, reads Links (which
-/// loads Strings). All of these are small beside the heap. Every strategy
-/// loads this set before its first `consider`; the inode scan loads each
-/// metadata test's sections as that test's pass begins, and none after a
-/// pass leaves nothing, and a name-driven strategy loads
-/// [`Query::meta_sections`] when the first name passes its name tests.
-const ROW_SECTIONS: [Section; 6] = [
-    Section::Names,
-    Section::NameHeap,
-    Section::DirNames,
-    Section::Roots,
-    Section::Traversed,
-    Section::Links,
-];
-
 impl Query {
     /// Plans this query's name candidates against a checked resident view.
     pub fn name_selection(
@@ -248,7 +230,6 @@ impl Query {
             query: self,
             stopped,
             catalog,
-            meta_loaded: false,
             stats: Stats::default(),
             dir: None,
             up: None,
@@ -288,7 +269,6 @@ impl Query {
         if self.has_content() {
             return Err(RunError::NoContent);
         }
-        catalog.load(&self.residual_sections())?;
         let mut rows = 0;
         let mut stats = run(&mut |row: &Row<'_>| {
             let holds = self.residual.iter().all(|tree| {
@@ -314,7 +294,6 @@ impl Query {
             query: self,
             stopped,
             catalog,
-            meta_loaded: false,
             stats: Stats::default(),
             dir: None,
             up: None,
@@ -338,12 +317,6 @@ pub(crate) struct NameTester<'q, 'c> {
 }
 
 impl<'q, 'c> NameTester<'q, 'c> {
-    /// The sections every tester reads; loaded once, before any thread
-    /// tests a name.
-    pub(crate) fn load(catalog: &Catalog) -> Result<(), OpenError> {
-        catalog.load(&ROW_SECTIONS)
-    }
-
     pub(crate) fn new(
         query: &'q Query,
         catalog: &'c Catalog,
@@ -354,8 +327,7 @@ impl<'q, 'c> NameTester<'q, 'c> {
                 query,
                 stopped,
                 catalog,
-                meta_loaded: false,
-                stats: Stats::default(),
+                    stats: Stats::default(),
                 dir: None,
                 up: None,
                 path: Vec::new(),
@@ -381,8 +353,6 @@ struct Run<'q, 'c> {
     query: &'q Query,
     stopped: &'q dyn Fn() -> bool,
     catalog: &'c Catalog,
-    /// Whether [`Run::load_meta`] has loaded the metadata tests' sections.
-    meta_loaded: bool,
     stats: Stats,
     /// The directory whose path `path` starts with, and that prefix's
     /// length. Names arrive grouped by parent, so a directory's path is
@@ -409,7 +379,6 @@ impl<'c> Run<'_, 'c> {
             return Ok(());
         };
         let catalog = self.catalog;
-        catalog.load(&ROW_SECTIONS)?;
         let (heap, names, mut kinds) =
             (catalog.name_heap(), catalog.name_reader(), catalog.kinds());
         let count = catalog.base_name_count();
@@ -464,7 +433,6 @@ impl<'c> Run<'_, 'c> {
         if pass.iter().all(|&word| word == 0) && new.is_empty() {
             return Ok(());
         }
-        catalog.load(&ROW_SECTIONS)?;
         let (names, mut kinds) = (catalog.name_reader(), catalog.kinds());
         for (id, child) in names.child_ids() {
             if (self.stopped)() {
@@ -492,7 +460,6 @@ impl<'c> Run<'_, 'c> {
         emit: &mut impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<(), RunError> {
         let catalog = self.catalog;
-        catalog.load(&ROW_SECTIONS)?;
         let (names, mut kinds) = (catalog.name_reader(), catalog.kinds());
         for (id, name) in names.runs_from(NameId(0)) {
             self.stats.candidates += 1;
@@ -539,7 +506,6 @@ impl<'c> Run<'_, 'c> {
             return Ok(ControlFlow::Continue(()));
         }
         if !tested && !self.query.meta.is_empty() {
-            self.load_meta()?;
             if !self.meta_passes(name.child) {
                 return Ok(ControlFlow::Continue(()));
             }
@@ -565,7 +531,7 @@ impl<'c> Run<'_, 'c> {
     }
 
     /// Whether an inode passes every metadata test, read one field at a time
-    /// from the sections [`Query::meta_sections`] names: for a sparse hit.
+    /// for a sparse hit.
     fn meta_passes(&self, id: InoId) -> bool {
         let query = self.query;
         query
@@ -594,7 +560,6 @@ impl<'c> Run<'_, 'c> {
             if pass.iter().all(|&word| word == 0) && new.is_empty() {
                 break;
             }
-            catalog.load(test.sections())?;
             // Deaths never enter a stat pass, even though their physical row
             // remains.
             for id in catalog.deleted_base_inodes() {
@@ -637,15 +602,6 @@ impl<'c> Run<'_, 'c> {
 
     fn age_holds(&self, cmp: Cmp, secs: i64, mtime: i64) -> bool {
         self.query.age_holds(cmp, secs, mtime)
-    }
-
-    /// Loads the sections the metadata tests read, once, before the first test.
-    fn load_meta(&mut self) -> Result<(), OpenError> {
-        if !self.meta_loaded {
-            self.catalog.load(&self.query.meta_sections())?;
-            self.meta_loaded = true;
-        }
-        Ok(())
     }
 
     /// Sets `path` to `parent`'s path plus `name`.
@@ -692,22 +648,6 @@ fn push_slash(path: &mut Vec<u8>) {
 }
 
 type RunResult = Result<ControlFlow<()>, RunError>;
-
-impl Query {
-    /// What testing inodes against the metadata atoms reads: whatever each
-    /// test declares.
-    fn meta_sections(&self) -> Vec<Section> {
-        let mut sections = Vec::new();
-        for test in &self.meta {
-            for &section in test.sections() {
-                if !sections.contains(&section) {
-                    sections.push(section);
-                }
-            }
-        }
-        sections
-    }
-}
 
 /// ANDs into each word of the bitset `pass` that still has a bit set the
 /// word `test(run, word)` returns for its run of 64 inodes; a cleared word's

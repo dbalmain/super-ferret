@@ -16,10 +16,9 @@ use crate::{Result, memory, open_catalog};
 pub(crate) fn once(dir: &Path) -> Result<()> {
     let started = Instant::now();
     let catalog = open_catalog(dir)?;
-    catalog.load_all()?;
     let load = started.elapsed();
     let projection_started = Instant::now();
-    let catalog = catalog.into_resident()?;
+    let catalog = catalog.into_resident();
     let projection = projection_started.elapsed();
     let index_started = Instant::now();
     let index = ferret_query::NameIndex::new(&catalog);
@@ -161,7 +160,7 @@ pub(crate) fn query(dir: &Path, scope_path: &str, text: &str, plan: &str) -> Res
         "walk" => ferret_query::NamePlan::ScopeWalk,
         _ => return Err("--plan must be postings or walk".into()),
     };
-    let catalog = open_catalog(dir)?.into_resident()?;
+    let catalog = open_catalog(dir)?.into_resident();
     let index = ferret_query::NameIndex::new(&catalog);
     let scope = if scope_path == "-" {
         None

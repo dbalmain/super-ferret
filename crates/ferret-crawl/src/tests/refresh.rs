@@ -29,9 +29,7 @@ fn oracle_with(tmp: &Tmp, roots: &[std::path::PathBuf], opts: &IndexOptions, cur
     }
     index(&path, roots, Refresh::All, opts).unwrap();
     let fresh = Catalog::open(&path).unwrap().unwrap();
-    fresh.load_all().unwrap();
     let disk = Catalog::open(&tmp.cat()).unwrap().unwrap();
-    disk.load_all().unwrap();
     assert_eq!(listings(current), listings(&fresh));
     assert_eq!(listings(&disk), listings(&fresh));
     assert_eq!(current.policy(), fresh.policy());
@@ -339,11 +337,9 @@ fn a_scoped_directory_eacces_is_opaque_while_eio_retains_and_recovery_clears_cov
             let path = tmp.base.join("oracle");
             index(&path, &[tmp.tree()], Refresh::All, &options()).unwrap();
             let fresh = Catalog::open(&path).unwrap().unwrap();
-            fresh.load_all().unwrap();
             let paths = vec![tmp.at("dir").as_os_str().as_bytes().to_vec()];
             let expected = retained_listings(&fresh, &before, &paths, &paths);
             let disk = Catalog::open(&tmp.cat()).unwrap().unwrap();
-            disk.load_all().unwrap();
             assert_eq!(listings(&result.view), expected);
             assert_eq!(listings(&disk), expected);
             let req = request(&session, vec![RefreshScope::Directory(scope)]);
@@ -582,10 +578,8 @@ fn conflicting_alias_content_observations_publish_shared_fault_and_match_a_fault
     let path = tmp.base.join("oracle");
     index(&path, &[tmp.tree()], Refresh::All, &opts).unwrap();
     let fresh = Catalog::open(&path).unwrap().unwrap();
-    fresh.load_all().unwrap();
     assert_eq!(listings(&result.view), listings(&fresh));
     let disk = Catalog::open(&tmp.cat()).unwrap().unwrap();
-    disk.load_all().unwrap();
     assert_eq!(listings(&disk), listings(&fresh));
     drop(hook);
     drop(content_fault);

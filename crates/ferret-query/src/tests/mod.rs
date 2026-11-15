@@ -138,7 +138,7 @@ fn sample(scratch: &Scratch) -> Catalog {
     w.file(t, b".rs", file(23, 50, DAY), Content::Unindexed);
     txn.add(w);
     txn.commit().unwrap();
-    lazy(scratch)
+    reopen(scratch)
 }
 
 #[test]
@@ -147,7 +147,7 @@ fn lazy_term_table_matches_eager_terms_on_generated_names() {
     use std::collections::BTreeMap;
 
     let scratch = Scratch::new("lazy-terms");
-    let catalog = sample(&scratch).into_resident().unwrap();
+    let catalog = sample(&scratch).into_resident();
     let names = catalog.resident_names().unwrap();
     let mut eager: BTreeMap<Vec<u8>, Vec<u32>> = BTreeMap::new();
     for key in 0..names.distinct_count() {
@@ -180,8 +180,8 @@ fn lazy_term_table_matches_eager_terms_on_generated_names() {
     }
 }
 
-/// Reopens the catalog in `scratch` with nothing loaded.
-fn lazy(scratch: &Scratch) -> Catalog {
+/// Reopens the catalog in `scratch` from disk.
+fn reopen(scratch: &Scratch) -> Catalog {
     Catalog::open(&scratch.0).unwrap().unwrap()
 }
 

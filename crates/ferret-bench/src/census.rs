@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use ferret_catalog::{Catalog, DocId, Hash, NameId, OpenError, Section, Target};
+use ferret_catalog::{Catalog, DocId, Hash, NameId, Target};
 
 /// One live `Hashed` document.
 pub(crate) struct HashedDoc {
@@ -31,14 +31,7 @@ pub(crate) struct HashedDoc {
 /// The population, in DocId order. Only a `Hashed` inode has a document, so
 /// directories, symlinks and binary, over-cap or faulted files drop out at
 /// `Catalog::doc`; a document with no live hash is not live.
-pub(crate) fn hashed_documents(catalog: &Catalog) -> Result<Vec<HashedDoc>, OpenError> {
-    catalog.load(&[
-        Section::Names,
-        Section::Roots,
-        Section::Size,
-        Section::Doc,
-        Section::Docs,
-    ])?;
+pub(crate) fn hashed_documents(catalog: &Catalog) -> Vec<HashedDoc> {
     let mut docs = BTreeMap::new();
     for (name, edge) in catalog.name_reader().runs_from(NameId(0)) {
         let Target::Inode(inode) = edge.target() else {
@@ -58,7 +51,7 @@ pub(crate) fn hashed_documents(catalog: &Catalog) -> Result<Vec<HashedDoc>, Open
             name,
         });
     }
-    Ok(docs.into_values().collect())
+    docs.into_values().collect()
 }
 
 /// The lower-cased text after a name's last `.`; empty for none, and for a
@@ -137,7 +130,7 @@ pub(crate) fn report(docs: &[HashedDoc]) -> String {
 /// `ferret-bench census <catalog-dir>`.
 pub(crate) fn run(dir: &Path) -> crate::Result<()> {
     let catalog = crate::open_catalog(dir)?;
-    print!("{}", report(&hashed_documents(&catalog)?));
+    print!("{}", report(&hashed_documents(&catalog)));
     Ok(())
 }
 
@@ -168,7 +161,7 @@ mod tests {
                 ("big.dat", Content::Unindexed),
             ],
         );
-        let docs = hashed_documents(&catalog).unwrap();
+        let docs = hashed_documents(&catalog);
         let extensions: Vec<_> = docs.iter().map(|doc| doc.extension.as_slice()).collect();
         assert_eq!(docs.len(), 4);
         assert!(docs.windows(2).all(|pair| pair[0].doc < pair[1].doc));

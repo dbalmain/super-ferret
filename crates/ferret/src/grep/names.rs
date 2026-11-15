@@ -7,8 +7,8 @@ use std::io::IsTerminal;
 use std::time::SystemTime;
 use std::{panic, thread};
 
-use ferret_catalog::{Catalog, Section};
-use ferret_query::find::{CatalogSource, EntrySource};
+use ferret_catalog::{Catalog, Fields, LazyCatalog, Tree};
+use ferret_query::find::EntrySource;
 use ferret_query::line_grep::{Names, Sort};
 
 use super::visibility::{Visibility, Visit};
@@ -58,11 +58,11 @@ pub(super) fn run(
     }
 }
 
-/// Opens the catalog a listing walks; under `--rg` (`rg`) it also loads the
-/// names a `!` line reveals (D127).
-fn open_catalog(index: Option<&Path>, rg: bool) -> Result<Catalog, String> {
+/// Opens the namespace a listing walks; under `--rg` (`rg`) it also loads
+/// the names a `!` line reveals (D127).
+fn open_catalog(index: Option<&Path>, rg: bool) -> Result<Tree, String> {
     let index = index_path(index)?;
-    let catalog = Catalog::open(&index)
+    let catalog = LazyCatalog::open(&index)
         .map_err(|error| format!("{}: {error}; re-index this directory", index.display()))?
         .ok_or_else(|| {
             format!(
@@ -70,19 +70,11 @@ fn open_catalog(index: Option<&Path>, rg: bool) -> Result<Catalog, String> {
                 index.display()
             )
         })?;
-    catalog
-        .load(CatalogSource::sections())
-        .and_then(|()| {
-            if rg {
-                catalog.load(&[Section::Revealed])
-            } else {
-                Ok(())
-            }
-        })
-        .map_err(|error| error.to_string())?;
+    let fields = if rg { Fields::REVEALED } else { Fields::NONE };
+    let tree = catalog.tree(fields).map_err(|error| error.to_string())?;
     #[cfg(test)]
-    OPENED.with_borrow_mut(|opened| *opened = Some(catalog.clone()));
-    Ok(catalog)
+    OPENED.with_borrow_mut(|opened| *opened = Some(catalog));
+    Ok(tree)
 }
 
 #[cfg(test)]
@@ -165,11 +157,12 @@ pub(super) fn pinned(
     } else {
         &plan.paths
     };
+    let tree = catalog.tree();
     Listing {
         plan,
         selection: selection(plan)?,
         inputs: resolve_inputs_at(paths, true, cwd),
-        catalog: Some(catalog),
+        catalog: Some(&tree),
         live: None,
         threads: 1,
         cwd,
@@ -182,7 +175,7 @@ struct Listing<'a> {
     plan: &'a Names,
     selection: GrepSelection,
     inputs: Vec<Input>,
-    catalog: Option<&'a Catalog>,
+    catalog: Option<&'a Tree>,
     live: Option<&'a live::Anchors>,
     /// Workers for a live-walked directory; names from more than one
     /// arrive in no fixed order (D130).
@@ -564,15 +557,14 @@ fn flush_output(writer: &mut impl Write, cancelled: &AtomicBool) -> Result<Optio
 
 #[cfg(test)]
 thread_local! {
-    // A clone shares the real lazy section cells, including loads performed
-    // after open_catalog returns. Inspect it after the complete production run.
-    static OPENED: std::cell::RefCell<Option<Catalog>> = const { std::cell::RefCell::new(None) };
+    // The listing's lazy catalog, with every load performed through it.
+    // Inspect it after the complete production run.
+    static OPENED: std::cell::RefCell<Option<LazyCatalog>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferret_catalog::Section;
     use ferret_crawl::{IndexOptions, Refresh, RefreshReason, RefreshRequest, RefreshScope};
 
     #[test]
@@ -645,19 +637,17 @@ mod tests {
                     .collect();
                 actual.sort();
                 assert_eq!(actual, expected);
+                // The listing read exactly what its namespace tree reads:
+                // no content section, in the base or the overlay.
+                let namespace = LazyCatalog::open(&index).unwrap().unwrap();
+                namespace.tree(Fields::NONE).unwrap();
                 OPENED.with_borrow_mut(|opened| {
                     let catalog = opened.take().unwrap();
-                    for section in [
-                        Section::Doc,
-                        Section::States,
-                        Section::Docs,
-                        Section::DocRefs,
-                    ] {
-                        assert!(
-                            !catalog.is_loaded(section),
-                            "{section:?}, overlay={overlay}"
-                        );
-                    }
+                    assert_eq!(
+                        catalog.bytes_read(),
+                        namespace.bytes_read(),
+                        "overlay={overlay}"
+                    );
                 });
             }
         }

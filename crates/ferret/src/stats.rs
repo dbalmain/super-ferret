@@ -39,11 +39,13 @@ pub fn run(context: &Context) -> Exit {
             return Exit::Error;
         }
     };
-    let catalog = published.into_catalog();
-    if let Err(e) = catalog.load_all() {
-        error(&e.to_string());
-        return Exit::Error;
-    }
+    let catalog = match published.into_lazy().load_all() {
+        Ok(catalog) => catalog,
+        Err(e) => {
+            error(&e.to_string());
+            return Exit::Error;
+        }
+    };
     crate::cli::print("stats", text(&context.index, &usage, &catalog).as_bytes())
 }
 

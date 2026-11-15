@@ -539,7 +539,6 @@ fn reset_waits_for_streaming_then_durably_clears_new_permissions() {
     assert_eq!(engine.pin().content().unwrap().manifest().frontier, 0);
     assert_eq!(engine.pin().catalog().dormant_docs().count(), 0);
     let disk = Catalog::open(&tree.0.join("index")).unwrap().unwrap();
-    disk.load_all().unwrap();
     assert_eq!(disk.dormant_docs().count(), 0);
     restore(&tree, &engine, 0);
     assert_ne!(id(&engine, 0), old);
@@ -566,7 +565,6 @@ fn unusable_index_open_and_empty_index_restart_clear_permissions_before_revival(
             // Drive the real open that resets content, then abandon it before
             // the host clears catalog permissions: the startup crash gap.
             let catalog = Catalog::open(&tree.0.join("index")).unwrap().unwrap();
-            catalog.load_all().unwrap();
             let live = live_documents(&catalog);
             let opened = IndexWriter::open(&dir, &catalog_view(&catalog, &live)).unwrap();
             assert!(opened.reset_at_open());
@@ -579,7 +577,6 @@ fn unusable_index_open_and_empty_index_restart_clear_permissions_before_revival(
         restore(&tree, &engine, 0);
         assert_ne!(id(&engine, 0), old);
         let disk = Catalog::open(&tree.0.join("index")).unwrap().unwrap();
-        disk.load_all().unwrap();
         assert_eq!(disk.dormant_docs().count(), 0);
     }
 }
@@ -862,7 +859,6 @@ fn closing_wave_revokes_all_ranges_before_streaming_and_refresh() {
         let disk = ferret_catalog::Catalog::open(&tree.0.join("index"))
             .unwrap()
             .unwrap();
-        disk.load_all().unwrap();
         for &doc in &selected {
             assert!(disk.dormant_hash(ferret_catalog::DocId(old[doc])).is_none());
         }

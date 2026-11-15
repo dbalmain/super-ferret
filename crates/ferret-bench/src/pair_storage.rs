@@ -14,7 +14,7 @@ use ferret_catalog::Catalog;
 use ferret_index::{Budget, CatalogView, DocSet, Fault, IndexWriter, Stopped};
 
 pub(crate) fn run(dir: &Path, output: &Path) -> crate::Result<()> {
-    let catalog = crate::open_catalog(dir)?.into_resident()?;
+    let catalog = crate::open_catalog(dir)?.into_resident();
     let (mut writer, live) = follow(&catalog, output)?;
     let view = CatalogView {
         incarnation: catalog.generation().incarnation,
@@ -40,7 +40,7 @@ pub(crate) fn follow(catalog: &Catalog, output: &Path) -> crate::Result<(IndexWr
     if output.exists() {
         return Err("measurement output must be a fresh directory".into());
     }
-    let docs = crate::census::hashed_documents(catalog)?;
+    let docs = crate::census::hashed_documents(catalog);
     let names: BTreeMap<_, _> = docs
         .iter()
         .map(|doc| (doc.doc.0, (doc.name, doc.hash)))

@@ -75,7 +75,6 @@ impl Fixture {
         let content = index.join("index");
         fs::remove_dir_all(&content).unwrap();
         let catalog = ferret_catalog::Catalog::open(&index).unwrap().unwrap();
-        catalog.load_all().unwrap();
         let live = ferret::engine::live_documents(&catalog);
         let view = ferret_index::CatalogView {
             incarnation: catalog.generation().incarnation,

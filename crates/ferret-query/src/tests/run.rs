@@ -3,16 +3,16 @@
 
 use std::ops::ControlFlow;
 
-use ferret_catalog::{Catalog, Content, ContentState, Kind, Section, Transaction};
+use ferret_catalog::{Catalog, Content, ContentState, Kind, Transaction};
 
-use super::{DAY, Scratch, dir, file, find, lazy, now, paths, sample, stat};
+use super::{DAY, Scratch, dir, file, find, reopen, now, paths, sample, stat};
 use crate::{Query, Strategy};
 
 #[test]
 fn resident_catalog_without_name_index_scans_all_names() {
     let scratch = Scratch::new("resident-no-index");
     let plain = sample(&scratch);
-    let resident = lazy(&scratch).into_resident().unwrap();
+    let resident = reopen(&scratch).into_resident();
     let query = Query::parse("readme", now()).unwrap();
     assert_eq!(query.strategy(), Strategy::HeapScan);
     assert_eq!(paths(&resident, "readme"), paths(&plain, "readme"));
@@ -119,7 +119,7 @@ fn each_atom_finds_what_it_says() {
     // Each query on its own fresh open, so no earlier query has loaded a
     // section it needs: a missing load panics here rather than passing.
     for &(text, expect) in cases {
-        assert_eq!(paths(&lazy(&scratch), text), expect, "{text:?} (fresh)");
+        assert_eq!(paths(&reopen(&scratch), text), expect, "{text:?} (fresh)");
     }
     // Then all of them on one catalog, as a long-lived reader would: loads
     // accumulate and must not change any answer.
@@ -133,8 +133,8 @@ fn a_structural_directory_is_never_a_result_but_its_contents_are() {
     let scratch = Scratch::new("traversed");
     let catalog = sample(&scratch);
     assert_eq!(paths(&catalog, "skip"), Vec::<String>::new());
-    assert_eq!(paths(&lazy(&scratch), "type:d mtime:>1d").len(), 4);
-    assert_eq!(paths(&lazy(&scratch), "kept"), ["/r/skip/kept.rs"]);
+    assert_eq!(paths(&reopen(&scratch), "type:d mtime:>1d").len(), 4);
+    assert_eq!(paths(&reopen(&scratch), "kept"), ["/r/skip/kept.rs"]);
 }
 
 #[test]
@@ -142,7 +142,6 @@ fn a_row_carries_the_inode_it_names() {
     let scratch = Scratch::new("rows");
     let catalog = sample(&scratch);
     let query = Query::parse("case:main.rs", now()).unwrap();
-    catalog.load(&Section::INODE).unwrap();
     let mut rows = Vec::new();
     query
         .run(&catalog, None, &Default::default(), |row| {
@@ -162,22 +161,7 @@ fn a_row_carries_the_inode_it_names() {
 }
 
 #[test]
-fn a_name_query_reads_no_documents_and_no_inodes_even_for_a_hit() {
-    // Rows once carried a decoded inode, so the first hit loaded every inode
-    // column: 283 MB at 10M names for a listing that prints only paths.
-    let scratch = Scratch::new("lazy-name");
-    let catalog = sample(&scratch);
-    assert!(find(&catalog, "nothing-has-this").0.is_empty());
-    assert!(catalog.is_loaded(Section::NameHeap));
-    let (found, _) = find(&catalog, "readme");
-    assert_eq!(found.len(), 2);
-    for &section in Section::INODE.iter().chain(&[Section::Docs]) {
-        assert!(!catalog.is_loaded(section), "{section:?}");
-    }
-}
-
-#[test]
-fn a_metadata_query_scans_inodes_and_still_skips_documents() {
+fn a_metadata_query_scans_inodes_and_builds_only_passing_rows() {
     let scratch = Scratch::new("lazy-meta");
     let catalog = sample(&scratch);
     let query = Query::parse("size:>100M", now()).unwrap();
@@ -187,52 +171,21 @@ fn a_metadata_query_scans_inodes_and_still_skips_documents() {
     // Only the inode that passed is a candidate; the row reads no other
     // inode field.
     assert_eq!(stats.candidates, 1);
-    assert!(catalog.is_loaded(Section::Size));
-    assert!(catalog.is_loaded(Section::NameHeap));
-    for &section in Section::INODE.iter().filter(|&&s| s != Section::Size) {
-        assert!(!catalog.is_loaded(section), "{section:?}");
-    }
-    assert!(!catalog.is_loaded(Section::Docs));
 }
 
 #[test]
-fn a_name_query_on_a_catalog_with_only_inodes_loaded() {
-    // A caller that loaded the inode sections for its own reasons: the
-    // query takes rows from them and loads only what it lacks.
-    let scratch = Scratch::new("inodes-preloaded");
-    sample(&scratch);
-    let catalog = lazy(&scratch);
-    catalog.load(&Section::INODE).unwrap();
-    let (found, _) = find(&catalog, "readme");
-    assert_eq!(found.len(), 2);
-    assert!(!catalog.is_loaded(Section::Docs));
-}
-
-#[test]
-fn a_metadata_query_nothing_passes_reads_only_its_field() {
+fn a_metadata_query_nothing_passes_has_no_candidates() {
     let scratch = Scratch::new("lazy-meta-empty");
     let catalog = sample(&scratch);
     let (found, stats) = find(&catalog, "size:>1T");
     assert!(found.is_empty());
     assert_eq!(stats.candidates, 0);
-    assert!(catalog.is_loaded(Section::Size));
-    for &section in Section::INODE.iter().filter(|&&s| s != Section::Size) {
-        assert!(!catalog.is_loaded(section), "{section:?}");
-    }
-    for section in [
-        Section::Names,
-        Section::NameHeap,
-        Section::DirNames,
-        Section::Docs,
-    ] {
-        assert!(!catalog.is_loaded(section), "{section:?}");
-    }
 }
 
 #[test]
-fn a_heap_scan_with_a_metadata_atom_nothing_passes_loads_only_its_field() {
+fn a_heap_scan_with_a_metadata_atom_nothing_passes_builds_no_row() {
     // `ext:rs` names candidates for a heap scan; none passes `size:>1T`, so no
-    // row is built and the inode columns the row would read stay on disk.
+    // row is built.
     let scratch = Scratch::new("lazy-meta-heap");
     let catalog = sample(&scratch);
     let query = Query::parse("ext:rs size:>1T", now()).unwrap();
@@ -240,10 +193,6 @@ fn a_heap_scan_with_a_metadata_atom_nothing_passes_loads_only_its_field() {
     let (found, stats) = find(&catalog, "ext:rs size:>1T");
     assert!(found.is_empty());
     assert!(stats.candidates > 0);
-    assert!(catalog.is_loaded(Section::Size));
-    for &section in Section::INODE.iter().filter(|&&s| s != Section::Size) {
-        assert!(!catalog.is_loaded(section), "{section:?}");
-    }
 }
 
 #[test]
@@ -263,7 +212,7 @@ fn an_extreme_mtime_is_an_age_not_an_overflow() {
     at(3, b"future", i64::MAX);
     txn.add(w);
     txn.commit().unwrap();
-    let catalog = lazy(&scratch);
+    let catalog = reopen(&scratch);
     // Through the inode scan, and through a heap scan's metadata test.
     assert_eq!(paths(&catalog, "mtime:>1y"), ["/x/ancient"]);
     assert_eq!(paths(&catalog, "mtime:<1d"), ["/x/future"]);
@@ -333,7 +282,7 @@ fn many(scratch: &Scratch, n: u64) -> Catalog {
     }
     txn.add(w);
     txn.commit().unwrap();
-    lazy(scratch)
+    reopen(scratch)
 }
 
 #[test]
@@ -356,7 +305,6 @@ fn every_row_carries_its_own_inode() {
     let scratch = Scratch::new("rows-own-inode");
     let catalog = many(&scratch, 300);
     let query = Query::parse("f", now()).unwrap();
-    catalog.load(&[Section::Size]).unwrap();
     let mut sizes = Vec::new();
     query
         .run(&catalog, None, &Default::default(), |row| {
@@ -378,31 +326,28 @@ fn a_root_at_slash_does_not_double_its_separator() {
     w.file(root, b"vmlinuz", file(4, 10, DAY), Content::Unindexed);
     txn.add(w);
     txn.commit().unwrap();
-    let catalog = lazy(&scratch);
+    let catalog = reopen(&scratch);
     assert_eq!(paths(&catalog, ""), ["/etc", "/etc/passwd", "/vmlinuz"]);
     assert_eq!(paths(&catalog, "/etc/*"), ["/etc/passwd"]);
 }
 
 #[test]
-fn a_metadata_pass_that_leaves_nothing_leaves_later_tests_sections_on_disk() {
+fn a_metadata_pass_that_leaves_nothing_finds_nothing() {
     // Nothing is over a terabyte, so the size pass clears every bit and the
-    // mtime and type passes never begin: their sections stay on disk.
+    // mtime and type passes never begin.
     let scratch = Scratch::new("meta-short-circuit");
     sample(&scratch);
     for text in ["size:>1T mtime:<1d", "size:>1T type:l"] {
-        let catalog = lazy(&scratch);
+        let catalog = reopen(&scratch);
         let (found, stats) = find(&catalog, text);
         assert!(found.is_empty(), "{text:?}");
         assert_eq!(stats.candidates, 0, "{text:?}");
-        assert!(catalog.is_loaded(Section::Size), "{text:?}");
-        assert!(!catalog.is_loaded(Section::Mtime), "{text:?}");
-        assert!(!catalog.is_loaded(Section::Links), "{text:?}");
     }
     // The control: main.rs passes `mtime:<1d`, so the size pass runs.
-    let catalog = lazy(&scratch);
-    assert!(find(&catalog, "mtime:<1d size:>1T").0.is_empty());
-    assert!(catalog.is_loaded(Section::Mtime));
-    assert!(catalog.is_loaded(Section::Size));
+    let catalog = reopen(&scratch);
+    let (found, stats) = find(&catalog, "mtime:<1d size:>1T");
+    assert!(found.is_empty());
+    assert_eq!(stats.candidates, 0);
 }
 
 #[test]
@@ -446,7 +391,7 @@ fn metadata_passes_over_many_runs_match_each_inode_tested_alone() {
         ("mtime:<1d size:<150", &|j| j < 150 && j % 7 == 0),
     ];
     for (text, keep) in cases {
-        assert_eq!(paths(&lazy(&scratch), text), expect(keep), "{text:?}");
+        assert_eq!(paths(&reopen(&scratch), text), expect(keep), "{text:?}");
     }
 }
 

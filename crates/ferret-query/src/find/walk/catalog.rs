@@ -4,27 +4,15 @@
 use super::*;
 
 /// Catalog order, visibility and stored metadata. Explicit ignored starts and
-/// opaque directories use live entries. The caller loads the plan's sections.
+/// opaque directories use live entries.
 pub struct CatalogSource {
     pub(in super::super) walk: LiveWalk,
 }
 
 impl CatalogSource {
-    /// Namespace sections needed by physical traversal, including their
-    /// validated dependencies. No document/content sections are required.
-    pub fn sections() -> &'static [ferret_catalog::Section] {
-        use ferret_catalog::Section;
-        &[
-            Section::Names,
-            Section::Links,
-            Section::Roots,
-            Section::Entries,
-        ]
-    }
-
     /// Catalog visibility with find's ordinary physical traversal and live
     /// fallback for explicit ignored/opaque starts. No expression is parsed.
-    pub fn paths(catalog: Catalog, paths: Vec<PathBuf>, cwd: PathBuf) -> Self {
+    pub fn paths(catalog: Tree, paths: Vec<PathBuf>, cwd: PathBuf) -> Self {
         Self::new(catalog, paths, Options::at(cwd))
     }
 
@@ -36,14 +24,14 @@ impl CatalogSource {
         self
     }
 
-    pub(in super::super) fn new(catalog: Catalog, paths: Vec<PathBuf>, options: Options) -> Self {
+    pub(in super::super) fn new(catalog: Tree, paths: Vec<PathBuf>, options: Options) -> Self {
         Self::known(catalog, paths, Vec::new(), options)
     }
 
     /// As [`CatalogSource::new`], with each start's physical catalog target
     /// where the caller already resolved it, in step with `paths`.
     pub(in super::super) fn known(
-        catalog: Catalog,
+        catalog: Tree,
         paths: Vec<PathBuf>,
         known: Vec<Option<Target>>,
         options: Options,
@@ -79,7 +67,7 @@ impl CatalogSource {
 }
 
 impl EntrySource for CatalogSource {
-    fn catalog(&self) -> Option<&Catalog> {
+    fn catalog(&self) -> Option<&Tree> {
         self.walk.catalog.as_deref()
     }
     fn next(&mut self, descend: bool) -> Option<Result<&Entry, WalkError>> {

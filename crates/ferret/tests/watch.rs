@@ -229,15 +229,14 @@ impl Tree {
         }
     }
     fn roots(&self) -> Vec<String> {
-        let catalog = ferret_catalog::Catalog::open(&self.path("index"))
+        let catalog = ferret_catalog::LazyCatalog::open(&self.path("index"))
             .unwrap_or_else(|error| panic!("roots catalog: {error}"))
             .unwrap_or_else(|| panic!("roots catalog absent"));
         catalog
-            .load(&[ferret_catalog::Section::Roots])
-            .unwrap_or_else(|error| panic!("roots load: {error}"));
-        catalog
-            .roots()
-            .map(|(_, p)| {
+            .root_paths()
+            .unwrap_or_else(|error| panic!("roots load: {error}"))
+            .iter()
+            .map(|p| {
                 String::from_utf8(p.to_vec())
                     .unwrap_or_else(|error| panic!("fixture root UTF-8: {error}"))
             })
@@ -1115,9 +1114,6 @@ fn startup_retry_recovers_unreadables_before_watch_convergence() {
         let catalog = ferret_catalog::Catalog::open(&tree.path("index"))
             .unwrap_or_else(|error| panic!("catalog open: {error}"))
             .unwrap_or_else(|| panic!("catalog absent"));
-        catalog
-            .load_all()
-            .unwrap_or_else(|error| panic!("catalog load: {error}"));
         assert_eq!(catalog.dormant_docs().count(), 0);
         let live = ferret::engine::live_documents(&catalog);
         let view = ferret_index::CatalogView {

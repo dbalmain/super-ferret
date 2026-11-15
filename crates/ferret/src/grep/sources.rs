@@ -3,7 +3,7 @@
 
 use std::os::unix::ffi::OsStrExt;
 
-use ferret_catalog::Catalog;
+use ferret_catalog::Tree;
 use ferret_query::find::{CatalogSource, Entry, EntrySource, LiveWalk, WalkError};
 
 use super::*;
@@ -16,7 +16,7 @@ pub(super) enum Directory {
 impl Directory {
     pub fn new(
         path: &Path,
-        catalog: Option<&Catalog>,
+        tree: Option<&Tree>,
         cwd: &Path,
         unrestricted: bool,
         policy: bool,
@@ -24,10 +24,9 @@ impl Directory {
         Ok(if unrestricted || policy {
             Self::Live(live(path, cwd, policy))
         } else {
-            let catalog =
-                catalog.ok_or_else(|| io::Error::other("directory input has no catalog"))?;
+            let tree = tree.ok_or_else(|| io::Error::other("directory input has no catalog"))?;
             Self::Catalog(CatalogSource::paths(
-                catalog.clone(),
+                tree.clone(),
                 vec![start(path)],
                 cwd.to_owned(),
             ))

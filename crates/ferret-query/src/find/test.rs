@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ferret_verify::FindRegex;
 
 use super::printf::account_names;
-use super::{Entry, FileKind, glob};
+use super::{Entry, FileKind, Fields, glob};
 
 mod date;
 pub(super) use date::DateContext;
@@ -100,42 +100,41 @@ impl TimeField {
 }
 
 impl Test {
-    pub(super) fn sections(&self, out: &mut Vec<ferret_catalog::Section>) {
-        use ferret_catalog::Section::*;
+    /// The stored fields evaluating this test reads.
+    pub(super) fn fields(&self) -> Fields {
         let time = |field| match field {
-            TimeField::Modify => vec![Mtime, MtimeNs],
-            TimeField::Change => vec![Ctime, CtimeNs],
-            _ => vec![],
+            TimeField::Modify => Fields::MTIME | Fields::MTIME_NSEC,
+            TimeField::Change => Fields::CTIME | Fields::CTIME_NSEC,
+            _ => Fields::NONE,
         };
-        out.extend(match self {
+        match self {
             Self::Reference {
                 field,
                 reference_field,
                 same_file,
                 ..
             } => {
-                let mut fields = time(*field);
-                fields.extend(time(*reference_field));
+                let mut fields = time(*field) | time(*reference_field);
                 if *same_file {
-                    fields.extend([Dev, Ino]);
+                    fields |= Fields::IDENTITY;
                 }
                 fields
             }
-            Self::Perm { .. } => vec![Mode],
-            Self::Size { .. } | Self::Empty => vec![Size],
+            Self::Perm { .. } => Fields::MODE,
+            Self::Size { .. } | Self::Empty => Fields::SIZE,
             Self::Time { field, .. } | Self::Newer { field, .. } => time(*field),
-            Self::Used(_) => vec![Ctime, CtimeNs],
-            Self::Links(_) => vec![Nlink],
-            Self::Inum(_) => vec![Dev, Ino],
+            Self::Used(_) => Fields::CTIME | Fields::CTIME_NSEC,
+            Self::Links(_) => Fields::NLINK,
+            Self::Inum(_) => Fields::IDENTITY,
             Self::Uid(_)
             | Self::Gid(_)
             | Self::User(_)
             | Self::Group(_)
             | Self::NoUser
-            | Self::NoGroup => vec![Owner],
-            Self::SameFile { .. } | Self::FsType(_) => vec![Dev, Ino],
-            Self::Access(_) | Self::Regex(_) | Self::Link(_) | Self::Xtype(_) => vec![],
-        });
+            | Self::NoGroup => Fields::OWNER,
+            Self::SameFile { .. } | Self::FsType(_) => Fields::IDENTITY,
+            Self::Access(_) | Self::Regex(_) | Self::Link(_) | Self::Xtype(_) => Fields::NONE,
+        }
     }
 
     pub(super) fn perm(bytes: &[u8]) -> Option<Self> {
@@ -243,7 +242,7 @@ impl Test {
 
     pub(super) fn resolve_reference(
         &mut self,
-        catalog: Option<&ferret_catalog::Catalog>,
+        catalog: Option<&ferret_catalog::Tree>,
         options: &super::Options,
     ) -> std::io::Result<()> {
         let Self::Reference {
@@ -271,27 +270,37 @@ impl Test {
                     "reference is outside the catalog or the index is stale; re-index or use -I",
                 )
             })?;
+            // A field the tree was not opened with is read live, below.
+            let stored = |seconds: Option<i64>, nanos: Option<i64>| {
+                seconds.zip(nanos).map(|(s, n)| timestamp(s, n))
+            };
             if let (ferret_catalog::Target::Inode(id), false) = resolved {
-                *self = if *same_file {
-                    let (dev, ino) = catalog.identity(id);
-                    Self::SameFile { dev, ino }
+                let resolved = if *same_file {
+                    catalog
+                        .identity(id)
+                        .map(|(dev, ino)| Self::SameFile { dev, ino })
                 } else {
                     let stamp = match reference_field {
-                        TimeField::Modify => timestamp(catalog.mtime(id), catalog.mtime_nsec(id)),
-                        TimeField::Change => timestamp(catalog.ctime(id), catalog.ctime_nsec(id)),
+                        TimeField::Modify => stored(catalog.mtime(id), catalog.mtime_nsec(id)),
+                        TimeField::Change => stored(catalog.ctime(id), catalog.ctime_nsec(id)),
                         TimeField::Access => {
                             let stat = super::walk::metadata(observed.as_ref(), *follow)?;
-                            stat_stamp(&stat, TimeField::Access)
+                            Some(stat_stamp(&stat, TimeField::Access))
                         }
-                        TimeField::Birth => birth_stamp(rustix::fs::CWD, entry.path())
-                            .ok_or_else(|| std::io::Error::other("birth time unavailable"))?,
+                        TimeField::Birth => Some(
+                            birth_stamp(rustix::fs::CWD, entry.path())
+                                .ok_or_else(|| std::io::Error::other("birth time unavailable"))?,
+                        ),
                     };
-                    Self::Newer {
+                    stamp.map(|stamp| Self::Newer {
                         field: *field,
                         stamp,
-                    }
+                    })
                 };
-                return Ok(());
+                if let Some(resolved) = resolved {
+                    *self = resolved;
+                    return Ok(());
+                }
             }
         }
         let stat = super::walk::metadata(observed.as_ref(), *follow)?;
@@ -333,7 +342,7 @@ impl Test {
                 conditional,
                 order,
             } => {
-                let actual = entry.stat()?.mode() & 0o7777;
+                let actual = entry.stat()?.mode()? & 0o7777;
                 let conditional = if *conditional != 0 && entry.kind()? == FileKind::Directory {
                     *conditional
                 } else {
@@ -347,7 +356,7 @@ impl Test {
                 }
             }
             Self::Size { units, bytes } => {
-                let size = entry.stat()?.size().div_ceil(*bytes);
+                let size = entry.stat()?.size()?.div_ceil(*bytes);
                 compare(size, units.value as u64, units.order)
             }
             Self::Time {
@@ -374,14 +383,14 @@ impl Test {
                     }
                 }
             }
-            Self::Links(n) => compare(entry.stat()?.nlink(), n.value as u64, n.order),
-            Self::Inum(n) => compare(entry.stat()?.ino(), n.value as u64, n.order),
-            Self::Uid(n) => compare(entry.stat()?.uid() as u64, n.value as u64, n.order),
-            Self::Gid(n) => compare(entry.stat()?.gid() as u64, n.value as u64, n.order),
-            Self::User(uid) => entry.stat()?.uid() == *uid,
-            Self::Group(gid) => entry.stat()?.gid() == *gid,
-            Self::NoUser => !account_names(false).contains_key(&entry.stat()?.uid()),
-            Self::NoGroup => !account_names(true).contains_key(&entry.stat()?.gid()),
+            Self::Links(n) => compare(entry.stat()?.nlink()?, n.value as u64, n.order),
+            Self::Inum(n) => compare(entry.stat()?.ino()?, n.value as u64, n.order),
+            Self::Uid(n) => compare(entry.stat()?.uid()? as u64, n.value as u64, n.order),
+            Self::Gid(n) => compare(entry.stat()?.gid()? as u64, n.value as u64, n.order),
+            Self::User(uid) => entry.stat()?.uid()? == *uid,
+            Self::Group(gid) => entry.stat()?.gid()? == *gid,
+            Self::NoUser => !account_names(false).contains_key(&entry.stat()?.uid()?),
+            Self::NoGroup => !account_names(true).contains_key(&entry.stat()?.gid()?),
             Self::Newer { field, stamp } => {
                 let actual = if *field == TimeField::Birth {
                     entry.with_observed_at(birth_stamp).ok_or_else(|| {
@@ -397,10 +406,10 @@ impl Test {
             }
             Self::SameFile { dev, ino } => {
                 let stat = entry.stat()?;
-                stat.dev() == *dev && stat.ino() == *ino
+                stat.dev()? == *dev && stat.ino()? == *ino
             }
             Self::Empty => match entry.kind()? {
-                FileKind::File => entry.stat()?.size() == 0,
+                FileKind::File => entry.stat()?.size()? == 0,
                 // Raw indexed counts include ignored names. Opaque/live
                 // directories have no count and use their live listing.
                 FileKind::Directory => match entry.has_children() {
@@ -414,7 +423,7 @@ impl Test {
                     rustix::fs::accessat(dir, path, *access, rustix::fs::AtFlags::empty())
                 })
                 .is_ok(),
-            Self::FsType(wanted) => filesystem_type(entry.stat()?.dev()) == Some(wanted.as_str()),
+            Self::FsType(wanted) => filesystem_type(entry.stat()?.dev()?) == Some(wanted.as_str()),
         })
     }
 }
@@ -582,8 +591,8 @@ fn entry_stamp(entry: &Entry, field: TimeField) -> std::io::Result<i128> {
             let live = entry.metadata()?;
             timestamp(live.atime(), live.atime_nsec())
         }
-        TimeField::Change => timestamp(stat.ctime(), stat.ctime_nsec()),
-        _ => timestamp(stat.mtime(), stat.mtime_nsec()),
+        TimeField::Change => timestamp(stat.ctime()?, stat.ctime_nsec()?),
+        _ => timestamp(stat.mtime()?, stat.mtime_nsec()?),
     })
 }
 

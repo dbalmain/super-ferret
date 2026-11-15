@@ -63,7 +63,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime};
 
-use ferret_catalog::{Catalog, Section};
+use ferret_catalog::{Catalog, Fields, LazyCatalog};
 use ferret_query::Query;
 use ferret_verify::{Arm, Finder};
 
@@ -271,7 +271,12 @@ fn usage() -> ExitCode {
 }
 
 fn open_catalog(dir: &Path) -> Result<Catalog> {
-    Ok(Catalog::open(dir)?.ok_or_else(|| format!("no catalog in {}", dir.display()))?)
+    Ok(lazy_catalog(dir)?.load_all()?)
+}
+
+/// The catalog with nothing but its head read.
+fn lazy_catalog(dir: &Path) -> Result<LazyCatalog> {
+    Ok(LazyCatalog::open(dir)?.ok_or_else(|| format!("no catalog in {}", dir.display()))?)
 }
 
 /// Drops the catalog file from the page cache.
@@ -308,7 +313,6 @@ fn describe(dir: &Path, catalog: &Catalog) -> Result<()> {
 fn scan(dir: &Path, needles: &[String]) -> Result<()> {
     let catalog = open_catalog(dir)?;
     describe(dir, &catalog)?;
-    catalog.load(&[Section::NameHeap])?;
     let heap = catalog.name_heap();
     let lowered = heap.to_ascii_lowercase();
     println!(
@@ -403,26 +407,18 @@ fn sections(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// One fresh process for warm load/RSS measurement, using the same section
-/// sets as `open`. RSS is the process high-water mark, in KiB, on Linux.
+/// One fresh process for warm load/RSS measurement, using the same loads
+/// as `open`: `namespace` (a find or grep listing's [`Fields::NONE`] tree),
+/// `fields` (a tree with every field) or `full`. RSS is the process
+/// high-water mark, in KiB, on Linux.
 fn open_once(dir: &Path, set: &str) -> Result<()> {
     let start = Instant::now();
-    let catalog = open_catalog(dir)?;
-    let names = [
-        Section::Names,
-        Section::DirNames,
-        Section::Roots,
-        Section::Traversed,
-        Section::Links,
-    ];
+    let catalog = lazy_catalog(dir)?;
     match set {
-        "names" => catalog.load(&names)?,
-        "metadata" => {
-            catalog.load(&names)?;
-            catalog.load(&Section::INODE)?;
-        }
-        "full" => catalog.load_all()?,
-        _ => return Err(format!("unknown open section set {set}").into()),
+        "namespace" => drop(catalog.tree(Fields::NONE)?),
+        "fields" => drop(catalog.tree(Fields::ALL)?),
+        "full" => drop(catalog.load_all()?),
+        _ => return Err(format!("unknown open set {set}").into()),
     }
     let elapsed = start.elapsed();
     let status = std::fs::read_to_string("/proc/self/status")?;
@@ -467,33 +463,29 @@ fn checksum(dir: &Path) -> Result<()> {
 
 fn open(dir: &Path) -> Result<()> {
     describe(dir, &open_catalog(dir)?)?;
-    let name_sections = [
-        Section::Names,
-        Section::NameHeap,
-        Section::DirNames,
-        Section::Roots,
-        Section::Traversed,
-        Section::Links,
-    ];
     println!("\n| open | cache | ms | bytes read |");
     println!("|---|---|---:|---:|");
-    let mut metadata_sections = name_sections.to_vec();
-    metadata_sections.extend(Section::INODE);
-    let cases: [(&str, &[Section]); 4] = [
-        ("header and table", &[]),
-        ("name sections (a name query's load)", &name_sections),
-        ("name and inode metadata", &metadata_sections),
-        ("every section", &[]),
+    type Load = fn(&LazyCatalog) -> Result<()>;
+    let cases: [(&str, Load); 4] = [
+        ("header and table", |_| Ok(())),
+        ("namespace tree (a find or grep listing's load)", |c| {
+            c.tree(Fields::NONE)?;
+            Ok(())
+        }),
+        ("tree with every stored field", |c| {
+            c.tree(Fields::ALL)?;
+            Ok(())
+        }),
+        ("every section", |c| {
+            c.load_all()?;
+            Ok(())
+        }),
     ];
-    for (i, (label, sections)) in cases.into_iter().enumerate() {
+    for (label, load) in cases {
         let run = || -> Result<(Duration, u64)> {
             let start = Instant::now();
-            let catalog = open_catalog(dir)?;
-            if i == 3 {
-                catalog.load_all()?;
-            } else {
-                catalog.load(sections)?;
-            }
+            let catalog = lazy_catalog(dir)?;
+            load(&catalog)?;
             Ok((start.elapsed(), catalog.bytes_read()))
         };
         for evicted in [false, true] {
@@ -515,17 +507,17 @@ fn open(dir: &Path) -> Result<()> {
             println!("| {label} | {cache} | {} | {bytes} |", ms(median(times)));
         }
     }
-    fault_split(dir, &name_sections)
+    fault_split(dir)
 }
 
-/// Splits a warm name-section load into its page faults and its copy: the
+/// Splits a warm namespace-tree load into its page faults and its copy: the
 /// same number of bytes read from the file into a fresh buffer, whose pages
 /// the kernel faults in as the read fills them, and again into the same
 /// buffer, now resident.
-fn fault_split(dir: &Path, name_sections: &[Section]) -> Result<()> {
+fn fault_split(dir: &Path) -> Result<()> {
     use std::os::unix::fs::FileExt;
-    let catalog = open_catalog(dir)?;
-    catalog.load(name_sections)?;
+    let catalog = lazy_catalog(dir)?;
+    catalog.tree(Fields::NONE)?;
     let len = catalog.bytes_read() as usize;
     drop(catalog);
     let file = File::open(Catalog::snapshot_path(dir)?.ok_or("no snapshot")?)?;
@@ -640,8 +632,7 @@ fn log_changes(
     rows: usize,
 ) -> Result<ferret_catalog::log::ChangeSet> {
     use ferret_catalog::log::{ChangeSet, Record};
-    let base = p.checkpoint();
-    base.load(&Section::INODE)?;
+    let base = p.checkpoint().load_all()?;
     if rows > (base.inode_count() - base.dir_count()) as usize {
         return Err("not enough file rows".into());
     }
@@ -786,7 +777,6 @@ fn memory() -> Result<(String, String)> {
 }
 fn resident_once(dir: &Path, text: &str) -> Result<()> {
     let catalog = open_catalog(dir)?;
-    catalog.load_all()?;
     let query = Query::parse(text, SystemTime::now())?;
     let mut samples = Vec::new();
     let mut count = 0;

@@ -28,10 +28,11 @@ pub(super) struct Refusal {
 pub(super) struct Visibility<'a> {
     pub selection: &'a GrepSelection,
     /// Under `--rg`, the catalog a covered walk lists, which records the
-    /// hidden names a repository ignore file's `!` line reveals (D127). Needs
-    /// [`Section::Revealed`](ferret_catalog::Section::Revealed). `None` in
-    /// ferret mode, where a `!` line does not override hidden selection.
-    pub revealed: Option<&'a ferret_catalog::Catalog>,
+    /// hidden names a repository ignore file's `!` line reveals (D127),
+    /// opened with [`Fields::REVEALED`](ferret_catalog::Fields::REVEALED).
+    /// `None` in ferret mode, where a `!` line does not override hidden
+    /// selection.
+    pub revealed: Option<&'a ferret_catalog::Tree>,
     pub cwd: &'a Path,
     pub max_depth: Option<usize>,
     /// Content search applies the size and binary rules to files.
@@ -80,10 +81,10 @@ impl Visibility<'_> {
         // dot name can be revealed, so others skip the lookup.
         let revealed = !rg
             && entry.name().starts_with(b".")
-            && self.revealed.is_some_and(|catalog| {
+            && self.revealed.is_some_and(|tree| {
                 entry
                     .catalog_name()
-                    .is_some_and(|name| catalog.is_revealed(name))
+                    .is_some_and(|name| tree.is_revealed(name) == Some(true))
             });
         let directory = kind == FileKind::Directory;
         let selected = |plain: &dyn Fn() -> bool| {

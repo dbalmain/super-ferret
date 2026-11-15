@@ -276,7 +276,6 @@ fn retained_roots_follow_the_catalog_across_scoped_runs() {
         let catalog = ferret_catalog::Catalog::open(&index)
             .unwrap_or_else(|e| panic!("open: {e}"))
             .unwrap_or_else(|| panic!("no catalog"));
-        catalog.load_all().unwrap_or_else(|e| panic!("load: {e}"));
         super::background::retained_roots(&catalog)
     };
     let add = |roots: &[PathBuf]| {

@@ -4,7 +4,7 @@
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ferret_catalog::{Kind, Section};
+use ferret_catalog::Kind;
 use ferret_verify::{Finder, GrepError, GrepFlags, Regex, RegexError, Text};
 
 use crate::content::ContentAtom;
@@ -642,19 +642,6 @@ impl PathTest {
 }
 
 impl MetaTest {
-    /// The catalog sections evaluating this test reads: the one inode
-    /// field it tests, or for a type the link rows, where
-    /// [`Catalog::kind`](ferret_catalog::Catalog::kind) looks a
-    /// non-directory up. A metadata-first scan loads the union of these
-    /// before it tests a row, and nothing else.
-    pub(crate) fn sections(&self) -> &'static [Section] {
-        match self {
-            MetaTest::Size(..) => &[Section::Size],
-            MetaTest::Age(..) => &[Section::Mtime],
-            MetaTest::Type(_) => &[Section::Links],
-        }
-    }
-
     fn describe(&self) -> String {
         match self {
             MetaTest::Size(cmp, n) => format!("size {}{n}", cmp.symbol()),

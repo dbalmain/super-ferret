@@ -381,7 +381,7 @@ fn boolean_nesting_is_bounded_on_a_two_mib_stack() {
                 let query = Query::from_args(&args, now()).unwrap();
                 assert!(!query.explain().is_empty());
                 let scratch = super::Scratch::new("nesting");
-                let catalog = super::sample(&scratch).into_resident().unwrap();
+                let catalog = super::sample(&scratch).into_resident();
                 let names = crate::NameIndex::new(&catalog);
                 let docs = crate::DocNames::new(&catalog).unwrap();
                 let live = ferret_index::DocSet::new(catalog.next_doc().0, 0..catalog.next_doc().0);

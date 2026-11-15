@@ -165,14 +165,10 @@ impl<'a> Execution<'a> {
         } else {
             None
         };
-        let documents = pin
-            .map(|pin| {
-                ferret_crawl::Documents::by_name(pin.catalog()).map(|documents| {
-                    documents.with_config(ferret_policy::Config { size_cap: u64::MAX })
-                })
-            })
-            .transpose()
-            .map_err(|error| runtime.failure(&error.to_string()))?;
+        let documents = pin.map(|_| {
+            ferret_crawl::Documents::by_name()
+                .with_config(ferret_policy::Config { size_cap: u64::MAX })
+        });
         // The catalog documents the walks below can reach: candidates are
         // decoded for these alone. Listing a name costs about what decoding a
         // candidate does, so past half the candidates' bound, decoding them
@@ -257,7 +253,7 @@ impl<'a> Execution<'a> {
                     }
                 } else if let Some(pin) = pin {
                     let mut source =
-                        sources::Directory::new(path, Some(pin.catalog()), cwd, false, false)
+                        sources::Directory::new(path, Some(&pin.catalog().tree()), cwd, false, false)
                             .map_err(|error| runtime.failure(&error.to_string()))?;
                     if let Some(Err(error)) = source.next(true) {
                         return Err(runtime.failure(&format!(

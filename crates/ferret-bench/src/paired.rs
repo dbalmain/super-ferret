@@ -33,7 +33,7 @@ pub(crate) fn open(
     let compare = compare_dir.map(pin).transpose()?;
     #[cfg(test)]
     checkpoint();
-    let catalog = crate::open_catalog(catalog_dir)?.into_resident()?;
+    let catalog = crate::open_catalog(catalog_dir)?.into_resident();
     for view in std::iter::once(&view)
         .chain(terms.iter())
         .chain(compare.iter())
@@ -84,7 +84,7 @@ mod tests {
         let catalog = fixture
             .commit(&[("a", b"alpha one"), ("b", b"alpha two")], &[])
             .into_resident()
-            .unwrap();
+            ;
         let dir = fixture.catalog_dir();
         let index_dir = fixture.out("index");
         let mut writer = WriterSession::open(&dir).unwrap();

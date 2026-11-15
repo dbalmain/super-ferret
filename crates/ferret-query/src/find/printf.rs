@@ -10,7 +10,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{Entry, FileKind};
+use super::{Entry, FileKind, Fields};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Format(Vec<Directive>);
@@ -189,22 +189,24 @@ impl Format {
         })
     }
 
-    pub(super) fn sections(&self, out: &mut Vec<ferret_catalog::Section>) {
-        use ferret_catalog::Section::*;
+    /// The stored fields rendering this format reads.
+    pub(super) fn fields(&self) -> Fields {
+        let mut fields = Fields::NONE;
         for directive in &self.0 {
             if let Directive::Field { code, .. } = directive {
-                out.extend(match code {
-                    b's' | b'S' => vec![Size],
-                    b'i' | b'D' | b'F' => vec![Dev, Ino],
-                    b'n' => vec![Nlink],
-                    b'm' | b'M' => vec![Mode],
-                    b'U' | b'G' | b'u' | b'g' => vec![Owner],
-                    b'C' | b'c' => vec![Ctime, CtimeNs],
-                    b'T' | b't' => vec![Mtime, MtimeNs],
-                    _ => vec![],
-                });
+                fields |= match code {
+                    b's' | b'S' => Fields::SIZE,
+                    b'i' | b'D' | b'F' => Fields::IDENTITY,
+                    b'n' => Fields::NLINK,
+                    b'm' | b'M' => Fields::MODE,
+                    b'U' | b'G' | b'u' | b'g' => Fields::OWNER,
+                    b'C' | b'c' => Fields::CTIME | Fields::CTIME_NSEC,
+                    b'T' | b't' => Fields::MTIME | Fields::MTIME_NSEC,
+                    _ => Fields::NONE,
+                };
             }
         }
+        fields
     }
 
     /// Renders directly into a bounded/spillable sink: a record's total
@@ -364,7 +366,7 @@ fn field(
         b'F' => {
             // GNU names the mount whose device holds the entry; statfs's
             // magic number is the fallback for a device no mount lists.
-            let dev = entry.stat()?.dev();
+            let dev = entry.stat()?.dev()?;
             if let Some(name) = super::test::filesystem_type(dev) {
                 out.extend_from_slice(name.as_bytes());
             } else if entry.catalog().is_some() {
@@ -382,23 +384,23 @@ fn field(
         _ => {
             let stat = entry.stat()?;
             match code {
-                b's' => write!(out, "{}", stat.size())?,
-                b'i' => write!(out, "{}", stat.ino())?,
-                b'D' => write!(out, "{}", stat.dev())?,
-                b'n' => write!(out, "{}", stat.nlink())?,
-                b'm' => write!(out, "{:o}", stat.mode() & 0o7777)?,
-                b'M' => out.extend_from_slice(&mode(stat.mode(), kind_letter(entry.kind()?))),
-                b'U' => write!(out, "{}", stat.uid())?,
-                b'G' => write!(out, "{}", stat.gid())?,
-                b'u' => out.extend_from_slice(owner(stat.uid(), false).as_bytes()),
-                b'g' => out.extend_from_slice(owner(stat.gid(), true).as_bytes()),
+                b's' => write!(out, "{}", stat.size()?)?,
+                b'i' => write!(out, "{}", stat.ino()?)?,
+                b'D' => write!(out, "{}", stat.dev()?)?,
+                b'n' => write!(out, "{}", stat.nlink()?)?,
+                b'm' => write!(out, "{:o}", stat.mode()? & 0o7777)?,
+                b'M' => out.extend_from_slice(&mode(stat.mode()?, kind_letter(entry.kind()?))),
+                b'U' => write!(out, "{}", stat.uid()?)?,
+                b'G' => write!(out, "{}", stat.gid()?)?,
+                b'u' => out.extend_from_slice(owner(stat.uid()?, false).as_bytes()),
+                b'g' => out.extend_from_slice(owner(stat.gid()?, true).as_bytes()),
                 b'b' => write!(out, "{}", entry.metadata()?.blocks())?,
                 b'k' => write!(out, "{}", entry.metadata()?.blocks().div_ceil(2))?,
                 b'S' => {
-                    let ratio = if stat.size() == 0 {
+                    let ratio = if stat.size()? == 0 {
                         1.0
                     } else {
-                        entry.metadata()?.blocks() as f64 * 512.0 / stat.size() as f64
+                        entry.metadata()?.blocks() as f64 * 512.0 / stat.size()? as f64
                     };
                     general(ratio, precision.unwrap_or(6), alternate, out)?;
                 }
@@ -408,8 +410,8 @@ fn field(
                     time,
                     out,
                 )?,
-                b'C' | b'c' => timestamp(stat.ctime(), stat.ctime_nsec(), time, out)?,
-                b'T' | b't' => timestamp(stat.mtime(), stat.mtime_nsec(), time, out)?,
+                b'C' | b'c' => timestamp(stat.ctime()?, stat.ctime_nsec()?, time, out)?,
+                b'T' | b't' => timestamp(stat.mtime()?, stat.mtime_nsec()?, time, out)?,
                 b'B' if time == Some(b'@') => out.extend_from_slice(b"-1.-000000010"),
                 _ => {}
             }
@@ -741,13 +743,13 @@ pub(super) fn list(entry: &Entry, out: &mut Vec<u8>) -> io::Result<()> {
     let stat = entry.stat()?;
     let zone = super::zone::local();
     zone.check_supported()?;
-    let d = Date::new(zone.wall(stat.mtime()));
+    let d = Date::new(zone.wall(stat.mtime()?));
     let mut date = Vec::new();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64;
-    if stat.mtime() > now + 3600 || stat.mtime() < now - 15_778_476 {
+    if stat.mtime()? > now + 3600 || stat.mtime()? < now - 15_778_476 {
         write!(
             &mut date,
             "{} {:2}  {:04}",
@@ -765,7 +767,7 @@ pub(super) fn list(entry: &Entry, out: &mut Vec<u8>) -> io::Result<()> {
             d.minute
         )?;
     }
-    let permissions = mode(stat.mode(), kind_letter(entry.kind()?));
+    let permissions = mode(stat.mode()?, kind_letter(entry.kind()?));
     let size = if permissions[0] == b'b' || permissions[0] == b'c' {
         format!(
             "{:3}, {:3}",
@@ -773,17 +775,17 @@ pub(super) fn list(entry: &Entry, out: &mut Vec<u8>) -> io::Result<()> {
             rustix::fs::minor(entry.metadata()?.rdev())
         )
     } else {
-        stat.size().to_string()
+        stat.size()?.to_string()
     };
     write!(
         out,
         "{:9} {:6} {} {:3} {:8} {:8} {:>8} {} ",
-        stat.ino(),
+        stat.ino()?,
         entry.metadata()?.blocks().div_ceil(2),
         String::from_utf8_lossy(&permissions),
-        stat.nlink(),
-        owner(stat.uid(), false),
-        owner(stat.gid(), true),
+        stat.nlink()?,
+        owner(stat.uid()?, false),
+        owner(stat.gid()?, true),
         size,
         String::from_utf8_lossy(&date)
     )?;

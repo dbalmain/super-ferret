@@ -27,7 +27,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::sync::{Arc, Mutex};
 
 use ferret_catalog::bulk::Limiter;
-use ferret_catalog::{Catalog, DocId, NameId, OpenError, Section, Target};
+use ferret_catalog::{Catalog, DocId, NameId, OpenError, Target};
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat, openat, statat};
 
 use crate::ContentFault;
@@ -309,8 +309,6 @@ impl std::fmt::Debug for Documents {
 impl Documents {
     /// Scans `catalog`'s names once, loading the sections a read needs.
     pub fn new(catalog: &Catalog) -> Result<Self, OpenError> {
-        catalog.load(&Section::INODE)?;
-        catalog.load(&[Section::Names, Section::Roots, Section::Doc, Section::Docs])?;
         let mut names = vec![0u32; catalog.next_doc().0 as usize];
         for (name, edge) in catalog.name_reader().runs_from(NameId(0)) {
             let Target::Inode(inode) = edge.target() else {
@@ -339,10 +337,8 @@ impl Documents {
     /// A reader with no DocId map, for a host that already knows which name
     /// to read a document through (a query verifying a row): it reads only
     /// through [`Documents::read_name`], and skips the scan of every name.
-    pub fn by_name(catalog: &Catalog) -> Result<Self, OpenError> {
-        catalog.load(&Section::INODE)?;
-        catalog.load(&[Section::Names, Section::Roots, Section::Doc, Section::Docs])?;
-        Ok(Self {
+    pub fn by_name() -> Self {
+        Self {
             names: Arc::new([]),
             held: None,
             #[cfg(test)]
@@ -351,7 +347,7 @@ impl Documents {
             config: ferret_policy::Config::default(),
             files_read: 0,
             bytes_read: 0,
-        })
+        }
     }
 
     /// Another reader with this one's documents, policy and limiter, for a

@@ -1,6 +1,6 @@
 //! Choosing an entry source for a plan: the live walk, a parallel or
 //! sequential catalog walk, or a catalog walk over the entries an indexed
-//! name pattern selects; and the catalog sections each one needs.
+//! name pattern selects; and the stored fields each one needs.
 
 use super::*;
 
@@ -14,22 +14,20 @@ impl Plan {
         LiveWalk::new(self.paths.clone(), self.options.clone())
     }
 
-    /// Sections needed for traversal and the stored fields this plan reads.
-    pub fn catalog_sections(&self) -> Vec<ferret_catalog::Section> {
-        use ferret_catalog::Section;
-        let mut sections = CatalogSource::sections().to_vec();
+    /// The stored fields this plan reads beyond the namespace: open the
+    /// catalog walk's [`Tree`] with these.
+    pub fn catalog_fields(&self) -> Fields {
+        let mut fields = Fields::NONE;
         if self.options.xdev || self.options.follow != Follow::Physical {
-            sections.extend([Section::Dev, Section::Ino]);
+            fields |= Fields::IDENTITY;
         }
-        expression_sections(&self.expression, &mut sections);
-        sections.sort_unstable_by_key(|section| *section as usize);
-        sections.dedup();
-        sections
+        expression_fields(&self.expression, &mut fields);
+        fields
     }
 
     /// Creates the shared DFS engine for parallel catalog execution.
-    pub fn parallel_catalog_source(&self, catalog: ferret_catalog::Catalog) -> LiveWalk {
-        self.catalog_source(catalog).walk
+    pub fn parallel_catalog_source(&self, tree: Tree) -> LiveWalk {
+        self.catalog_source(tree).walk
     }
 
     /// Counted postings are safe only for a name test followed by printing,
@@ -42,17 +40,18 @@ impl Plan {
         catalog: ferret_catalog::Catalog,
         index: Option<&crate::NameIndex>,
     ) -> LiveWalk {
+        let tree = catalog.tree();
         let Some((paths, known)) = self
             .indexed_pattern()
             .zip(index.filter(|index| index.can_accelerate_find()))
-            .filter(|_| !self.touches_nested_root(&catalog))
+            .filter(|_| !self.touches_nested_root(&tree))
             .and_then(|(pattern, index)| self.indexed_entries(&catalog, index, pattern))
         else {
-            return self.parallel_catalog_source(catalog);
+            return self.parallel_catalog_source(tree);
         };
         let mut options = self.options.clone();
         options.max_depth = Some(0);
-        CatalogSource::known(catalog, paths, known, options).walk
+        CatalogSource::known(tree, paths, known, options).walk
     }
 
     /// The name pattern of a `-name P -print` find that postings can answer.
@@ -77,7 +76,7 @@ impl Plan {
     /// walker attaches them at physical boundaries. Keep that walker for a
     /// start that holds a nested root or lies inside one; nesting elsewhere
     /// does not touch this find.
-    fn touches_nested_root(&self, catalog: &ferret_catalog::Catalog) -> bool {
+    fn touches_nested_root(&self, catalog: &Tree) -> bool {
         use std::os::unix::ffi::OsStrExt;
         let roots: Vec<_> = catalog
             .roots()
@@ -159,27 +158,27 @@ impl Plan {
         Some((paths, known))
     }
 
-    /// Creates a catalog walk. Load `catalog_sections()` before construction.
-    pub fn catalog_source(&self, catalog: ferret_catalog::Catalog) -> CatalogSource {
+    /// Creates a catalog walk over `tree`, opened with at least
+    /// [`Plan::catalog_fields`]; a field it lacks is read live.
+    pub fn catalog_source(&self, tree: Tree) -> CatalogSource {
         let mut options = self.options.clone();
         options.guard = leading_guard(&self.expression);
-        CatalogSource::new(catalog, self.paths.clone(), options)
+        CatalogSource::new(tree, self.paths.clone(), options)
     }
 }
 
-fn expression_sections(expression: &Expression, out: &mut Vec<ferret_catalog::Section>) {
+fn expression_fields(expression: &Expression, out: &mut Fields) {
     expression.visit(&mut |leaf| match leaf {
-        Expression::Test(test) => test.sections(out),
-        Expression::Action(action::Action::Output(_, format)) => format.sections(out),
-        Expression::Action(action::Action::List(_)) => out.extend([
-            ferret_catalog::Section::Dev,
-            ferret_catalog::Section::Ino,
-            ferret_catalog::Section::Size,
-            ferret_catalog::Section::Mode,
-            ferret_catalog::Section::Nlink,
-            ferret_catalog::Section::Owner,
-            ferret_catalog::Section::Mtime,
-        ]),
+        Expression::Test(test) => *out |= test.fields(),
+        Expression::Action(action::Action::Output(_, format)) => *out |= format.fields(),
+        Expression::Action(action::Action::List(_)) => {
+            *out |= Fields::IDENTITY
+                | Fields::SIZE
+                | Fields::MODE
+                | Fields::NLINK
+                | Fields::OWNER
+                | Fields::MTIME;
+        }
         _ => {}
     });
 }

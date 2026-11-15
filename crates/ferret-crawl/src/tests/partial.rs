@@ -40,7 +40,6 @@ fn repair(root: &Path) {
 
 fn open(tmp: &Tmp) -> Catalog {
     let catalog = Catalog::open(&tmp.cat()).unwrap().unwrap();
-    catalog.load_all().unwrap();
     catalog
 }
 

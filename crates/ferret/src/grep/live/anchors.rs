@@ -5,7 +5,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Component;
 use std::sync::Arc;
 
-use ferret_catalog::{Catalog, Section};
+use ferret_catalog::{Fields, LazyCatalog, Tree};
 use ferret_policy::{Decision, Entry as PolicyEntry};
 
 use super::*;
@@ -34,7 +34,7 @@ impl Anchors {
         Self::load(&index_path(index)?, global()?)
     }
     pub(super) fn load(index: &Path, global: Arc<str>) -> Result<Self, String> {
-        let catalog = Catalog::open(index)
+        let catalog = LazyCatalog::open(index)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| {
                 format!(
@@ -42,14 +42,10 @@ impl Anchors {
                     index.display()
                 )
             })?;
-        catalog.load(&[Section::Roots]).map_err(|e| e.to_string())?;
+        let paths = catalog.root_paths().map_err(|e| e.to_string())?;
         #[cfg(test)]
-        OPENED.with_borrow_mut(|opened| *opened = Some(catalog.clone()));
-        let anchors = Self::from_paths(
-            index,
-            global,
-            catalog.roots().map(|(_, path)| path.to_vec()),
-        );
+        OPENED.with_borrow_mut(|opened| *opened = Some(catalog));
+        let anchors = Self::from_paths(index, global, paths);
         // `--live` needs every anchor's destination before it walks.
         match anchors.unknown {
             Some(unknown) => Err(unknown.to_string()),
@@ -98,10 +94,10 @@ impl Anchors {
     /// `walk_all` leaves every directory operand uncovered.
     pub fn routing(index: Option<&Path>, inputs: &[Input], walk_all: bool) -> Result<Self, String> {
         let index = index_path(index)?;
-        let catalog = Catalog::open(&index).map_err(|e| e.to_string())?;
+        let catalog = LazyCatalog::open(&index).map_err(|e| e.to_string())?;
         let paths = catalog
             .as_ref()
-            .map(Catalog::configured_paths)
+            .map(LazyCatalog::configured_paths)
             .transpose()
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
@@ -322,15 +318,13 @@ impl Spellings {
     /// Whether the catalog can resolve `path`'s spelling. Spellings that
     /// cross an in-root symlink load the catalog's name sections (never
     /// content) and ask it.
-    fn resolves(&self, path: &Path, catalog: Option<&Catalog>) -> Result<bool, String> {
+    fn resolves(&self, path: &Path, catalog: Option<&LazyCatalog>) -> Result<bool, String> {
         self.crossed.set(false);
         let resolves = resolvable(self, path);
         match catalog {
             Some(catalog) if self.crossed.get() => {
-                catalog
-                    .load(ferret_query::find::CatalogSource::sections())
-                    .map_err(|e| e.to_string())?;
-                Ok(resolvable(catalog, path))
+                let tree: Tree = catalog.tree(Fields::NONE).map_err(|e| e.to_string())?;
+                Ok(resolvable(&tree, path))
             }
             _ => Ok(resolves),
         }
@@ -448,7 +442,7 @@ fn global() -> Result<Arc<str>, String> {
 
 #[cfg(test)]
 thread_local! {
-    pub(super) static OPENED: std::cell::RefCell<Option<Catalog>> = const { std::cell::RefCell::new(None) };
+    pub(super) static OPENED: std::cell::RefCell<Option<LazyCatalog>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]

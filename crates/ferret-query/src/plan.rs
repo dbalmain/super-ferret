@@ -25,7 +25,7 @@
 use std::ops::ControlFlow;
 use std::time::Duration;
 
-use ferret_catalog::{Catalog, NameId, Section};
+use ferret_catalog::{Catalog, NameId};
 use ferret_index::{Advance, Certainty, Cursor, Pinned};
 use ferret_verify::MatchStats;
 
@@ -247,7 +247,6 @@ impl Query {
         };
 
         let read_atoms = self.read_atoms(pinned, &stopped, &plan.greps)?;
-        catalog.load(&[Section::Doc])?;
         let (ids, docs) = match driver {
             Some(tree) => {
                 let top = pinned
@@ -289,7 +288,6 @@ impl Query {
             matching: MatchStats::default(),
             threads: 1,
         };
-        catalog.load(&self.residual_sections())?;
         let probed = Probed {
             ids: &ids,
             names: content.docs,
@@ -448,28 +446,6 @@ impl Query {
         cmp.holds(i128::from(self.now) - i128::from(mtime), i128::from(secs))
     }
 
-    /// The sections the residual's metadata tests read.
-    pub(crate) fn residual_sections(&self) -> Vec<Section> {
-        fn walk(node: &Node<Test>, out: &mut Vec<Section>) {
-            match node {
-                Node::Leaf(Test::Meta(test)) => {
-                    for &section in test.sections() {
-                        if !out.contains(&section) {
-                            out.push(section);
-                        }
-                    }
-                }
-                Node::Leaf(_) => {}
-                Node::And(nodes) | Node::Or(nodes) => nodes.iter().for_each(|n| walk(n, out)),
-                Node::Not(inner) => walk(inner, out),
-            }
-        }
-        let mut sections = Vec::new();
-        self.residual
-            .iter()
-            .for_each(|tree| walk(tree, &mut sections));
-        sections
-    }
 }
 
 /// The content side's candidates: the driving cursor's documents, and their
