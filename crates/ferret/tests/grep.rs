@@ -546,7 +546,7 @@ fn direct_inputs_help_and_version_do_not_need_an_index_or_config() {
             "{output:?}"
         );
     }
-    // D112: recursive operands no longer need a pre-existing index either.
+    // Recursive operands do not need a pre-existing index either.
     fixture.compare(&["red", "."], None);
 }
 
@@ -667,7 +667,7 @@ fn an_ignore_whitelist_reveals_a_hidden_file() {
     fixture.compare(&["--files"], None);
 }
 
-// D127: the catalog's revealed flag follows the ignore file. Dropping the
+// The catalog's revealed flag follows the ignore file. Dropping the
 // whitelist must hide the file on the next index run, and restoring it must
 // show the file again, although the file itself never changed. The file sits
 // below the ignore file's directory, so its own directory is unchanged and
@@ -735,9 +735,9 @@ fn only_a_repository_whitelist_reveals_a_hidden_name() {
     );
 }
 
-// D127 reveals only under `--rg`. In ferret mode a `!` line keeps a dot name
-// indexed but does not override hidden selection, so `--no-hidden` hides it
-// both indexed and under `--live`.
+// An ignore rule reveals a hidden name only under `--rg` (D127). In ferret mode
+// a `!` line keeps a dot name indexed but does not override hidden selection,
+// so `--no-hidden` hides it both indexed and under `--live`.
 #[test]
 fn a_whitelist_reveals_nothing_without_rg() {
     let fixture = Fixture::new("whitelist-ferret-mode");
@@ -793,8 +793,8 @@ fn a_positive_glob_reveals_ignored_files_under_rg() {
 // A walk too large to probe lists only the directories holding a candidate.
 // It must still reach every name of a hard-linked candidate, a nested root,
 // and the files the index cannot vouch for: one over the size cap, and a
-// binary one under `-a`. With no path, D99 still finds the files below the
-// directories it skipped: `-t md` with no match exits 1, not 2. Under `-t`
+// binary one under `-a`. With no path, the diagnostic still finds files below
+// the directories it skipped: `-t md` with no match exits 1, not 2. Under `-t`
 // a name the globs and types reject is not held, though every document is a
 // candidate, and the type still admits the held hidden `.dot.txt`. (A
 // positive `-g` walks live under `--rg`, so it never prunes.)
@@ -923,7 +923,7 @@ fn file_types_select_as_rg_does() {
     }
 }
 
-// D118 step 2: with FERRET_GREP_FALLBACK set, a command ferret grep refuses
+// With FERRET_GREP_FALLBACK set, a command ferret grep refuses
 // as unsupported runs that program on the same argv instead, and nothing
 // else does. A `-f -` that already consumed stdin is refused, not replayed.
 #[test]
@@ -1260,7 +1260,7 @@ fn a_held_pipe_is_read_after_the_files() {
     );
 }
 
-// D99: only a run with no path operand, which searches the current
+// Only a run with no path operand, which searches the current
 // directory, diagnoses a walk that searched nothing; it exits 2 as rg does. An
 // explicit `.`, stdin, or a file that fails to open (it was searched) keeps
 // the ordinary statuses. A walk error is reported and the diagnostic follows.
@@ -1308,7 +1308,7 @@ fn no_path_and_nothing_searched_exits_two() {
     assert_eq!(stderr.matches(NOTHING).count(), 1, "{stderr}");
 }
 
-/// The one line D108 B prints when the system refuses search threads.
+/// The diagnostic when the system refuses search threads (D108).
 fn refused_line(running: usize, asked: usize) -> String {
     format!(
         "ferret: grep: searching with {running} of {asked} threads: Resource temporarily \
@@ -1318,7 +1318,7 @@ fn refused_line(running: usize, asked: usize) -> String {
 
 #[test]
 fn a_refused_search_thread_degrades_and_warns_once() {
-    // D108 B: a refused thread costs speed, not output. The debug-build hook
+    // A refused thread costs speed, not output. The debug-build hook
     // refuses spawns of one thread kind past a count, through the same spawn
     // call a real refusal fails in. Output is compared, as sorted lines, with
     // a single-thread run, since completion order varies.
@@ -1448,7 +1448,7 @@ fn nul_stops_stdin_while_its_producer_holds_the_stream_open() {
             0,
             &b"(standard input): binary file matches\n"[..],
         ),
-        // M4 R1: the NUL is either in the fragment reaching the limit or
+        // The NUL is either in the fragment reaching the limit or
         // beyond a complete selected line in the same received write.
         (
             vec!["-m1"],
@@ -1509,7 +1509,7 @@ fn nul_stops_stdin_while_its_producer_holds_the_stream_open() {
     }
 }
 
-// D103: rendered output no longer depends on TMPDIR, including explicit
+// Rendered output does not depend on TMPDIR, including explicit
 // files, catalogued files and the direct stdin operand barrier.
 #[test]
 fn large_rendered_groups_need_no_temporary_directory() {
@@ -1664,7 +1664,7 @@ fn overreported_virtual_file_sizes_end_at_real_eof() {
     assert!(output.stderr.is_empty());
 }
 
-// M2's owned cases assert actual hit/no-hit/error status as well as agreement,
+// Owned cases assert actual hit/no-hit/error status as well as agreement,
 // so negative self-agreements cannot stand in for positive compatibility.
 macro_rules! profile_cases {
     ($($name:ident: $status:expr => $(@ $mode:ident)? [$($arg:expr),*] $(, stdin = $input:expr)?;)+) => { $(
@@ -1731,7 +1731,7 @@ profile_cases! {
     fixed_linefeed_error: 2 => ["-F", "red\nBLUE", "one.rs"];
 }
 
-// M2: compare whole file groups at different D77 settings, with enough output
+// Compare whole file groups at different thread counts, with enough output
 // to force spill. Sorting individual lines would conceal interleaving.
 #[test]
 fn parallel_groups_preserve_whole_large_files_at_one_and_eight_threads() {
@@ -1888,7 +1888,7 @@ fn quiet_and_closed_stdout_stop_parallel_work_before_open_stdin() {
             if let Some(reader) = reader {
                 reader.join().unwrap();
             }
-            // D94: a closed stdout ends grep as quietly as a quiet match.
+            // A closed stdout ends grep as quietly as a quiet match.
             assert_eq!(output.status.code(), Some(0), "{output:?}");
             assert!(output.stderr.is_empty(), "{output:?}");
             assert!(output.stdout.is_empty());
@@ -1900,8 +1900,8 @@ profile_cases! {
     quiet_before_error: 0 => ["-q", "red", "one.rs", "absent"];
 }
 
-// Review R1: trailing extended-mode comments must survive composition. rg
-// 15.2 rejects these too, so assert the restored M1 syntax directly.
+// Trailing extended-mode comments must survive composition. rg 15.2 rejects
+// these too, so assert the supported syntax directly.
 fn check_extended_comment(args: &[&str], expected: &[u8]) {
     let fixture = Fixture::new(if args.len() == 3 {
         "extended-comment-single"
@@ -1932,14 +1932,14 @@ profile_cases! {
     repeated_flags_do_not_leak: 1 => ["-e", "(?i)a", "-e", "b", "-"], stdin = b"B\n";
 }
 
-// Review R1: lowering resolves folding once; global -i must not refold an
+// Lowering resolves folding once; global -i must not refold an
 // argument whose inline flags explicitly disable it.
 profile_cases! {
     repeated_global_fold_keeps_inline_override: 0 => ["-i", "-e", "(?-i)red", "-e", "blue", "-"], stdin = b"RED\nBLUE\nred\n";
     repeated_global_fold_does_not_refold: 1 => ["-i", "-e", "(?-i)red", "-e", "blue", "-"], stdin = b"RED\n";
 }
 
-// M3 hidden selection uses the same policy/glob layer in content and names
+// Hidden selection uses the same policy/glob layer in content and names
 // mode.
 profile_cases! {
     hidden_lines: 0 => ["--hidden", "red", "."];
@@ -1956,7 +1956,7 @@ profile_cases! {
     hidden_value_refused: 2 => ["--hidden=yes", "red", "."];
 }
 
-// M3 names-only argv is its own profile; every positional is a path.
+// Names-only argv is its own profile; every positional is a path.
 profile_cases! {
     files_default: 0 => ["--files"];
     files_explicit_root: 0 => ["--files", "."];
@@ -2239,7 +2239,7 @@ fn files_never_waits_for_stdin_eof_even_when_implicitly_piped() {
     }
 }
 
-// M4: qualifiers are part of the executed matcher and necessary query.
+// Qualifiers are part of the executed matcher and necessary query.
 profile_cases! {
     m4_word_half_punctuation: 0 => ["-wo", "@red@", "-"], stdin = b"x@red@x\n@red@\n!@red@!\n";
     m4_word_half_rejects_word_neighbors: 1 => ["-w", "@red@", "-"], stdin = b"x@red@x\n";
@@ -2546,7 +2546,7 @@ fn m4_zero_limit_needs_no_index_even_for_directories_or_invalid_patterns() {
     }
 }
 
-// M4 review R1: binary count output is numeric, independently of -m.
+// Binary count output is numeric, independently of -m.
 profile_cases! {
     m4_binary_count_limited_fragment: 0 => ["-m1", "-c", "red", "-"], stdin = b"red\0x";
     m4_binary_count_limited_after_line: 0 => ["-m1", "-c", "red", "-"], stdin = b"red\nred\0x";
@@ -2559,7 +2559,7 @@ profile_cases! {
     m4_binary_match_count_limited_spans: 0 => ["-m1", "--count-matches", "red", "-"], stdin = b"red red\0x";
 }
 
-// M5: filenames, headings and NUL terminators compose with every output mode.
+// Filenames, headings and NUL terminators compose with every output mode.
 profile_cases! {
     m5_filename_force: 0 => @raw ["-H", "red", "one.rs"];
     m5_filename_suppress: 0 => @raw ["-I", "red", "one.rs", "one.rs"];
@@ -2583,7 +2583,7 @@ profile_cases! {
     m5_heading_reenabled: 0 => @raw ["--no-heading", "--heading", "-Hn", "red", "one.rs"];
 }
 
-// M5 context groups are compared byte for byte, without line sorting.
+// Context groups are compared byte for byte, without line sorting.
 profile_cases! {
     m5_after: 0 => @raw ["-nA1", "red", "one.rs"];
     m5_before: 0 => @raw ["-nB1", "red", "one.rs"];
@@ -2753,7 +2753,7 @@ fn m5_before_context_spill_failure_discards_only_its_file() {
         .arg("--index")
         .arg(fixture.base.join("index"))
         .args(["grep", "-B25000", "red", "big.txt", "small.txt"])
-        // D92: asserting that the first file fails before the next one starts
+        // Asserting that the first file fails before the next one starts
         // requires the sequential publication contract.
         .env("FERRET_SEARCH_THREADS", "1")
         .env("TMPDIR", fixture.base.join("missing-spill-dir"));
@@ -2861,7 +2861,7 @@ fn buffered_stdout_read_only_descriptor_is_silent() {
     );
 }
 
-// D94 in the names-only path, which publishes outside file groups.
+// A closed pipe ends names-only output quietly (D94).
 #[test]
 fn names_listing_ends_quietly_on_a_broken_pipe() {
     use std::io::Read;
@@ -2904,7 +2904,7 @@ fn buffered_stdout_broken_pipe_mid_group_and_late_full_disk() {
     assert!(prefix.starts_with(b"red line\n"));
     drop(pipe);
     let output = child.wait_with_output().unwrap();
-    // D94: rg ends silently with success when its reader goes away.
+    // Rg ends silently with success when its reader goes away.
     assert_eq!(
         (
             output.status.code(),
@@ -2973,7 +2973,7 @@ fn names_listing_fails_on_a_full_disk_mid_listing() {
     }
 }
 
-// M5: these comparisons attach each child to a real pty. The helper captures
+// These comparisons attach each child to a real pty. The helper captures
 // its terminal bytes (including the tty's LF-to-CRLF processing) unchanged.
 #[derive(Debug)]
 struct TerminalOutput {
@@ -3089,8 +3089,7 @@ fn m5_real_terminal_matrix() {
         &["--files"],
         &["-HnC1"],
         &["-vonC1"],
-        // Line 2 has no match, so rg's re-classified tail (D98 cluster 3;
-        // `-m1 -nA2 red one.rs` in RG_DIFFERS) does not reach this window.
+        // Line 2 has no match, so a reclassified tail cannot reach this window.
         &["-m1", "-A1"],
         &["-q"],
     ];
@@ -3201,7 +3200,7 @@ fn m5_discarded_history_does_not_force_a_small_context_window_to_spill() {
     assert!(output.stderr.is_empty());
 }
 
-// M6: unrestricted freshness is independent of hidden filtering and depth.
+// Unrestricted freshness is independent of hidden filtering and depth.
 profile_cases! {
     m6_u: 0 => ["-u", "red", "."];
     m6_uu: 0 => ["-uu", "red", "."];
@@ -3263,7 +3262,7 @@ fn m6_unrestricted_needs_no_index_and_preserves_override_order() {
     ] {
         fixture.compare(&args, None);
     }
-    // D112's default fallback respects ignore rules without an index.
+    // The default fallback respects ignore rules without an index (D112).
     fixture.compare(&["red", "."], None);
 }
 
@@ -3708,7 +3707,7 @@ fn m6_live_cap_does_not_limit_indexed_grep() {
         .unwrap();
     file.set_len(9 << 20).unwrap();
     assert!(fixture.ferret(&["index", "."], None).status.success());
-    // D113 removes the indexed cap; explicit D13 --live retains it.
+    // Unrestricted indexed search removes the cap; --live retains it (D113).
     for (flags, exit) in [(vec!["-a"], 0), (vec!["--live", "-a"], 1)] {
         let mut args = vec!["grep"];
         args.extend(flags);
@@ -3750,7 +3749,7 @@ fn m6_live_policy_faults_never_establish_zero_or_no_match() {
     fixture.live_oracle(&["--live", "-u", "red", "."], None);
 }
 
-// M6 audit: a NUL beyond the 8 KiB indexing probe is still inside rg's first
+// A NUL beyond the 8 KiB indexing probe is still inside rg's first
 // recursive read. Early -l/-q must not publish a match before detecting it.
 #[test]
 fn m6_unrestricted_binary_probe_covers_the_initial_scan_window() {
@@ -3791,7 +3790,7 @@ fn m6_unrestricted_binary_probe_covers_the_initial_scan_window() {
     assert!(own.stdout.is_empty() && own.stderr.is_empty());
 }
 
-// Live policy used to abort on the bad line instead of retaining usable rules.
+// Live policy must retain usable rules when one line is invalid.
 #[test]
 fn m6_live_bad_patterns_warn_and_preserve_valid_rules() {
     let fixture = Fixture::new("live-bad-patterns");
@@ -3816,7 +3815,7 @@ fn m6_live_bad_patterns_warn_and_preserve_valid_rules() {
     }
 }
 
-// D105: at T>1 `--live` and `-uu` walks are lent between workers. Each lent
+// At T>1 `--live` and `-uu` walks are lent between workers. Each lent
 // subtree carries its own policy stack, so nested roots (D34), per-directory
 // rules and excluded subtrees agree with one thread; a directory's policy
 // warning never splits another file's group.
@@ -4204,7 +4203,7 @@ fn indexed_grep_reports_a_nested_root_loop() {
     }
 }
 
-// M7: these are owned observations, including every multiline example in
+// These are owned observations, including every multiline example in
 // GREP.md. Raw assertions below also pin the examples independently of rg.
 differential! {
     m7_cross_line_positive: ["-Un", "red lantern\\nBLUE", "one.rs"];
@@ -4284,7 +4283,7 @@ fn m7_spec_examples_have_explicit_bytes_and_counts() {
             b"foo foo\nfoo\n",
             b"2\n",
         ),
-        // D98: -m counts line groups; line 1's group holds both matches.
+        // -m counts line groups; line 1's group holds both matches.
         (
             vec!["-Ucm2", "foo(?:\\nbar)?", "-"],
             b"foo foo\nfoo\n",
@@ -4365,9 +4364,8 @@ differential! {
 
 #[test]
 fn d98_inverted_limit_selects_lines_no_match_touches() {
-    // D98 cluster 2 (D80 A): -U -v selects the lines no match intersects and
-    // -m limits those; the line after the limit is context. The old engine
-    // re-counted positive spans in the gap.
+    // -U -v selects the lines no match intersects and -m limits those;
+    // the line after the limit is context, so it is not searched.
     let fixture = Fixture::new("d98-inverted-limit");
     let input = b"x\na\ny\na\nz\n";
     let output = fixture.compare_raw(&["-Uvn", "-m1", "-A1", "a", "-"], Some(input));
@@ -4385,7 +4383,7 @@ fn d98_inverted_limit_selects_lines_no_match_touches() {
 
 #[test]
 fn m7_r1_first_terminal_word_assertion_is_discovered_counted_and_rendered() {
-    // D98: the end of an unterminated last line is a match position like the
+    // The end of an unterminated last line is a match position like the
     // one before an LF, so `\b{end}` there selects and counts the line. Its
     // span is empty, so -o prints nothing for it (D79 D).
     let fixture = Fixture::new("m7-r1-terminal-word");
@@ -4424,7 +4422,7 @@ fn m7_r1_first_terminal_word_assertion_is_discovered_counted_and_rendered() {
 
 #[test]
 fn m7_r1_final_lf_position_draws_no_context_only_groups() {
-    // D98: \z after a final LF is on no line and never matches, so it draws
+    // \z after a final LF is on no line and never matches, so it draws
     // no before-context and no file group. rg prints each file's last line as
     // context, exit 1; RG_DIFFERS pins that for one file.
     let fixture = Fixture::new("m7-r1-context-groups");
@@ -4468,7 +4466,7 @@ fn m7_r1_empty_span_output_does_not_create_file_separators() {
 
 #[test]
 fn m7_r1_whole_cross_line_match_counts_once_under_the_limit() {
-    // D98 cluster 2 (D81 C): the match "a\n" is taken whole, assertion and
+    // The match "a\n" is taken whole, assertion and
     // all, and its group is line 1. Nothing is clipped to a zero count.
     let fixture = Fixture::new("m7-r1-whole-match-count");
     for flags in [
@@ -4536,7 +4534,7 @@ fn m7_r2_context_only_binary_results_discard_every_plain_decoration() {
 
 #[test]
 fn m7_r2_lines_after_the_limit_are_context() {
-    // D98 cluster 3: once -m is reached the following lines are context,
+    // Once -m is reached the following lines are context,
     // never searched or re-classified as matches, whatever the pattern finds
     // there. Under -o, a selected line whose only spans are empty prints
     // nothing but still anchors the context window.
@@ -4592,7 +4590,7 @@ fn m7_r2_lines_after_the_limit_are_context() {
     assert_eq!(output.stdout, b"1\n");
 }
 
-// M8: references are resolved from the original captures, before -o detaches
+// References are resolved from the original captures, before -o detaches
 // spans or colour sees the resulting bytes. These are owned binary probes.
 profile_cases! {
     m8_numbered: 0 => ["-r", "$2/$1/$0", "(red) (lantern)", "one.rs"];
@@ -4743,7 +4741,7 @@ fn m8_replacement_line_counts_preserve_original_context_boundaries() {
 fn m8_limited_replacement_captures_are_whole_matches() {
     let fixture = Fixture::new("m8-clipped-captures");
     let input = b"red red\nblue\ngap\nred\nblue\n";
-    // D98 cluster 2 (D81 C, D85 moot): the second match is taken whole
+    // The second match is taken whole
     // across the LF and line 2 joins the limited group; lines after it are
     // context and keep their bytes.
     for (only, expected) in [
@@ -4758,7 +4756,7 @@ fn m8_limited_replacement_captures_are_whole_matches() {
         assert_eq!(output.status.code(), Some(0));
         assert_eq!(output.stdout, expected, "{args:?}");
     }
-    // D79's existing per-line absolute-anchor choice also applies to capture
+    // The per-line absolute-anchor rule also applies to capture
     // replacement. rg carries empty \A presentation state across lines.
     for mode in ["-nr", "-nor"] {
         let input = b"red\nred\nred\n";
@@ -4811,7 +4809,7 @@ fn m8_spec_replacement_examples_are_discriminating() {
         (
             b"red\n".as_slice(),
             vec!["-or", "$wordX", "(?P<word>red)", "-"],
-            // D79 D: an empty expansion prints no record.
+            // An empty expansion prints no record.
             b"".as_slice(),
         ),
         (
@@ -4892,7 +4890,7 @@ fn m8_empty_replacement_groups_never_supply_headings_or_separators() {
         ]);
         fixture.compare_raw(&args, None);
     }
-    // M7's existing empty-heading artifact remains explicit: publishing an
+    // The empty-heading artifact remains explicit: publishing an
     // empty successful file is not licensed by search success alone.
     let args = [
         "-UnoC1",
@@ -4928,7 +4926,7 @@ fn m8_limited_trailing_context_never_repeats_a_cross_line_capture() {
         );
     }
     let input = b"red x\ngap\nred\nblue\nend\n";
-    // D98 cluster 3: lines after the limit are context, never searched, so
+    // Lines after the limit are context, never searched, so
     // the later red-LF-blue is neither expanded nor printed twice.
     let output = fixture.compare_raw(
         &["-Unm1", "-A4", "-r<$0>", "red(?:\nblue)?", "-"],
@@ -4949,7 +4947,7 @@ fn m8_r1_selected_inverted_lines_do_not_invent_terminal_captures() {
 #[test]
 fn m8_r1_context_after_the_limit_is_not_replaced() {
     let fixture = Fixture::new("m8-r1-terminal-tail");
-    // D98 cluster 3: line 2 is context after the limit, never searched.
+    // Line 2 is context after the limit, never searched.
     let actual = fixture.compare_raw(&["-Uonm1", "-A1", "-rX", r"a|\z", "-"], Some(b"a\nbc\n"));
     assert_eq!(actual.status.code(), Some(0));
     assert_eq!(actual.stdout, b"1:X\n2-bc\n");
@@ -4964,7 +4962,7 @@ fn m8_r1_replacement_crosses_m7_terminal_publication_matrix() {
         (vec!["-Uc", r"\z"], b"abc"),
         (vec!["-Uvn", r"\z"], b"abc"),
     ];
-    // M7 R1: first terminal discovery, advancement and count profiles.
+    // First terminal discovery, advancement and count profiles.
     for flags in [
         vec!["-Un"],
         vec!["-Uon"],
@@ -4984,7 +4982,7 @@ fn m8_r1_replacement_crosses_m7_terminal_publication_matrix() {
         cases.push((vec!["-Uco", pattern], b"abc"));
     }
     cases.push((vec!["-Uvn", r"\b{end}"], b"abc"));
-    // M7 R2: independent tail discovery, including final LF and earlier hits.
+    // Independent tail discovery, including final LF and earlier hits.
     for (pattern, bytes, after) in [
         (r"\b{end}", b"a\nbc".as_slice(), "-A1"),
         (r"a|\z", b"a\nbc", "-A1"),
@@ -5046,7 +5044,7 @@ fn m8_r1_replacement_crosses_m7_terminal_publication_matrix() {
         assert_eq!(output.status.code(), Some(0));
         assert_eq!(output.stdout, b"1\n", "{args:?}");
     }
-    // Empty groups retain M7's inter-file separators. D98: \z after a final
+    // Empty groups retain inter-file separators. \z after a final
     // LF never matches, so it draws no context-only group (rg draws one).
     fixture.write("terminal-a", b"one\n");
     fixture.write("terminal-b", b"abc\n");
@@ -5234,7 +5232,7 @@ fn m9_json_replacement_is_ignored_as_specified_provisionally() {
         );
         assert_eq!(actual.status.code(), Some(0));
         assert_eq!(oracle.status.code(), Some(0));
-        // D88: source bytes and spans remain literal; rg adds replacement
+        // Source bytes and spans remain literal; rg adds replacement
         // metadata.
         assert_json_stream(
             &actual,
@@ -5386,7 +5384,7 @@ fn m9_json_final_lf_and_empty_success_publish_independently() {
     let fixture = Fixture::new("m9-json-publication");
     fixture.write("context-a", b"a\nb\n");
     fixture.write("context-b", b"c\nd\n");
-    // D98: \z after a final LF never matches and draws no before-context, so
+    // \z after a final LF never matches and draws no before-context, so
     // neither file publishes a group; rg publishes two context-only groups.
     let output = fixture.compare_json(&["-UB1", r"\z", "context-a", "context-b"], None);
     assert_eq!(output.status.code(), Some(1));
@@ -5472,9 +5470,8 @@ fn m9_json_terminal_and_inverted_context_matrix() {
 
 #[test]
 fn m9_json_limited_submatches_are_whole_matches() {
-    // D98 cluster 2 (D81 C): the limited group takes its matches whole, so the
-    // event spans both lines and the second submatch crosses the LF. rg's
-    // stream reader panics here (D87, now moot).
+    // The limited group takes its matches whole, so the
+    // event spans both lines and the second submatch crosses the LF.
     let fixture = Fixture::new("m9-json-whole-matches");
     for (args, bytes, expected) in [
         (
@@ -5505,7 +5502,7 @@ fn m9_json_limited_submatches_are_whole_matches() {
 fn m9_json_context_after_the_limit_is_never_searched() {
     let fixture = Fixture::new("m9-json-limit-context");
     for (args, bytes, expected) in [
-        // D80 A: x is the one selected line; a is context after the limit,
+        // X is the one selected line; a is context after the limit,
         // so it is never searched and has no submatches (D98), although it
         // holds a match. rg gives it the submatch.
         (
@@ -5519,7 +5516,7 @@ fn m9_json_context_after_the_limit_is_never_searched() {
             b"abc\nabc\n",
             r#"[["begin","<stdin>"],["match","abc\n",1,0,[[0,0,""]]],["match","abc\n",2,4,[[0,0,""]]],["end",null,[2,2,1]],["summary",[2,2,1]]]"#,
         ),
-        // D98 cluster 3: the line after -m is context even though \z matches
+        // The line after -m is context even though \z matches
         // at its end.
         (
             vec!["-m1", "-A1", r"\z", "-"],
@@ -5586,7 +5583,7 @@ fn assert_json_stream(output: &Output, expected: &str, quiet: bool) {
 
 #[test]
 fn m9_r1_trailing_multiline_submatches_are_rechecked_within_source_lines() {
-    // D98 cluster 3: after the limited group the following lines are
+    // After the limited group the following lines are
     // context, in JSON and plain output alike, though a\nb matches again.
     let fixture = Fixture::new("m9-r1-cross-line-tail");
     let input = b"a\nb\na\nb\n";
@@ -5610,8 +5607,7 @@ fn m9_r1_trailing_multiline_submatches_are_rechecked_within_source_lines() {
 
 #[test]
 fn m9_r1_optional_cross_line_tail_keeps_only_complete_local_matches() {
-    // D98 cluster 3: line 3's "a" is after the limit, so it is context.
-    // rg's stream reader panics here (D87, now moot).
+    // Line 3's "a" is after the limit, so it is context.
     let fixture = Fixture::new("m9-r1-optional-tail");
     let output = fixture.compare_json(&["-Um1", "-A2", r"a(?:\nb)?", "-"], Some(b"a\nb\na\nb\n"));
     assert_eq!(output.status.code(), Some(0));
@@ -5704,7 +5700,7 @@ fn m9_r1_nul_line_selection_and_raw_prefix_are_explicit_binary_policy() {
 
 #[test]
 fn m9_r1_quiet_decision_has_independent_summary_expectations() {
-    // D98 cluster 2 (D91 A): a quiet summary reports what the events would
+    // A quiet summary reports what the events would
     // have: selected lines and their submatches, nothing after the limit.
     let fixture = Fixture::new("m9-r1-quiet-decision");
     for (args, input, status, expected) in [
@@ -5726,7 +5722,7 @@ fn m9_r1_quiet_decision_has_independent_summary_expectations() {
             0,
             r#"[["summary",[1,1,1]]]"#,
         ),
-        // D80 A: every line holds an LF match, so none is selected.
+        // Every line holds an LF match, so none is selected.
         (
             vec!["-q", "-Uvm1", r"a|\n", "-"],
             b"x\na\ny\na\nz\n",
@@ -5748,11 +5744,11 @@ fn m9_r1_quiet_decision_has_independent_summary_expectations() {
     }
 }
 
-// D98 regression inputs: each one printed something else before D98.
+// Regression inputs pin the expected multiline output.
 
 #[test]
 fn d98_only_never_prints_an_empty_record() {
-    // D98 cluster 1 (D79 D): \A matches once, at the start of the input, and
+    // \A matches once, at the start of the input, and
     // its span is empty; the search still succeeds.
     let fixture = Fixture::new("d98-only-empty");
     let output = fixture.compare_raw(&["-Uo", r"\A", "-"], Some(b"abc\nabc\n"));
@@ -5766,7 +5762,7 @@ fn d98_only_never_prints_an_empty_record() {
 
 #[test]
 fn d98_limit_takes_whole_groups() {
-    // D98 cluster 2 (D81 C): the second match starts on line 1 and is taken
+    // The second match starts on line 1 and is taken
     // whole, so line 1's group extends to line 2.
     let fixture = Fixture::new("d98-limit-group");
     let input = b"red red\nblue\n";
@@ -5778,8 +5774,7 @@ fn d98_limit_takes_whole_groups() {
     // The discriminating case: -m2 takes two line groups, and line 1's group
     // holds two of the three matches. GREP.md: with -U, -c counts matches when
     // the pattern can match LF, so -c equals --count-matches here (3), not the
-    // two selected lines; rg limits matches and prints 2. D101 is open on
-    // whether -c should count lines instead.
+    // two selected lines; rg limits matches and prints 2.
     let input = b"foo foo\nfoo\n";
     let output = fixture.compare_raw(&["-Ucm2", "foo(?:\\nbar)?", "-"], Some(input));
     assert_eq!(output.stdout, b"3\n");
@@ -5792,7 +5787,7 @@ fn d98_limit_takes_whole_groups() {
 
 #[test]
 fn d98_line_after_the_limit_is_context_though_it_matches() {
-    // D98 cluster 3: \z matches at the end of line 2 too, but -m1 has been
+    // \z matches at the end of line 2 too, but -m1 has been
     // reached, so line 2 is context, plain and JSON.
     let fixture = Fixture::new("d98-limit-context");
     let output = fixture.compare_raw(&["-nm1", "-A1", r"\z", "-"], Some(b"a\nbc"));
@@ -5816,9 +5811,8 @@ fn d98_line_after_the_limit_is_context_though_it_matches() {
 
 #[test]
 fn d98_final_lf_position_draws_no_context_after_the_limit() {
-    // Review finding 1: \z after the final LF is on no line and never
-    // matches (D98), so once -m1 is reached it adds no before-context. Before
-    // the fix this printed `1:a`, `--`, `3-c`, and JSON a context event.
+    // \z after the final LF is on no line and never
+    // matches (D98), so once -m1 is reached it adds no before-context.
     let fixture = Fixture::new("d98-final-lf-limit");
     let input = b"a\nb\nc\n";
     let output = fixture.compare_raw(&["-Unm1", "-B1", r"a|\z", "-"], Some(input));
@@ -5834,10 +5828,10 @@ fn d98_final_lf_position_draws_no_context_after_the_limit() {
 
 #[test]
 fn d98_inverted_lines_after_the_limit_are_never_searched() {
-    // Review finding 2: the whole input has no `\Aa` match, so under -U -v
+    // The whole input has no `\Aa` match, so under -U -v
     // both lines are unmatched; line 1 takes -m1 and line 2 is context after
-    // the limit. Searched on its own, `ay` would match `\Aa`; before the fix
-    // it was replaced (`Xy`), highlighted, and given a JSON submatch.
+    // the limit. Searched on its own, `ay` would match `\Aa`, but as context
+    // it must not be replaced, highlighted or given a JSON submatch.
     let fixture = Fixture::new("d98-inverted-tail");
     let input = b"x\nay\n";
     let output = fixture.compare_raw(&["-Uvm1", "-A1", "-rX", r"\Aa", "-"], Some(input));
@@ -5857,10 +5851,10 @@ fn d98_inverted_lines_after_the_limit_are_never_searched() {
 
 #[test]
 fn d98_line_mode_inverted_lines_after_the_limit_are_never_searched() {
-    // Review finding 3: under -v, line 1 takes -m1 and `ab` is context after
+    // Under -v, line 1 takes -m1 and `ab` is context after
     // the limit. It holds a match, but lines after the limit are never
     // searched (D98), so -o prints it whole, -r leaves it alone and colour and
-    // JSON give it no span. Before the fix -o printed `a`, -r `Xb`.
+    // JSON give it no span.
     let fixture = Fixture::new("d98-line-inverted-tail");
     let input = b"x\nab\n";
     for args in [
@@ -5955,7 +5949,7 @@ fn d98_json_match_records_always_carry_their_submatches() {
     );
 }
 
-// D106 B: catalog sizes place all sixteen files in one run. Enlarging its
+// Catalog sizes place all sixteen files in one run. Enlarging its
 // first file after indexing makes the real checked read slow without changing
 // those sizes. The pending tail must publish before that read finishes.
 #[test]
@@ -6034,7 +6028,7 @@ fn append_during_grep_reads_only_the_opening_size_prefix() {
     assert!(fs::read(&path).unwrap().ends_with(b"red appended\n"));
 }
 
-// D103: reading the complete file before noticing head's closed pipe was
+// Reading the complete file before noticing head's closed pipe was
 // proportional to its size. Inspect bytes read while stdout is blocked: this
 // measures work rather than relying on the machine's timing lock.
 #[test]
@@ -6107,7 +6101,7 @@ fn streaming_changed_file_reports_partial_output_without_retry() {
             .unwrap()
             .write_all_at(b"CHG", 0)
             .unwrap();
-        // D104 accepts appends and same-size writes; shrink the extent so
+        // Appends and same-size writes are accepted; shrink the extent so
         // the closing search check must reject this streamed attempt.
         fs::OpenOptions::new()
             .write(true)
@@ -6140,7 +6134,7 @@ fn streaming_changed_file_reports_partial_output_without_retry() {
     }
 }
 
-// D123: a directory no index covers is scanned as rg scans it, reading each
+// A directory no index covers is scanned as rg scans it, reading each
 // file once up to its opening size and printing what was read, with or
 // without -L. A `-uu` walk, which never consults the index, reads the same
 // way. A file that shrinks during its read is neither retried nor reported
@@ -6269,11 +6263,9 @@ fn parallel_files_flushes_names_before_the_next_operands_warning() {
     );
 }
 
-// Review R2-1: a walked file is opened beneath the directory it was listed
-// in, never through a symlink (GREP.md: recursive symlinks are skipped). A
-// listed regular file swapped for a symlink before its open was once read
-// through the link, printing the target's bytes under the walked name. It
-// now reads as changed: exit 2, nothing from the target. The first walked
+// A walked file must be opened beneath its listed directory, never through
+// a symlink. A listed file swapped for a symlink is reported as changed:
+// exit 2, with no target bytes. The first walked
 // file streams over 4 MiB into a paused stdout, so the swap lands between
 // the listing and the open. Covers the index's opaque fallback, `-uu` and
 // `--live` on one thread, and the parallel walk `-uu` and `--live` take on
@@ -6288,7 +6280,7 @@ fn walked_name_swapped_for_a_symlink_after_listing_is_not_followed() {
 }
 
 // A spilled parent replaced by a FIFO must be treated as changed. Opening it
-// without O_DIRECTORY|O_NONBLOCK used to hang after the first matching file.
+// O_DIRECTORY|O_NONBLOCK prevents the open from hanging on the FIFO.
 #[test]
 fn walked_parent_swapped_for_a_fifo_after_output_is_changed_not_a_hang() {
     use std::io::Read;
@@ -6659,7 +6651,7 @@ fn many_readers_under_a_low_descriptor_limit_match_one_worker() {
 
 // Queued indexed jobs retain their listed directory descriptors. Their budget
 // charge must live with the shared descriptor owner, not only with the DFS
-// level that produced each job (EMFILE used to drop matches under RLIMIT 64).
+// level that produced each job, so a low descriptor limit cannot drop matches.
 #[test]
 fn indexed_queued_directory_handles_remain_charged_until_the_last_job_drops() {
     let fixture = Fixture::new("indexed-queued-directory-handles");
@@ -6718,7 +6710,7 @@ fn indexed_queued_directory_handles_remain_charged_until_the_last_job_drops() {
     assert_eq!(sorted_lines(&limited.stdout).len(), 97);
 }
 
-// D102 + D103: the first spool can fail after the matching prefix streamed.
+// The first spool can fail after the matching prefix streamed.
 // Keep that prefix, finish JSON if begun, and publish both neighboring files.
 #[test]
 fn streaming_context_spill_fault_preserves_prefix_and_other_files() {
@@ -6797,7 +6789,7 @@ fn streaming_two_large_groups_and_many_small_groups_stall_without_interleaving()
         expected.push([path.as_bytes(), b":", &line].concat().repeat(count));
     }
     // Exercise the indexed feed, explicit-only completion feed, and both
-    // D105 walk modes with the same output and backpressure.
+    // live walk modes with the same output and backpressure.
     assert!(fixture.ferret(&["index", "."], None).status.success());
     for mode in [None, Some("explicit"), Some("-uu"), Some("--live")] {
         let mut command = fixture.command(OsStr::new(env!("CARGO_BIN_EXE_ferret")));
@@ -6833,7 +6825,7 @@ fn streaming_two_large_groups_and_many_small_groups_stall_without_interleaving()
     }
 }
 
-// D103: context and -m state must survive the transition in the middle of a
+// Context and -m state must survive the transition in the middle of a
 // rendered line, both for a worker file and for the direct stdin barrier.
 #[test]
 fn streaming_context_and_match_limit_preserve_record_boundaries() {
@@ -6908,7 +6900,7 @@ fn streaming_late_binary_sentinel_keeps_prefix_and_original_warning_label() {
         } else {
             b"large"
         };
-        // D138: the stream's long line is still pending when its read run
+        // The stream's long line is still pending when its read run
         // brings NUL. Files retain their old capture/streaming threshold.
         let printed = if stdin { &[][..] } else { prefix.as_slice() };
         let expected = [printed, label, b": binary file matches\n"].concat();
@@ -6925,13 +6917,10 @@ fn streaming_late_binary_sentinel_keeps_prefix_and_original_warning_label() {
     }
 }
 
-/// Hiddenness depends on the names below the operand, never on cwd. With
-/// cwd inside a hidden directory below an absolute operand, stripping cwd
-/// once erased that directory's name, so its files were listed; rg lists
-/// none. A cwd inside a visible directory is the control.
-///
-/// Review R2-2: the fix then hid that directory even when a positive glob
-/// whitelists it. rg matches the cwd directory's own (empty) relative path
+/// Hiddenness depends on names below the operand, never on cwd, so a hidden
+/// directory remains hidden when cwd is inside it. A visible cwd is the
+/// control. A positive glob can whitelist that directory: rg matches its empty
+/// relative path
 /// against the globs, so `*`, `**`, `**/*` and `/*` reveal it while `?*`
 /// and `*/**` do not. Crosses positive and negative globs with `-u` and
 /// `--hidden`.
@@ -7117,7 +7106,7 @@ fn globs_match_the_same_paths_as_rg_whatever_the_cwd() {
     assert_eq!(checked, 4 * 5 * 13 * 3);
 }
 
-// D138: streams discard only lines in the read run containing NUL. Use a
+// Streams discard only lines in the read run containing NUL. Use a
 // regular descriptor as stdin so both tools receive stable 64 KiB read runs.
 #[test]
 fn d138_stream_binary_modes_against_rg() {
@@ -7215,7 +7204,7 @@ fn d138_stream_binary_modes_against_rg() {
     }
 }
 
-// D138: a real pipe producer sleeps with stdin open. The first line must
+// A real pipe producer sleeps with stdin open. The first line must
 // leave both the stream capture and stdout buffering before it wakes.
 #[test]
 fn d138_stream_first_line_arrives_while_producer_sleeps() {

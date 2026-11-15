@@ -259,7 +259,7 @@ fn fast_names_each_unreadable_document_and_what_opening_it_says_now() {
         row("two.txt").contains("opening it now fails: Permission denied"),
         "{text}"
     );
-    // D142: carry the same content hashes through a real full pass. Search
+    // Carry the same content hashes through a real full pass. Search
     // can verify uncovered documents too, so also require the marker to go.
     let output = fixture.run(&["index"]);
     assert!(
@@ -504,7 +504,7 @@ fn full_policy_reads_grep_inputs_behind_a_symlinked_git() {
     );
 }
 
-// D142: rebuilding must use the existing catalog, preserving roots/settings
+// Rebuilding must use the existing catalog, preserving roots/settings
 // and deriving all postings again, both locally and through its writer owner.
 #[test]
 fn rebuild_preserves_searches_and_covers_unreadables_locally_and_in_the_daemon() {

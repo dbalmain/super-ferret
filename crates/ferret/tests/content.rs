@@ -3,11 +3,9 @@
 //! brute-force oracle that reads every file and evaluates the expression per
 //! path.
 //!
-//! The oracle's tokenizer is this file's own, written from docs/S2.md §
-//! Tokenizer for the ASCII alphabet the corpus is generated in: `ferret`
-//! has no `ferret-text` edge, and a second implementation keeps the oracle
-//! independent of the code it checks. Its phrase matcher is written from §
-//! What `text:ARG` means, without `TextMatcher`.
+//! The oracle uses its own ASCII tokenizer and phrase matcher: `ferret` has
+//! no `ferret-text` edge, and a second implementation keeps the oracle
+//! independent of the code it checks. See docs/DESIGN.md for `text:` semantics.
 #![allow(clippy::unwrap_used)] // A fixture failure should stop the test.
 
 use std::collections::BTreeSet;
@@ -143,7 +141,7 @@ fn tok(raw: &str) -> Tok {
     }
 }
 
-/// S2 § Tokenizer, ASCII only: runs of alphanumerics and `_`; parts split
+/// ASCII tokenizer: runs of alphanumerics and `_`; parts split
 /// at `_`, lower → upper, `UPPER` → `Upper`-lower and letter ↔ digit.
 fn runs(text: &[u8]) -> Vec<Run> {
     let text = String::from_utf8_lossy(text);
@@ -392,7 +390,8 @@ impl Q {
                 out.push(format!("{}{prefix}{arg}", if *case { "case:" } else { "" }))
             }
             Q::Word(word) => {
-                // D71 reserves lowercase operator words too; escape name atoms.
+                // Escape lowercase operator words when they are name atoms
+                // (D71).
                 if matches!(word.as_str(), "and" | "or" | "not") {
                     out.push(format!("name:{word}"));
                 } else {
@@ -832,7 +831,7 @@ fn an_already_cancelled_content_query_reads_no_postings() {
 /// The first result callback can change the directory before the next read.
 /// On one verification thread the next read follows the callback; with
 /// more, it may already have been read ahead (D76 C), so this pins one.
-/// D135 C: a held directory still serves its next file under the old path,
+/// A held directory still serves its next file under the old path,
 /// even when a replacement symlink points at different bytes.
 #[test]
 fn a_result_callback_cannot_redirect_later_directory_reads() {
@@ -1052,7 +1051,7 @@ fn oversized_current_replacements_are_unverifiable_in_both_polarities() {
     }
 }
 
-/// Every row of S3's refusal table, with bounds from the real dictionary
+/// Every refusal case, with bounds from the real dictionary
 /// planner and actual certainty counts from the real cursors.
 #[test]
 fn grep_refusal_table_and_scan_override() {
@@ -1103,7 +1102,7 @@ fn grep_refusal_table_and_scan_override() {
 
 #[test]
 fn grep_case_defaults_verify_folded_candidates() {
-    // D67 A2: folded trigram keys must not decide the regex's case semantics.
+    // Folded trigram keys must not decide the regex's case semantics.
     let tree = Tree::new();
     let lower = tree.write("lower.txt", b"foo\n");
     let upper = tree.write("upper.txt", b"Foo\n");
@@ -1135,7 +1134,7 @@ fn grep_case_defaults_verify_folded_candidates() {
 
 #[test]
 fn operator_cases_content_alias_and_phrases_reach_real_documents() {
-    // D71: these spellings used to silently become name words or wrong phrases.
+    // Reject these spellings instead of interpreting them as names or phrases.
     let tree = Tree::new();
     let foo = tree.write("foo.txt", b"foo\n");
     let bar = tree.write("bar.txt", b"bar\n");
@@ -1440,10 +1439,10 @@ fn mixed_queries_and_bounds_equal_the_oracle() {
     }
 }
 
-/// T1 (DECISIONS.md D65 update — token policy) through the real pipeline:
+/// Blob token policy through the real pipeline (D65):
 /// base64-like runs leave the term index, a blob `text:` argument is
 /// answered through trigrams and verification, and a word occurring only
-/// inside a blob is found by `grep:` but no longer by `text:`. The blobs are
+/// inside a blob is found by `grep:` but not by `text:`. The blobs are
 /// synthetic: seeded random bytes, base64-encoded.
 #[test]
 fn t1_blobs_route_through_trigrams_and_words_inside_them_are_lost() {
@@ -1479,9 +1478,8 @@ fn t1_blobs_route_through_trigrams_and_words_inside_them_are_lost() {
     };
     check(&engine);
 
-    // An index recording the term version every index had before T1 is
-    // discarded on open and rebuilt by the next follow, never read as if
-    // its terms left blobs out.
+    // An index recording the old term version is discarded and rebuilt by
+    // the next follow, so its terms are never read as if they omit blobs.
     drop(engine);
     let dir = tree.index().join(ferret::engine::CONTENT_DIR);
     let mut manifest = ferret_index::Manifest::read(&dir).unwrap().unwrap();
@@ -1596,7 +1594,7 @@ fn mixed_tree(tree: &Tree) -> Engine {
     engine
 }
 
-/// D76 C: over files that do not change during the query, output is
+/// Over files that do not change during the query, output is
 /// byte-identical at any verification thread count, including where a limit
 /// stops it, and where reads fail. The scheduler picks the completion order
 /// here; `ferret-query`'s `tests/verify.rs` forces the orders that matter.

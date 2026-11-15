@@ -1,4 +1,4 @@
-//! D112 B compatibility targets for grep operands outside every index.
+//! Compatibility targets for grep operands outside every index (D112).
 
 #[path = "support/grep_uncovered.rs"]
 mod fixture;
@@ -491,12 +491,10 @@ fn unreadable_policy_inputs_are_skipped_silently() {
 }
 
 // A walked directory's rules load at its first entry, from the walk's listing
-// (D132). Loading them must still look as it did when they loaded on entering
-// the directory: a fault names the directory, not the entry that found it,
+// (D132). A fault names the directory, not the entry that found it,
 // and a bad pattern warns once even when no entry of the directory is
 // selected (here `-g` and hidden selection skip all of them before policy),
-// and once on several workers. A directory that cannot be listed is the one
-// change, and it now agrees with rg.
+// and once on several workers. Unlistable directories follow rg.
 #[test]
 fn a_directory_s_rules_fault_and_warn_as_the_directory() {
     let f = Fixture::new("lazy-rules");
@@ -834,7 +832,7 @@ fn running_as_root() -> bool {
     root
 }
 
-// D115 B: `core.excludesFile` chooses the global excludes file as rg 15.2
+// `core.excludesFile` chooses the global excludes file as rg 15.2
 // does. Each case rewrites the three config sources and compares.
 #[test]
 fn core_excludes_file_is_read_as_rg_reads_it() {
@@ -1050,7 +1048,7 @@ fn core_excludes_file_is_read_as_rg_reads_it() {
     assert!(ferret.stderr.is_empty(), "{ferret:?}");
 }
 
-// D128: without `--rg`, an uncovered operand is walked as if it were an index
+// Without `--rg`, an uncovered operand is walked as if it were an index
 // root, so the files selected must not change when it is indexed. (Binary
 // detection may: an uncovered read probes 64 KiB for a NUL as rg does, the
 // crawl sniffs 8 KiB.) Each named path

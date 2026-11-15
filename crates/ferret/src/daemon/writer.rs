@@ -225,7 +225,7 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
 fn release_freed_memory() {
     // On geekom's /nix/store (5.4M entries, past the watch cap) the
     // idle daemon held 715 MB anonymous without this and 637 MB with it,
-    // flat for 20 minutes after the startup rewalk (2026-10-23).
+    // flat for 20 minutes after the startup rewalk (2026-10-23; D11).
     // SAFETY: malloc_trim takes no pointers and locks each arena itself; it
     // only returns whole free pages to the kernel.
     #[cfg(all(target_os = "linux", target_env = "gnu"))]

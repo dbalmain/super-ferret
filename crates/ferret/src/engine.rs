@@ -2,8 +2,8 @@
 //! writer. Output and live-tree actions run outside the publication locks.
 //!
 //! A writer engine may also own the content index: [`Engine::attach_content`]
-//! opens it under the catalog's
-//! writer lock, and a [`QuerySession`] then pins the index view published
+//! opens it under the catalog's writer lock, and a [`QuerySession`] pins the
+//! index view published
 //! with its catalog view. A query-only engine opens that index read-only
 //! through [`Engine::open_with_content`], pinning content before the catalog:
 //! no writer lock, and nothing is repaired or removed.

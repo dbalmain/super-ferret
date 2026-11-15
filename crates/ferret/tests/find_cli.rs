@@ -76,7 +76,7 @@ fn process_stdout_is_interleaved_with_flushed_find_output() {
 
 #[test]
 fn a_child_runs_after_every_earlier_record_even_past_the_stdout_buffer() {
-    // Regression guard for the 64 KiB stdout buffer (m3b): output is flushed
+    // Regression guard for the 64 KiB stdout buffer: output is flushed
     // before its child, even when other workers interleave whole records and
     // the walk's output far exceeds the buffer.
     let tree = CommandTree::new("alternate");
@@ -594,7 +594,7 @@ fn leap_second_zones_fail_explicitly_instead_of_printing_uncorrected_times() {
                 "{output:?}"
             );
         }
-        // D139: zone-independent epoch output still needs no zone file.
+        // Zone-independent epoch output still needs no zone file.
         let output = tree
             .command(&["-I", "d/clock", "-printf", "%T@"])
             .env("TZ", tz)
@@ -997,7 +997,7 @@ fn delete_uses_the_observed_parent_after_an_ancestor_is_replaced() {
 
 #[test]
 fn physical_descent_refuses_a_start_replaced_by_a_symlink() {
-    // #2: depth zero formerly permitted following, regardless of -P.
+    // Physical descent must not follow a start replaced by a symlink.
     for oracle in [true, false] {
         let tree = SafetyTree::new(&format!("physical-{oracle}"));
         fs::create_dir(tree.0.join("tree")).unwrap();
@@ -1072,7 +1072,7 @@ fn catalog_delete_retains_the_parent_for_explicit_directory_starts() {
 
 #[test]
 fn failed_child_capture_is_an_output_error_and_reaps_the_child() {
-    // #3: spill creation used to masquerade as ENOENT launching head, exit 0.
+    // A spill creation failure is an output error, not a child launch error.
     let tree = SafetyTree::new("capture-error");
     let output = tree
         .command(false)
@@ -1104,14 +1104,13 @@ fn failed_child_capture_is_an_output_error_and_reaps_the_child() {
 
 #[test]
 fn catalog_resolution_stops_at_an_opaque_boundary_for_dotdot() {
-    // #5: the catalog-mode path resolver used to collapse `..` lexically
-    // even after crossing an ignored (opaque) directory, so it could walk
-    // back out through a symlink the catalog never indexed and land on the
-    // wrong inode. `tree/ignored/link` is a symlink into `outside/sub/deep`,
-    // kept out of the index by `.ferretignore`; `../../visible` must
-    // resolve against the symlink's real target (two levels up is
-    // `outside`), not against the lexical `tree/ignored` prefix (two levels
-    // up from which is the tree root).
+    // The catalog resolver must not collapse `..` lexically after crossing
+    // an opaque directory: a symlink may lead to a different inode.
+    // `tree/ignored/link` is a symlink into `outside/sub/deep`, kept out of
+    // the index by `.ferretignore`; `../../visible` must resolve against
+    // the symlink's real target (two levels up is `outside`), not against
+    // the lexical `tree/ignored` prefix (two levels up from which is the
+    // tree root).
     let tree = SafetyTree::new("opaque-dotdot");
     fs::create_dir_all(tree.0.join("tree/ignored")).unwrap();
     fs::create_dir_all(tree.0.join("outside/sub/deep")).unwrap();
@@ -1230,13 +1229,11 @@ fn live_descent_does_not_hold_one_fd_per_ancestor() {
 
 #[test]
 fn reference_observation_and_output_truncation_run_in_expression_order() {
-    // #6: `-fprint`/`-fprintf` used to open (and truncate) their target at
-    // parse time, unconditionally before any `-newer`-style reference test
-    // observed its mtime - regardless of which came first in the
-    // expression. `reference` and `-fprint reference` name the same file;
-    // whether `-newer reference`'s observation sees its original mtime
-    // (1000s) or the fresh mtime truncation gives it depends only on
-    // expression order now.
+    // `-fprint`/`-fprintf` open their target in expression order, so an
+    // earlier reference test sees its mtime before truncation. `reference` and
+    // `-fprint reference` name the same file; whether `-newer reference`'s
+    // observation sees its original mtime (1000s) or the fresh mtime
+    // truncation gives it depends only on expression order.
     // `reference` starts far in the past; `candidate` is a few seconds
     // old - newer than the original `reference`, but older than "now",
     // which is what `reference` becomes the instant `-fprint` truncates

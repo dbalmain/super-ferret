@@ -1,7 +1,6 @@
 // Cases where ferret deliberately differs from pinned rg 15.2.0, included by
 // tests/grep.rs. Each row pins ferret's output; both of rg's readers must
-// still differ from it. Grouped by reason, which names the D98 cluster in
-// docs/DECISIONS.md or the rg-issues row.
+// still differ from it. Rows are grouped by the reason for each difference.
 
 const D79: &str = "D79 D: -o never prints an empty record (GNU); rg prints one per empty match";
 const EOF: &str = "D100 (open, as built): the end of an unterminated last line is a match position, as before an LF";

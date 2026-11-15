@@ -65,7 +65,7 @@ impl Raw {
         let fd = lock.as_raw_fd();
         // std offers no safe way to write to descriptor 1 without a
         // second descriptor or its line writer, which cost 9% (0.961 s against
-        // 0.880 s) on indexed `grep -F -a the` at 32 threads.
+        // 0.880 s) on indexed `grep -F -a the` at 32 threads (D11).
         // SAFETY: std never closes descriptor 1, and `ManuallyDrop` keeps
         // this `File` from closing it either, so it is borrowed, not owned.
         #[allow(unsafe_code)]

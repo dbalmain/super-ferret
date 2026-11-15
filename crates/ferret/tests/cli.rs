@@ -173,7 +173,7 @@ fn stderr(output: &Output) -> String {
 }
 
 #[test]
-// D34: roots are independent. Removing the outer root leaves the inner one
+// Roots are independent. Removing the outer root leaves the inner one
 // indexed, and the outer root's own files go.
 fn index_find_remove_find() {
     let env = Env::new("lifecycle");
@@ -224,7 +224,7 @@ fn bare_index_refreshes_every_root_and_a_relative_root_is_made_absolute() {
     assert_eq!(paths(&env.run(&[os("search"), os("two")])), [two]);
 }
 
-/// D77 C: the run that creates an index stores the physical cores in its
+/// The run that creates an index stores the physical cores in its
 /// settings file. Later runs leave the file alone, a hand edit included,
 /// and do not write one into an index that lacks it.
 #[test]
@@ -256,9 +256,8 @@ fn creating_an_index_writes_its_settings_once() {
 }
 
 #[test]
-// `index ../x` stored the canonical path while `roots remove ../x` kept the
-// `..` and was refused. Both now spell a root the same way, and a root whose
-// directory is gone is removed by the same spelling, resolved by name.
+// Index and removal resolve the same root spelling, even when its directory
+// has disappeared, so removal by the original name still works.
 fn a_root_is_removed_by_the_spelling_that_added_it() {
     let env = Env::new("dotdot");
     env.write("a/one.txt", b"1\n");
@@ -437,7 +436,7 @@ fn patch_catalog(env: &Env, at: usize, value: u32) {
 }
 
 #[test]
-// D36 B: stats once sized a counter array by `next_doc`, so a catalog with a
+// Stats once sized a counter array by `next_doc`, so a catalog with a
 // long history needed memory for every document ever assigned, and indexed
 // it by an inode's unchecked DocId, which panicked on a corrupt one.
 fn stats_counts_documents_sparsely_and_survives_a_corrupt_reference() {
@@ -611,7 +610,7 @@ fn json_round_trips_a_path_that_is_not_utf8() {
 }
 
 #[test]
-// D26: a denied directory is opaque and retires old children; trustworthy
+// A denied directory is opaque and retires old children; trustworthy
 // siblings still publish.
 fn an_unreadable_directory_publishes_its_row_and_other_changes() {
     let env = Env::new("coverage");
@@ -633,7 +632,7 @@ fn an_unreadable_directory_publishes_its_row_and_other_changes() {
 }
 
 #[test]
-// D119: one new root whose rules are unknown (its `.ferretignore` loops) no
+// One new root whose rules are unknown (its `.ferretignore` loops) no
 // longer blocks a disjoint healthy root. The healthy root publishes, the run
 // exits 4, stderr names the failed root and its fault, and the failed root is
 // neither configured nor searchable until a later `ferret index` adds it.
@@ -699,7 +698,7 @@ fn a_faulted_new_root_is_not_added_and_the_healthy_one_publishes() {
 }
 
 #[test]
-// D119 leaves an all-failed run as it was: nothing published, exit 3.
+// An all-failed run publishes nothing and exits 3 (D119).
 fn a_first_index_whose_only_root_faults_publishes_nothing() {
     let env = Env::new("partial-all-failed");
     env.seed_ignore_file();
@@ -717,9 +716,8 @@ fn a_first_index_whose_only_root_faults_publishes_nothing() {
 }
 
 #[test]
-// D26 A′: an ignore file that exists but cannot be read leaves the rules
-// unknown. It once fell back to the defaults and published, so a user's
-// exclusion (here `private/`) silently lapsed.
+// An unreadable ignore file leaves rules unknown, so the run must not
+// publish a catalog that could omit a user's exclusion.
 fn an_unreadable_ignore_file_publishes_nothing_and_fails() {
     let env = Env::new("ignore-unreadable");
     env.write("ok.txt", b"ok\n");
@@ -791,10 +789,9 @@ fn a_dangling_ignore_symlink_publishes_nothing_and_fails() {
 }
 
 #[test]
-// A FIFO at the ignore file's path, or a symlink to one, once blocked the run
-// forever opening it: setup warned that it is not a file, then a plain read
-// waited for a writer. It is not a regular file, so the rules are unknown
-// (D26 A′): the run fails at once and publishes nothing.
+// A FIFO at the ignore path, or a symlink to one, is not a regular file.
+// Its rules are unknown, so the run fails promptly and publishes nothing
+// rather than waiting for a writer (D26).
 fn a_fifo_ignore_file_fails_promptly_and_publishes_nothing() {
     for linked in [false, true] {
         let env = Env::new(if linked {
@@ -1748,7 +1745,7 @@ fn catalog_find_refuses_unresolved_starts_and_config_can_select_live_mode() {
     fs::write(env.base.join("home/config/ferret/config"), b"invalid\n").unwrap();
     assert_eq!(code(&run(&["find", "."])), 1);
     assert_eq!(code(&run(&["find", "-I", "."])), 0);
-    // A FIFO there once blocked find forever opening it; it is an error now.
+    // A FIFO configuration is an error and must not block find.
     fs::remove_file(env.base.join("home/config/ferret/config")).unwrap();
     let made = Command::new("mkfifo")
         .arg(env.base.join("home/config/ferret/config"))
@@ -1766,7 +1763,7 @@ fn catalog_find_refuses_unresolved_starts_and_config_can_select_live_mode() {
 
 #[test]
 fn catalog_find_crosses_nested_index_roots_and_honours_the_inner_policy() {
-    // D34 boundaries have a root record, but no child name in the outer crawl.
+    // Nested roots have a root record but no child name in the outer crawl.
     let env = Env::new("catalog-inner-root");
     env.seed_ignore_file();
     env.write("outer", b"visible");
@@ -2302,7 +2299,7 @@ fn catalog_find_candidate_guards_preserve_earlier_effects_and_followed_directory
 
 #[test]
 fn search_checks_every_section_and_find_checks_what_it_reads() {
-    // D46's common engine warms and checks every section, including fields
+    // The common engine warms and checks every section, including fields
     // a name-only query will not use. Corruption fails before any output.
     let env = Env::new("lazy-checksum-query");
     env.write("checked.txt", b"content\n");
@@ -2640,7 +2637,7 @@ fn grep_search_reaches_verified_rows_from_argv() {
         );
     }
     assert_eq!(code(&env.run(&[os("index"), env.tree().as_os_str()])), 0);
-    // D67 A2: the mixed-case hit requires the pattern's explicit (?i).
+    // The mixed-case hit requires the pattern's explicit (?i).
     let sensitive = env.run(&[os("search"), os("grep:^needle[0-9]+$")]);
     assert_eq!(code(&sensitive), 1, "{}", stderr(&sensitive));
     let found = env.run(&[os("search"), os("grep:(?i)^needle[0-9]+$"), os("--json")]);
@@ -2658,7 +2655,7 @@ fn grep_search_reaches_verified_rows_from_argv() {
     );
 }
 
-/// D76 C: over files that do not change during the query, `ferret search`
+/// Over files that do not change during the query, `ferret search`
 /// prints the same stdout and stderr, exits the same, and logs the same
 /// counts whatever `FERRET_SEARCH_THREADS` says, including with a limit, a
 /// refusal, and files that vanished, changed or became unreadable after
@@ -2717,7 +2714,7 @@ fn search_output_is_the_same_at_any_verify_thread_count() {
     fs::set_permissions(&private, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
-/// D117 B: an in-process answer from a catalog published more than a minute
+/// An in-process answer from a catalog published more than a minute
 /// ago says so on stderr, once, and keeps its exit status.
 #[test]
 fn an_answer_from_an_old_index_says_so() {
@@ -2768,7 +2765,7 @@ fn an_answer_from_an_old_index_says_so() {
 }
 
 #[test]
-// D119 through a publication that is visible but undurable: the manifest is
+// For a visible but undurable publication, the manifest is
 // renamed into place and the step after it fails (the catalog's debug
 // `ManifestRename` seam). The withdrawn root still makes the run partial, exit
 // 4 with its retry line, beside the durability warning. A complete run that

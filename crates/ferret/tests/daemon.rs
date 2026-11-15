@@ -590,8 +590,8 @@ fn cold_first_use_answers_locally_while_one_daemon_loads() {
 #[test]
 #[cfg(debug_assertions)]
 fn writer_loading_timeout_never_takes_direct_ownership_and_retry_routes_to_owner() {
-    // A loading timeout used to fall through to a local writer and report
-    // success before the daemon acquired its catalog lock.
+    // A loading timeout must not report success through a local writer before
+    // the daemon acquires its catalog lock.
     let tree = Tree::new();
     let pid = tree.start(&[
         ("FERRET_DAEMON_LOAD_DELAY_MS", "3000"),
@@ -825,7 +825,7 @@ fn unchanged_queries_do_not_reopen_and_real_index_publication_is_adopted() {
 }
 
 #[test]
-// D119 through the daemon's explicit-index path: the routed command surfaces
+// The daemon's explicit-index path surfaces
 // the partial status, the failed root and its fault exactly as a local run.
 fn routed_index_publishes_healthy_roots_and_names_the_failed_one() {
     let tree = Tree::new();
@@ -878,7 +878,7 @@ fn routed_index_publishes_healthy_roots_and_names_the_failed_one() {
 }
 
 #[test]
-// D119 through the daemon when the publication is visible but undurable (the
+// For a visible but undurable daemon publication (the
 // catalog's debug `ManifestRename` seam, armed in the daemon after it loaded
 // the existing index). The withdrawn root keeps the run partial, and the
 // query-log line the daemon sends back carries the report, failed root and
@@ -1582,7 +1582,7 @@ fn failed_manifest_read_keeps_the_daemons_last_checked_view() {
     tree.connect();
     let current = tree.base.join("index/current");
     let original = fs::read(&current).unwrap();
-    // M5a owns publication; a failed manifest read must not invalidate an
+    // A failed manifest read must not invalidate an
     // already checked query pin. Recovery may retain this view until
     // successful.
     fs::write(&current, b"not a current header").unwrap();
@@ -1601,8 +1601,8 @@ fn a_rebuilt_catalog_incarnation_is_confirmed_and_adopted() {
     let tree = Tree::new();
     assert!(tree.run(&["search", "main"]).status.success());
     let (_, old) = tree.connect();
-    // M5a retains the writer lock: rebuilding the catalog now requires an
-    // explicit drain/restart, rather than an unrelated second writer.
+    // The daemon retains the writer lock: rebuilding the catalog requires an
+    // explicit drain and restart.
     let socket = tree.socket();
     let (mut control, _) = tree.connect();
     control
@@ -1702,7 +1702,7 @@ fn exited(tree: &Tree, pid: u32) -> bool {
 
 #[test]
 fn battery_paused_startup_idle_exits_without_a_writer_command() {
-    // A paused startup backstop used to leave writer_running latched forever.
+    // A paused startup backstop must not leave writer_running latched.
     let tree = Tree::new();
     let pid = start_on_battery(&tree, &[("FERRET_DAEMON_IDLE_MS", "500")]);
     let socket = tree.socket();
@@ -1790,7 +1790,7 @@ fn loading_blocks_expired_idle_deadline_without_spinning() {
 
 #[test]
 fn drain_closes_a_separate_idle_connection_and_finishes_active_query() {
-    // A handler blocked on its empty request channel used to miss drain.
+    // A handler blocked on its empty request channel must observe drain.
     let tree = Tree::new();
     let pid = tree.start(&[]);
     let socket = tree.socket();
@@ -1826,7 +1826,7 @@ fn drain_closes_a_separate_idle_connection_and_finishes_active_query() {
 #[test]
 fn a_writer_that_meets_a_draining_owner_waits_and_then_indexes_in_process() {
     // A drained owner closes new connections before hello; writer commands
-    // used to fail with exit 3 instead of waiting for it to go (D110).
+    // must wait for it to exit instead of failing with exit 3 (D110).
     let tree = Tree::new();
     let pid = tree.start(&[]);
     let socket = tree.socket();
@@ -1965,8 +1965,8 @@ fn a_writer_times_out_on_an_owner_that_closes_and_never_leaves() {
 
 #[test]
 fn oversized_read_only_requests_answer_locally_without_reaching_or_starting_a_daemon() {
-    // A request the protocol rejects, past its argv element or line limit,
-    // used to become a transport failure on a ready daemon's connection.
+    // An oversized request is answered locally without failing a ready daemon
+    // connection.
     let tree = Tree::new();
     let search: Vec<&str> = std::iter::once("search")
         .chain(std::iter::repeat_n("main", 16_385))
@@ -1996,8 +1996,8 @@ fn oversized_read_only_requests_answer_locally_without_reaching_or_starting_a_da
 
 #[test]
 fn draining_writer_waits_for_a_message_past_expired_background_deadlines() {
-    // Drain forbids background work, so the writer used to spin on a zero
-    // timeout once a poll deadline expired while a query kept drain open.
+    // Drain forbids background work; expired deadlines must not cause a spin
+    // while a query keeps drain open.
     let tree = Tree::new();
     let pid = tree.start(&[("FERRET_POLL_MS", "50")]);
     let socket = tree.socket();
@@ -2060,10 +2060,8 @@ fn draining_writer_waits_for_a_message_past_expired_background_deadlines() {
 #[test]
 #[cfg(debug_assertions)]
 fn a_reader_exit_with_a_queued_bad_line_never_strands_its_handler() {
-    // The drain registry holds a clone of each handler's request sender, so a
-    // reader exit no longer disconnects the channel. When the exit wake met a
-    // full channel, the handler answered the queued line and blocked forever,
-    // holding its client count and so the daemon's idle exit.
+    // The drain registry holds a handler's request sender, so reader exit
+    // must wake even a full channel and release the client count for idle exit.
     let tree = Tree::new();
     let pid = tree.start(&[
         ("FERRET_DAEMON_IDLE_MS", "300"),
@@ -2179,7 +2177,7 @@ fn grep_argv_through_socket_returns_verified_rows_and_offsets() {
     }
     assert!(tree.local(&["index", "src"]).status.success());
     tree.start(&[]);
-    // D67 A2 must survive argv forwarding through the daemon protocol.
+    // Case-sensitive regex defaults must survive daemon argv forwarding (D67).
     let sensitive = tree.run(&["search", "grep:^needle[0-9]+$"]);
     assert_eq!(sensitive.status.code(), Some(1));
     let got = tree.run(&["search", "--json", "grep:(?i)^needle[0-9]+$"]);
@@ -2198,7 +2196,7 @@ fn grep_argv_through_socket_returns_verified_rows_and_offsets() {
     assert!(scanned.status.success());
 }
 
-// D111: both hosts must render the same resolved plan. JSON includes measured
+// Both hosts must render the same resolved plan. JSON includes measured
 // durations, so only those volatile values are removed before byte comparison.
 fn without_grep_durations(bytes: &[u8]) -> Vec<u8> {
     let mut text = String::from_utf8(bytes.to_vec()).unwrap();
@@ -3057,8 +3055,8 @@ fn find_and_grep_refuse_the_same_incompatible_owner_hellos() {
     fs::remove_file(socket).unwrap();
 }
 
-// A socket caller used to size verifier/capture pools before any server grant,
-// so a typo could abort every connection and the resident writer.
+// Bound verifier and capture pools before allocation so a bad thread count
+// cannot abort other connections or the resident writer.
 #[test]
 fn daemon_grep_bounds_client_threads_before_allocating_and_survives_bad_counts() {
     let tree = Tree::new();
@@ -3224,7 +3222,7 @@ fn only_directory_only_grep_requests_reach_the_daemon() {
             "{case:?} connected to the daemon: {output:?}"
         );
     }
-    // D112: an uncovered operand keeps the whole mixed request local.
+    // An uncovered operand keeps the whole mixed request local.
     fs::create_dir(tree.base.join("uncovered")).unwrap();
     fs::write(tree.base.join("uncovered/file"), b"red live\n").unwrap();
     for case in [
@@ -3308,7 +3306,7 @@ fn grep_with_descriptor(tree: &Tree, args: &[&str], local: bool) -> Output {
     command.output().unwrap()
 }
 
-// D113: these names have no content document, but their catalogued sizes
+// These names have no content document, but their catalogued sizes
 // require a checked live read beside the postings, in both hosts.
 #[test]
 fn indexed_grep_reads_over_cap_text_locally_and_through_the_daemon() {
@@ -4005,12 +4003,8 @@ fn slow_identity_check_does_not_block_other_selections() {
     );
 }
 
-/// A FIFO at the content manifest's temporary name, made after the writer
-/// opened the index (which clears the name), used to block follow's
-/// publication forever: writer busy, no error, so the fatal-writer teardown
-/// above never ran. The writer now unlinks whatever is at a temporary name
-/// and creates its own file, so the follow publishes and the queued `index`
-/// answers.
+/// A FIFO at the content manifest's temporary name must not block follow:
+/// the writer unlinks it and creates its own file so queued work can finish.
 #[test]
 #[cfg(debug_assertions)]
 fn a_fifo_at_the_manifest_temporary_after_ready_does_not_wedge_follow() {
@@ -4254,7 +4248,7 @@ fn worker_pool_cancelled_query_returns_its_permits() {
     assert_eq!(number(&end, "workers"), Some(budget), "{end}");
 }
 
-// D127: the daemon's resident catalog answers `--rg` with the revealed names
+// The daemon's resident catalog answers `--rg` with the revealed names
 // the crawl recorded, as the in-process host does, and its own refreshes keep
 // them current when the `!` line goes and comes back.
 #[test]
@@ -4296,7 +4290,7 @@ fn find_local_dates_and_output_use_the_client_zone() {
         .unwrap();
     assert!(tree.local(&["index", "src"]).status.success());
     tree.start(&[("TZ", "UTC0")]);
-    // D139: reparsing in a UTC daemon discarded the Sydney client's date.
+    // A UTC daemon must preserve the Sydney client's interpreted date.
     let selected = tree
         .command(&["find", "src/main.rs", "-newermt", "2024-01-01 10:00"])
         .env("TZ", "Australia/Sydney")
@@ -4320,7 +4314,7 @@ fn find_local_dates_and_output_use_the_client_zone() {
 
 #[test]
 fn fixture_socket_connects_beyond_sun_path_limit() {
-    // Long TMPDIRs used to break both fake binds and daemon connections.
+    // Long TMPDIRs must work for fake binds and daemon connections.
     // A guard owns the outer directory even if setup or the query panics.
     let scratch = fixture::Scratch::new("long-socket");
     let directory = scratch.0.join("d".repeat(120));

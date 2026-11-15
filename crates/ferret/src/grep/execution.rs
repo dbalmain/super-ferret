@@ -46,8 +46,9 @@ impl<'a> Execution<'a> {
             .iter()
             .any(|input| matches!(input, Input::Directory(_)));
         let prepared = self.prepare(&inputs)?;
-        // The output mode asks whether the walk selected any file; pruning can
-        // skip the only ones. Kept to ask again without it.
+        // With no path operand, a walk whose filters select no file is an
+        // error at exit, as in rg (D99). Pruning can skip the only selected
+        // files, so keep the operands to check again without pruning.
         let operands: Option<Vec<PathBuf>> = (prepared.holders.is_some() && plan.paths.is_empty())
             .then(|| {
                 inputs
@@ -77,8 +78,8 @@ impl<'a> Execution<'a> {
         // rg diagnoses failed explicit operands before searching, even when an
         // earlier operand supplies a quiet match.
         let inputs = host.report_failed(inputs, runtime)?;
-        // with no path operand, a walk whose filters selected no file is
-        // diagnosed at exit.
+        // With no path operand, a walk whose filters selected no file is
+        // diagnosed at exit (D99).
         let mut searched = false;
         if self.search_inputs(&mut host, inputs, &prepared, &mut searched)? && !plan.json {
             return Ok(Exit::Ok);
@@ -173,8 +174,8 @@ impl<'a> Execution<'a> {
             .transpose()
             .map_err(|error| runtime.failure(&error.to_string()))?;
         // The catalog documents the walks below can reach: candidates are
-        // decoded for these alone. Listing a name costs about what
-        // decoding a candidate does, so past half the candidates' bound,
+        // decoded for these alone. Listing a name costs about what decoding a
+        // candidate does, so past half the candidates' bound,
         // decoding them all is the cheaper answer.
         let mut reachable = candidates.as_ref().zip(pin).map(|(candidates, pin)| {
             (
@@ -338,7 +339,7 @@ impl<'a> Execution<'a> {
         let serial = match walked {
             None => Some(threads),
             Some(Ok(groups::Walk::Done)) => None,
-            // the calling thread searches the operands alone.
+            // The calling thread searches the operands alone (D108).
             Some(Ok(groups::Walk::Refused(cause))) => {
                 if let Err(error) = host.report_shortfall(&ferret_query::Shortfall {
                     running: 1,

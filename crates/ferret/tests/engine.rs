@@ -1348,7 +1348,7 @@ fn grep_walks_a_listing_whose_overlay_renames_swaps_and_deletes_base_names() {
     );
 }
 
-/// D60 ownership handoff must not leave permissions for postings a standalone
+/// Ownership handoff must not leave permissions for postings a standalone
 /// writer purged, including when open replaced an unusable content index.
 fn standalone_dormancy_handoff(reset: bool) {
     use ferret_catalog::{DocId, NameId, Target, WriterSession};

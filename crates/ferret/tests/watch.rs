@@ -309,7 +309,7 @@ impl Tree {
             if actual == expected
                 && s.contains("\"pending_scopes\":0")
                 && s.contains("\"writer_busy\":false")
-                // S2 Coverage: a checked read racing a burst may leave a
+                // A checked read racing a burst may leave a
                 // still-unreadable DocId. Queries still verify it;
                 // only uncovered ids outside that set are follow backlog.
                 && number(&s, "uncovered") == number(&s, "unreadable")
@@ -1106,7 +1106,7 @@ fn idle_exit_waits_for_publication_and_restart_backstops_debounced_hints() {
     tree.converges();
 }
 
-/// D142: the startup full pass must recover a transient checked-read failure.
+/// The startup full pass must recover a transient checked-read failure.
 /// Convergence still compares the complete query oracle after a later burst.
 #[test]
 fn startup_retry_recovers_unreadables_before_watch_convergence() {
@@ -2130,8 +2130,7 @@ fn held_merge(tree: &mut Tree, extra: &[(&str, &str)]) -> (PathBuf, UnixStream) 
     (gate, client)
 }
 
-/// Watch traffic used to cancel two merges, then wait behind a protected
-/// third attempt. Every refresh must now publish beside the same held merge.
+/// Every watch refresh must publish beside the same held merge.
 #[test]
 fn watch_traffic_cannot_restart_the_same_merge_forever() {
     let mut tree = Tree::new();
@@ -2164,8 +2163,8 @@ fn watch_traffic_cannot_restart_the_same_merge_forever() {
     tree.converges();
 }
 
-/// Follow used to block on the merge's mutex. It must skip while the new
-/// DocId remains uncovered, letting the query verify the edited bytes directly.
+/// Follow must skip a held merge while the new DocId remains uncovered,
+/// letting the query verify the edited bytes directly.
 #[test]
 fn follow_skips_a_running_merge_and_queries_verify_the_edit() {
     let mut tree = Tree::new();
@@ -2217,7 +2216,7 @@ fn idle_exit_cancels_a_streaming_merge_and_releases_the_catalog_lock() {
         gate.join("merge").exists(),
         "test must not release the merge"
     );
-    // Opening a replacement writer after the socket vanishes pins D110's
+    // Opening a replacement writer after the socket vanishes pins the
     // lock-before-socket ordering, including the joined merge thread.
     let writer = ferret_catalog::WriterSession::open(&tree.path("index"))
         .unwrap_or_else(|e| panic!("catalog lock survived idle exit: {e}"));

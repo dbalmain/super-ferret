@@ -1,10 +1,10 @@
 //! The socket request reader parses one JSON-protocol request line into a
 //! [`Request`].
 //!
-//! Hand-written per D58 B: the wire format is JSON lines (D57 A), but the
-//! `ferret` crate parses only its own small request schema, never a general
-//! `serde_json::Value`. [`json`](crate::json) is the matching writer; a
-//! byte-valued field here is the inverse of
+//! The hand-written reader parses only the small request schema, avoiding a
+//! general JSON dependency while keeping errors specific to each field (D58).
+//! The wire format is JSON lines (D57 A). [`json`](crate::json) is the matching
+//! writer; a byte-valued field here is the inverse of
 //! [`crate::json::Object::byte_strings`]'s per-item encoding: a UTF-8 string,
 //! or `{"base64":"..."}` with the exact bytes.
 //!

@@ -374,8 +374,8 @@ impl Refusal {
 }
 
 /// Refuses a command ferret grep does not support. When
-/// `FERRET_GREP_FALLBACK` names a real rg (D118 step 2: the agents' stand-in
-/// `rg` sets it), that rg runs the same argv in this process instead. Every
+/// `FERRET_GREP_FALLBACK` names a real rg (the stand-in `rg` wrapper sets it;
+/// D118), that rg runs the same argv in this process instead. Every
 /// such refusal comes before any output, so the caller sees only rg's
 /// answer; the exception is a command whose `-f` already consumed a source
 /// rg could not read again. rg has no `--rg`, so each argument the parser

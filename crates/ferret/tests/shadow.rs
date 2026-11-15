@@ -1,4 +1,4 @@
-//! The stand-in `rg` and its shadow comparison (D118, step 1), run as the
+//! The stand-in `rg` and its shadow comparison (D118), run as the
 //! checked-in scripts against the pinned rg. Cases sit where a misread argv
 //! would change the verdict or let the shadow write into the caller's search;
 //! a fake ferret supplies the wrong answer the comparison must catch.
