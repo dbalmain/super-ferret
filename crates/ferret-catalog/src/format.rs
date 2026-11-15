@@ -142,11 +142,13 @@ pub(crate) const WORK_TREE_ROW: usize = 32;
 /// A document's hash row, after the docs section's id column.
 pub(crate) const HASH_ROW: usize = 16;
 
-/// One section of the snapshot file, in file order. A reader loads sections
-/// one at a time ([`Catalog::load`](crate::Catalog::load)); the ones a name
-/// query needs come first.
+/// One section of the snapshot file, in file order. A
+/// [`LazyCatalog`](crate::LazyCatalog) loads sections one at a time; the ones
+/// a name query needs come first. Callers outside the crate name what they
+/// read through [`Fields`](crate::Fields) and the projections, never a
+/// section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Section {
+pub(crate) enum Section {
     /// Name rows: parent, child, heap offset.
     Names,
     /// The name bytes a filename scan reads.
@@ -522,9 +524,9 @@ pub(crate) fn seal(file: &File) -> io::Result<()> {
 }
 
 impl Section {
-    /// Every section an [`Inode`](crate::Inode) is read from: what
-    /// [`Catalog::inode`](crate::Catalog::inode) needs loaded.
-    pub const INODE: [Section; 12] = [
+    /// Every section an [`Inode`](crate::Inode) is read from.
+    #[cfg(test)]
+    pub(crate) const INODE: [Section; 12] = [
         Section::Dev,
         Section::Ino,
         Section::Size,

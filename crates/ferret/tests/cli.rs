@@ -2311,7 +2311,7 @@ fn search_checks_every_section_and_find_checks_what_it_reads() {
         .unwrap();
     let mut offset = catalog.head_len() as usize;
     for (section, len) in catalog.section_sizes() {
-        if section == ferret_catalog::Section::Size {
+        if section.is_size() {
             break;
         }
         offset += len as usize;

@@ -92,10 +92,9 @@ impl Pending {
     ) -> Result<(), OpenError> {
         if let Record::InodePut { id, kind, .. } = r
             && self.live_inode(ns, base, *id)
+            && *kind != self::kind(base, ns, *id)
         {
-            if *kind != self::kind(base, ns, *id) {
-                return Err(bad("inode/life kind mismatch"));
-            }
+            return Err(bad("inode/life kind mismatch"));
         }
         Ok(())
     }
@@ -284,7 +283,12 @@ impl Pending {
         let _ = self.checked.set(());
         Ok(())
     }
-    fn validate_delta(&self, o: &Overlay, view: &Catalog, parent: &Overlay) -> Result<(), OpenError> {
+    fn validate_delta(
+        &self,
+        o: &Overlay,
+        view: &Catalog,
+        parent: &Overlay,
+    ) -> Result<(), OpenError> {
         let (mut docs, changed) = self.delta_touches(o, view)?;
         Self::count_references(o, view, parent, changed, &mut docs)?;
         Self::check_documents_moved(o, view, parent, docs)

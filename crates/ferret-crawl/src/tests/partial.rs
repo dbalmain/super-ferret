@@ -39,8 +39,7 @@ fn repair(root: &Path) {
 }
 
 fn open(tmp: &Tmp) -> Catalog {
-    let catalog = Catalog::open(&tmp.cat()).unwrap().unwrap();
-    catalog
+    Catalog::open(&tmp.cat()).unwrap().unwrap()
 }
 
 fn roots(catalog: &Catalog) -> Vec<PathBuf> {

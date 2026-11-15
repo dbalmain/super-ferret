@@ -187,7 +187,7 @@ fn dead_docs_are_dropped_and_the_counter_never_goes_back() {
 fn doc_id_width(catalog: &crate::Catalog) -> u32 {
     let widths: Vec<u32> = catalog
         .column_widths()
-        .filter(|&(section, _, _)| section == crate::Section::Docs)
+        .filter(|&(section, _, _)| section.0 == crate::Section::Docs)
         .map(|(_, width, _)| width)
         .collect();
     assert_eq!(widths.len(), 1);

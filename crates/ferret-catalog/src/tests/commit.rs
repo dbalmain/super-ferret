@@ -251,7 +251,9 @@ fn projections_share_lazy_checked_buffers_after_checkpoint_retirement() {
     let shared = lazy.project(&[crate::Section::Names]).unwrap();
     assert!(lazy.is_loaded(crate::Section::Names));
     let bytes = lazy.bytes_read();
-    let reader = lazy.project(&[crate::Section::Names, crate::Section::Roots]).unwrap();
+    let reader = lazy
+        .project(&[crate::Section::Names, crate::Section::Roots])
+        .unwrap();
     assert!(lazy.bytes_read() > bytes, "roots read once");
     let bytes = lazy.bytes_read();
     lazy.project(&[crate::Section::Names]).unwrap();

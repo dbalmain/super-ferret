@@ -15,8 +15,7 @@ fn options() -> IndexOptions {
     }
 }
 fn open(path: &std::path::Path) -> Catalog {
-    let view = Catalog::open(path).unwrap().unwrap();
-    view
+    Catalog::open(path).unwrap().unwrap()
 }
 fn oracle(tmp: &Tmp, view: &Catalog) {
     let path = tmp.base.join("compact-oracle");

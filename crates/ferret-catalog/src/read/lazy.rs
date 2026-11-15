@@ -119,9 +119,10 @@ impl LazyCatalog {
             _ => {
                 let tasks = vec![true, false];
                 let mut built = fan_out(tasks, 2, |names| match names {
-                    true => self.load_one(Section::Names).ok().map(|()| {
-                        crate::ResidentNames::build(self.snapshot().name_reader(), rows)
-                    }),
+                    true => self
+                        .load_one(Section::Names)
+                        .ok()
+                        .map(|()| crate::ResidentNames::build(self.snapshot().name_reader(), rows)),
                     false => {
                         self.prefetch(&[Section::NameHeap, Section::Names]);
                         None

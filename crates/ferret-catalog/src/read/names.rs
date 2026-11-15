@@ -1,19 +1,18 @@
 //! The catalog's namespace: names and their bytes, a directory's children,
 //! lookups and paths, and the configured roots.
 
-
 use super::*;
 use crate::seek::gallop;
 
 impl Catalog {
     /// Every name, NUL-terminated, in `NameId` order: the bytes a filename
-    /// scan reads. Needs [`Section::NameHeap`]. Resident catalogs do not
+    /// scan reads. Needs `NameHeap`. Resident catalogs do not
     /// retain this heap. A NUL never occurs inside a name.
     pub fn name_heap(&self) -> &[u8] {
         self.section(Section::NameHeap)
     }
 
-    /// Every name with its id, in heap order. Needs [`Section::Names`].
+    /// Every name with its id, in heap order. Needs `Names`.
     pub fn names(&self) -> impl Iterator<Item = (NameId, &[u8])> + '_ {
         self.name_reader()
             .runs_from(NameId(0))
@@ -21,7 +20,7 @@ impl Catalog {
     }
 
     /// The name columns and the heap, resolved once: what a pass over many
-    /// names holds. Needs [`Section::Names`].
+    /// names holds. Needs `Names`.
     pub fn name_reader(&self) -> NameReader<'_> {
         let rows = self.section(Section::Names);
         NameReader {
@@ -42,7 +41,7 @@ impl Catalog {
         }
     }
 
-    /// One name edge. Needs [`Section::Names`].
+    /// One name edge. Needs `Names`.
     pub fn name(&self, id: NameId) -> Name<'_> {
         self.name_reader().get(id)
     }
@@ -58,7 +57,7 @@ impl Catalog {
     }
 
     /// Where a name's bytes start in [`Catalog::name_heap`]. Needs
-    /// [`Section::Names`]; the bytes run to the next name's start, less its
+    /// `Names`; the bytes run to the next name's start, less its
     /// NUL. Resident catalogs do not retain this column.
     pub fn name_start(&self, id: NameId) -> usize {
         self.blocked(Column::NameOffset).get(id.0 as usize) as usize
@@ -66,13 +65,13 @@ impl Catalog {
 
     /// The raw child column, without reading name bytes. Ignored rows carry
     /// type tags, so use `Name::target()` before reading stat columns. Needs
-    /// [`Section::Names`].
+    /// `Names`.
     pub fn child(&self, id: NameId) -> InoId {
         self.name_reader().get(id).child
     }
 
     /// The names in directory `dir`, in name order. Needs
-    /// [`Section::Names`].
+    /// `Names`.
     pub fn children(&self, dir: InoId) -> impl Iterator<Item = NameId> + '_ {
         let (start, end) = self.child_range(dir);
         // Checkpoint children are already sorted by basename. An overlay that
@@ -234,7 +233,7 @@ impl Catalog {
         )
     }
 
-    /// The entry called `name` in directory `dir`. Needs [`Section::Names`].
+    /// The entry called `name` in directory `dir`. Needs `Names`.
     pub fn lookup(&self, dir: InoId, name: &[u8]) -> Option<NameId> {
         if let Some(o) = &self.overlay {
             return o.namespace().lookup(&o.base, dir.0, name).map(NameId);
@@ -246,7 +245,7 @@ impl Catalog {
     }
 
     /// A directory's own name edge; `None` for a root (D30). Needs
-    /// [`Section::DirNames`].
+    /// `DirNames`.
     pub fn dir_name(&self, dir: InoId) -> Option<NameId> {
         if let Some(Record::DirPut { name, .. }) = self.ns_record(overlay::DIR, dir.0) {
             return name.map(NameId);
@@ -259,7 +258,7 @@ impl Catalog {
     /// Whether search hides this directory: the walk entered it to reach a
     /// re-included entry beneath it, and hiding it preserves search result
     /// counts (D29). Find sees an ordinary directory inode. Needs
-    /// [`Section::Traversed`].
+    /// `Traversed`.
     pub fn is_traversed(&self, dir: InoId) -> bool {
         if let Some(Record::DirPut { flags, .. }) = self.ns_record(overlay::DIR, dir.0) {
             return flags & 1 != 0;
@@ -271,7 +270,7 @@ impl Catalog {
     /// Whether a repository ignore file's `!` line reveals this hidden name
     /// (D127): rg lists it without `--hidden`. A name's overlay row decides,
     /// as for [`Self::is_traversed`]; then the base's sorted list. Needs
-    /// [`Section::Revealed`].
+    /// `Revealed`.
     pub fn is_revealed(&self, name: NameId) -> bool {
         match self.ns_record(overlay::NAME, name.0) {
             Some(Record::NamePut { revealed, .. }) => *revealed,
@@ -299,7 +298,7 @@ impl Catalog {
         self.is_traversed(dir)
     }
     /// Appends the path of the entry `name` names: its root's path, then each
-    /// name below it, joined by `/`. Needs [`Section::Roots`], which loads
+    /// name below it, joined by `/`. Needs `Roots`, which loads
     /// every section a path reads.
     pub fn path(&self, name: NameId, out: &mut Vec<u8>) {
         let (parent, bytes) = self.name_reader().edge(name);
@@ -307,7 +306,7 @@ impl Catalog {
         push_component(out, bytes);
     }
 
-    /// Appends a directory's path. Needs [`Section::Roots`].
+    /// Appends a directory's path. Needs `Roots`.
     pub fn dir_path(&self, dir: InoId, out: &mut Vec<u8>) {
         let names = self.name_reader();
         let mut up = Vec::new();
@@ -325,7 +324,7 @@ impl Catalog {
     }
 
     /// The configured roots, as `(top directory, path)`. Needs
-    /// [`Section::Roots`].
+    /// `Roots`.
     pub fn roots(&self) -> impl Iterator<Item = (InoId, &[u8])> + '_ {
         let base = self
             .section(Section::Roots)

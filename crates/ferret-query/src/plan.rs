@@ -445,7 +445,6 @@ impl Query {
     pub(crate) fn age_holds(&self, cmp: Cmp, secs: i64, mtime: i64) -> bool {
         cmp.holds(i128::from(self.now) - i128::from(mtime), i128::from(secs))
     }
-
 }
 
 /// The content side's candidates: the driving cursor's documents, and their

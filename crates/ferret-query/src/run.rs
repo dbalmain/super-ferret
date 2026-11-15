@@ -327,7 +327,7 @@ impl<'q, 'c> NameTester<'q, 'c> {
                 query,
                 stopped,
                 catalog,
-                    stats: Stats::default(),
+                stats: Stats::default(),
                 dir: None,
                 up: None,
                 path: Vec::new(),
@@ -505,10 +505,8 @@ impl<'c> Run<'_, 'c> {
         if structural || !names_pass {
             return Ok(ControlFlow::Continue(()));
         }
-        if !tested && !self.query.meta.is_empty() {
-            if !self.meta_passes(name.child) {
-                return Ok(ControlFlow::Continue(()));
-            }
+        if !tested && !self.query.meta.is_empty() && !self.meta_passes(name.child) {
+            return Ok(ControlFlow::Continue(()));
         }
         self.resolve(name.parent, name.bytes);
         if !self.query.paths.iter().all(|t| t.matches(&self.path)) {

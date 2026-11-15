@@ -1,19 +1,21 @@
 //! [`Catalog`]: one opened generation, and everything a query reads from it.
 //!
-//! Opening reads the header, the section table and the column descriptors;
-//! each section is read with a positional read on first use and validated
-//! then (D38 B). Nothing else is derived (D30 C). Accessors decode columns and
-//! rows in place. The catalog applies no matching: `ferret-query` scans
-//! [`Catalog::name_heap`] and reads its hits through a [`NameReader`], or
-//! passes over every name with [`NameReader::runs_from`], which decodes the
-//! name columns a block at a time.
+//! A [`LazyCatalog`] opens a generation reading the header, the section
+//! table and the column descriptors; each section is read with a positional
+//! read on first use and validated then (D38 B). Nothing else is derived (D30
+//! C). It hands out only loaded values: a whole [`Catalog`], a [`Tree`] with
+//! the namespace and the stored [`Fields`] a walk names, or the root paths.
+//! Loading is where every failure is, so every accessor on what it hands out
+//! is infallible, and no value a caller can hold has a section it may not
+//! read. Accessors decode columns and rows in place. The catalog applies no
+//! matching: `ferret-query` scans [`Catalog::name_heap`] and reads its hits
+//! through a [`NameReader`], or passes over every name with
+//! [`NameReader::runs_from`], which decodes the name columns a block at a
+//! time.
 //!
-//! Loading is explicit and fallible: [`Catalog::load`] reads and validates
-//! the sections a caller names, with any they depend on. Every accessor after
-//! that is infallible. Reading a section that was never loaded panics, like
-//! an id out of range: both are caller bugs. Each inode field is its own
-//! section, so a query that tests one field loads only that one; a whole
-//! [`Inode`] needs [`Section::INODE`].
+//! Each accessor's "Needs" line names the sections it reads: the contract a
+//! projection's section list keeps (`tests::decode` holds every accessor to
+//! it).
 //!
 //! Ids passed in must come from this generation; an id out of range panics,
 //! as indexing a slice does. Anything read from the file cannot panic: that is
@@ -52,8 +54,8 @@ mod tree;
 
 pub use cursors::{Kinds, NameReader, NameRuns};
 pub use lazy::LazyCatalog;
-pub use tree::{Fields, Tree};
 pub(crate) use lazy::whole;
+pub use tree::{Fields, Tree};
 
 /// Inodes in one run of [`Catalog::size_run`] and [`Catalog::mtime_run`]:
 /// a bitset word's worth.
@@ -62,7 +64,7 @@ pub const RUN: usize = packed::RUN;
 /// The snapshot's file name inside the catalog directory.
 pub(crate) const FILE: &str = "catalog";
 
-/// Why [`Catalog::open`] or [`Catalog::load`] failed.
+/// Why opening or loading a catalog failed.
 #[derive(Debug)]
 pub enum OpenError {
     /// Reading the file failed. A file truncated under an open reader is
@@ -316,12 +318,14 @@ pub(crate) fn open_state(path: &Path, not_regular: DecodeError) -> Result<File, 
 }
 
 impl Catalog {
-    /// Opens the catalog in `dir`. Checks the manifest, the checkpoint header
-    /// and the change log's framing; no section payload is loaded. `Ok(None)`
-    /// when nothing has been committed there yet.
+    /// Opens the catalog in `dir` and loads and checks every section, the
+    /// committed log and the effective overlay. `Ok(None)` when nothing has
+    /// been committed there yet. [`LazyCatalog::open`] reads the head alone;
     /// [`Self::published_generation`] reads the manifest alone.
     pub fn open(dir: &Path) -> Result<Option<Catalog>, OpenError> {
-        LazyCatalog::open(dir)?.map(|lazy| lazy.load_all()).transpose()
+        LazyCatalog::open(dir)?
+            .map(|lazy| lazy.load_all())
+            .transpose()
     }
 
     /// The generation stored in `dir`'s manifest. Does not open the snapshot
@@ -406,7 +410,7 @@ impl Catalog {
     /// The interned names [`Catalog::into_resident`] would build for this
     /// checkpoint, built without converting it: for a one-shot host that
     /// keeps the raw heap and needs interned names only if a name query
-    /// runs. Needs [`Section::Names`] and [`Section::NameHeap`].
+    /// runs.
     pub fn build_resident_names(&self) -> crate::ResidentNames {
         let base = self.checkpoint_base();
         crate::ResidentNames::build(base.name_reader(), self.base_name_count())
@@ -673,20 +677,45 @@ impl Catalog {
     /// dictionary's length (0 unless it is a dictionary). What `ferret
     /// stats` reports beside the section sizes. Known from the head of the
     /// file; loads nothing.
-    pub fn column_widths(&self) -> impl Iterator<Item = (Section, u32, u32)> + '_ {
+    pub fn column_widths(&self) -> impl Iterator<Item = (SectionName, u32, u32)> + '_ {
         COLUMNS
             .iter()
             .zip(&self.layout.columns)
-            .map(|(column, placed)| (column.section(), placed.desc.width, placed.desc.dict_len))
+            .map(|(column, placed)| {
+                (
+                    SectionName(column.section()),
+                    placed.desc.width,
+                    placed.desc.dict_len,
+                )
+            })
     }
 
     /// Each section and its size in bytes, in file order: what `ferret
     /// stats` reports. Known from the section table; loads nothing.
-    pub fn section_sizes(&self) -> impl Iterator<Item = (Section, u64)> + '_ {
+    pub fn section_sizes(&self) -> impl Iterator<Item = (SectionName, u64)> + '_ {
         SECTIONS.iter().map(|&section| {
             let (start, end) = self.layout.range(section);
-            (section, (end - start) as u64)
+            (SectionName(section), (end - start) as u64)
         })
+    }
+}
+
+/// A section of the snapshot file as a report names it: `Debug` prints the
+/// section's name (`Size`, `NameHeap`), and [`SectionName::is_size`] picks
+/// out the size column for tests that damage it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SectionName(pub(crate) Section);
+
+impl SectionName {
+    /// Whether this is the inode size section.
+    pub fn is_size(self) -> bool {
+        self.0 == Section::Size
+    }
+}
+
+impl std::fmt::Debug for SectionName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
     }
 }
 

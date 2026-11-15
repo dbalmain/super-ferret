@@ -83,8 +83,7 @@ mod tests {
         let fixture = Fixture::new("paired-death-merge");
         let catalog = fixture
             .commit(&[("a", b"alpha one"), ("b", b"alpha two")], &[])
-            .into_resident()
-            ;
+            .into_resident();
         let dir = fixture.catalog_dir();
         let index_dir = fixture.out("index");
         let mut writer = WriterSession::open(&dir).unwrap();

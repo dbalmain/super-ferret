@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use ferret_catalog::{Catalog, Content, NameId, Transaction};
 use ferret_index::{DocSet, Pinned};
 
-use super::{Scratch, dir, file, reopen, now};
+use super::{Scratch, dir, file, now, reopen};
 use crate::verify::seam::{Poll, Seams};
 use crate::{
     Content as Plan, DocNames, NameIndex, Query, ReadRequest, ReadVersion, Reader, Row, Stats,

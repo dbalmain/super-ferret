@@ -956,8 +956,7 @@ fn quiet_hit_stops_a_producer_filtering_catalog_entries() {
     let catalog = ferret_catalog::Catalog::open(&index)
         .unwrap()
         .unwrap()
-        .into_resident()
-        ;
+        .into_resident();
     let (name, _) = catalog.names().find(|(_, name)| *name == b"hit").unwrap();
     let doc = catalog.doc(catalog.name(name).child).unwrap();
     // Supply the scheduler's posting result: the hit is its sole candidate.
@@ -1065,8 +1064,7 @@ fn check_quiet_listing(opaque: bool) {
     let catalog = ferret_catalog::Catalog::open(&index)
         .unwrap()
         .unwrap()
-        .into_resident()
-        ;
+        .into_resident();
     let resolved = catalog.resolve(directory.as_os_str().as_bytes()).unwrap();
     assert_eq!(
         catalog.contents(resolved.target),

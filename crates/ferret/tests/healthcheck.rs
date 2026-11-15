@@ -285,7 +285,7 @@ fn fast_reports_the_corrupt_section_that_local_find_skips() {
     let catalog = ferret_catalog::Catalog::open(&index).unwrap().unwrap();
     let mut offset = catalog.head_len();
     for (section, len) in catalog.section_sizes() {
-        if section == ferret_catalog::Section::Size {
+        if section.is_size() {
             break;
         }
         offset += len;

@@ -7,7 +7,7 @@ use crate::format::{HASH_ROW, WORK_TREE_ROW, u64_at};
 
 impl Catalog {
     /// Every work tree whose top is at or below a root, by top directory.
-    /// Needs [`Section::WorkTrees`].
+    /// Needs `WorkTrees`.
     pub fn work_trees(&self) -> impl Iterator<Item = WorkTree<'_>> + '_ {
         let base = self
             .section(Section::WorkTrees)
@@ -41,7 +41,7 @@ impl Catalog {
     }
 
     /// The work tree whose top is `dir`, if it is one. Needs
-    /// [`Section::WorkTrees`].
+    /// `WorkTrees`.
     pub fn work_tree(&self, dir: InoId) -> Option<WorkTree<'_>> {
         match self.family_record(Family::Aux, overlay::WORKTREE, dir.0) {
             Some(Record::WorkTreePut {
@@ -91,7 +91,7 @@ impl Catalog {
     /// Document rows the selected overlay replaced since the checkpoint,
     /// each with whether it is live in this view. Bounded by the overlay's
     /// document rows; the checkpoint's table is not read. Requires
-    /// [`Section::Docs`].
+    /// `Docs`.
     pub fn changed_docs(&self) -> impl Iterator<Item = (DocId, bool)> + '_ {
         self.overlay
             .iter()
@@ -116,7 +116,7 @@ impl Catalog {
     }
 
     /// Every live document with its hash: base then replacements, each by id.
-    /// Needs [`Section::Docs`].
+    /// Needs `Docs`.
     pub fn docs(&self) -> impl Iterator<Item = (DocId, Hash)> + '_ {
         let ids = self.column(Column::DocId);
         let base = (0..self.layout.docs)
@@ -143,7 +143,7 @@ impl Catalog {
     /// order, asking `stopped` every [`Catalog::CHECK_EVERY`] scan steps,
     /// dead and superseded rows and the overlay's sort boundary included.
     /// False once `stopped` answers true, the scan unfinished.
-    /// Needs [`Section::Docs`].
+    /// Needs `Docs`.
     pub fn for_each_doc(&self, stopped: &dyn Fn() -> bool, mut f: impl FnMut(DocId)) -> bool {
         let scanned = Cell::new(0usize);
         let checkpoint = || {
@@ -184,7 +184,7 @@ impl Catalog {
     }
 
     /// A live document's hash; `None` if the id is dead or never assigned.
-    /// Needs [`Section::Docs`]. Where the generation's ids have no holes, the
+    /// Needs `Docs`. Where the generation's ids have no holes, the
     /// row is the id less the first; otherwise a binary search.
     pub fn doc_hash(&self, doc: DocId) -> Option<Hash> {
         match self.family_record(Family::Docs, overlay::DOC, doc.0) {
@@ -208,7 +208,7 @@ impl Catalog {
 
 impl Catalog {
     /// Retained revival permissions, excluding live and forgotten documents.
-    /// Needs [`Section::Dormant`]. Iteration is base then replacements.
+    /// Needs `Dormant`. Iteration is base then replacements.
     pub fn dormant_docs(&self) -> impl Iterator<Item = (DocId, Hash)> + '_ {
         let base = crate::dormant::rows(self.section(Section::Dormant)).filter(|(id, _)| {
             self.family_record(Family::Docs, overlay::DOC, id.0)
@@ -224,7 +224,7 @@ impl Catalog {
     }
 
     /// Number of retained permissions, kept by each checked transaction
-    /// rather than counted. Needs [`Section::Dormant`].
+    /// rather than counted. Needs `Dormant`.
     pub(crate) fn dormant_count(&self) -> usize {
         match &self.overlay {
             Some(overlay) => self.dormant_state_from(overlay).count(),
@@ -237,7 +237,7 @@ impl Catalog {
 
     /// The checked hash lookup for retained permissions. A checkpoint sorts
     /// its rows by hash once; overlays carry it forward per transaction.
-    /// Needs [`Section::Dormant`].
+    /// Needs `Dormant`.
     pub(crate) fn dormant_state(&self) -> &crate::dormant::State {
         if let Some(overlay) = &self.overlay {
             return self.dormant_state_from(overlay);
@@ -261,7 +261,7 @@ impl Catalog {
     /// Additional memory and checkpoint disk headroom for retained identities.
     /// Includes compact columns, lookup ordinals, sorting/validation scratch,
     /// sparse session and overlay records, and old/new checkpoint columns.
-    /// Needs [`Section::Dormant`]; intended for bulk admission boundaries.
+    /// Needs `Dormant`; intended for bulk admission boundaries.
     pub fn dormant_resources(&self) -> (u64, u64) {
         let rows = self.dormant_count() as u64;
         let columns = rows * 20;
@@ -275,7 +275,7 @@ impl Catalog {
     }
 
     /// The retained hash for a dead id; absence never authorizes revival.
-    /// Needs [`Section::Dormant`].
+    /// Needs `Dormant`.
     pub fn dormant_hash(&self, id: DocId) -> Option<Hash> {
         match self.family_record(Family::Docs, overlay::DOC, id.0) {
             Some(Record::DocDormant { hash, .. }) => Some(*hash),

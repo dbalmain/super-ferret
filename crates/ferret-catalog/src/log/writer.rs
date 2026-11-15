@@ -93,7 +93,10 @@ impl Writer {
             recover(dir, &pinned).map_err(Error::Previous)?;
             let mut manifest = pinned.manifest.clone();
             let mut budget = crate::budget::Budget::open(&pinned).map_err(Error::Previous)?;
-            let current = pinned.into_lazy().into_resident().map_err(Error::Previous)?;
+            let current = pinned
+                .into_lazy()
+                .into_resident()
+                .map_err(Error::Previous)?;
             current.dormant_state();
             current.name_references();
             let path = dir.join(format!("changes.{}", manifest.generation.checkpoint));

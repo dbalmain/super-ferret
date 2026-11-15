@@ -10,7 +10,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{Entry, FileKind, Fields};
+use super::{Entry, Fields, FileKind};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Format(Vec<Directive>);

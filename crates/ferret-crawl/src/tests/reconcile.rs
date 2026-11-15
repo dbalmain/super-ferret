@@ -20,8 +20,7 @@ fn options() -> IndexOptions {
     }
 }
 fn open(path: &Path) -> Catalog {
-    let c = Catalog::open(path).unwrap().unwrap();
-    c
+    Catalog::open(path).unwrap().unwrap()
 }
 fn oracle(tmp: &Tmp, roots: &[PathBuf], options: &IndexOptions, effective: &Catalog) {
     let path = tmp.base.join("oracle");

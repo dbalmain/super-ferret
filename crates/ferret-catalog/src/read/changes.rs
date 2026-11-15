@@ -33,7 +33,7 @@ impl Catalog {
 
     /// Inodes whose stat row, document included, the selected overlay
     /// replaced since the checkpoint. Bounded by the overlay's inode rows.
-    /// Requires [`Section::Doc`].
+    /// Requires `Doc`.
     pub fn changed_inodes(&self) -> impl Iterator<Item = InoId> + '_ {
         self.overlay
             .iter()

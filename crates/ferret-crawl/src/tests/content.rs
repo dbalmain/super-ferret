@@ -392,8 +392,7 @@ fn held_directories_stay_within_their_budget() {
             .map(|_| out)
     };
     for budget in [0, 1, 3, 7, 20] {
-        let first = Documents::by_name()
-            .holding_at_most(budget);
+        let first = Documents::by_name().holding_at_most(budget);
         let mut readers = [first.fork(), first];
         // Two readers on different branches, a path each in turn: each
         // holds what the budget lets it and gives it back on a new branch.

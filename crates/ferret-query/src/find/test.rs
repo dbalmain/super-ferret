@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ferret_verify::FindRegex;
 
 use super::printf::account_names;
-use super::{Entry, FileKind, Fields, glob};
+use super::{Entry, Fields, FileKind, glob};
 
 mod date;
 pub(super) use date::DateContext;

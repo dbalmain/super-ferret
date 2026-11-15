@@ -117,7 +117,9 @@ fn open_catalog(plan: &Plan, index: &Path) -> Result<FindSource, String> {
     // plan reads (D140 A): damage elsewhere is left to the daemon's open and
     // `ferret search`.
     let failed = |error| format!("{}: {error}; re-index or use -I", index.display());
-    let catalog = LazyCatalog::open(index).map_err(failed)?.ok_or_else(missing)?;
+    let catalog = LazyCatalog::open(index)
+        .map_err(failed)?
+        .ok_or_else(missing)?;
     let tree = catalog.tree(plan.catalog_fields()).map_err(failed)?;
     Ok(FindSource::Sections(Box::new(tree)))
 }

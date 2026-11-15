@@ -350,14 +350,14 @@ one's start, so a pass costs no table read per row.
 Document ids are a sequence column, row `i` holding `id - i`: with no holes it
 is width 0 and a row is found from its id by subtraction, and holes widen it
 only to the bits of their total. Each inode field is its own section,
-so a query loads only the fields it tests; the three name columns share one
+so a find walk loads only the fields it tests; the three name columns share one
 section, since every name read needs all three. The name heap holds
 NUL-terminated names in `(parent, name)` order (D28 A) and is contiguous on
 purpose: it is what filename search scans (D14). The strings heap holds root
 paths, link targets and work-tree paths; roots, links, work trees and document
 hashes stay fixed-width rows. A reader opens the file by reading its head alone (680
 B), which fixes every section's and column's exact length, and then reads each
-section positionally when a query first needs it (D38 B), together with the
+section positionally when a projection first needs it (D38 B), together with the
 sections it is checked against (names need the heap; directory names need names;
 roots need directory names and strings; links and work trees need strings).
 Each section is validated as it loads: every offset, index, dictionary index
@@ -764,15 +764,15 @@ or a regex's longest literal run) drives a scan of the name heap with
 `ferret-verify`'s case-folding two-byte filter (D41); each hit is mapped to its
 name by galloping over name starts, tested once, and the scan resumes at the
 next name. A query with metadata atoms and no literal tests every inode row
-first and then walks the name rows for the inodes that pass, loading the name
-sections only if one does; the inode test is a pass over each column it reads,
-loading the column as its pass begins and decoding only the runs of 64 inodes
+first and then walks the name rows for the inodes that pass, decoding the name
+rows only if one does; the inode test is a pass over each column it reads,
+decoding only the runs of 64 inodes
 that an earlier test left a bit set in, and a test that leaves none ends the
-conjunction with the later columns unread. Everything else tests every name, read in decoded
-runs. A name query loads
-the name, directory, root, traversed and link/special sections, never the document rows,
-and no inode columns for plain output (`--json` loads Size, Mtime and Doc); a
-metadata test loads only the columns it reads. Paths are resolved once per
+conjunction with the later columns untouched. Everything else tests every name, read in decoded
+runs. A query runs over a whole loaded `Catalog`; only a `LazyCatalog`
+projection loads part of one: a find or grep listing's `Tree` holds the
+namespace and the stored `Fields` its expression reads (item 17 in
+IMPROVEMENTS.md). Paths are resolved once per
 parent directory, and a directory's from its parent's when the directory before
 it was a sibling, which breadth-first numbering makes the common case. Measured (`ferret-bench`, D43): a rare word is 5 ms warm at
 `$HOME`, 206 ms at 10M and 763 ms at 40M, nearly all of it the section loads.

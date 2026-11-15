@@ -53,7 +53,8 @@ mod tests;
 pub use batch::{Batch, Content, DirToken, Stat, WorkTreeKind};
 pub use budget::{BudgetUsage, CompactionLimits};
 pub use build::BuildError;
-pub use format::{DecodeError, Section};
+pub use format::DecodeError;
+pub(crate) use format::Section;
 
 /// Checkpoint format understood by this reader, for host compatibility hello.
 pub const FORMAT_VERSION: u32 = format::VERSION;
@@ -62,9 +63,8 @@ pub use dormant::Coverage;
 pub use generation::{Generation, Handle, RetryFromCurrent};
 pub use input::{InputBudget, InputLimits, InputUsage};
 pub use read::{
-    Catalog, Contents, Entry, Fields, Inode, Kind, Kinds, LazyCatalog, Name, NameReader,
-    NameRuns, OpenError, RUN, Tree,
-    Resolved, Target, WorkTree,
+    Catalog, Contents, Entry, Fields, Inode, Kind, Kinds, LazyCatalog, Name, NameReader, NameRuns,
+    OpenError, RUN, Resolved, SectionName, Target, Tree, WorkTree,
 };
 pub use resident_names::{PackedNameLists, PackedStrings, ResidentNames};
 pub use session::WriterSession;

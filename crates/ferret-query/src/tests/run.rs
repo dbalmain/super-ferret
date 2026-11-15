@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 
 use ferret_catalog::{Catalog, Content, ContentState, Kind, Transaction};
 
-use super::{DAY, Scratch, dir, file, find, reopen, now, paths, sample, stat};
+use super::{DAY, Scratch, dir, file, find, now, paths, reopen, sample, stat};
 use crate::{Query, Strategy};
 
 #[test]

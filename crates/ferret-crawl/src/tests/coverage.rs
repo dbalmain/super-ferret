@@ -35,8 +35,7 @@ fn options() -> IndexOptions {
     }
 }
 fn open(path: &Path) -> Catalog {
-    let c = Catalog::open(path).unwrap().unwrap();
-    c
+    Catalog::open(path).unwrap().unwrap()
 }
 fn directory(c: &Catalog, root: &Path, name: &[u8]) -> InoId {
     let r = c

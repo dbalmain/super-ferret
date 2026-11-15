@@ -6,9 +6,8 @@ use std::path::Path;
 use crate::format::{self, COLUMNS, Column, HEADER, SECTIONS, TABLE_END};
 use crate::packed;
 use crate::{
-    LazyCatalog,
-    BeginError, Catalog, Content, DecodeError, InoId, NameId, OpenError, Section, Stat,
-    Transaction, WorkTreeKind,
+    BeginError, Catalog, Content, DecodeError, InoId, LazyCatalog, NameId, OpenError, Section,
+    Stat, Transaction, WorkTreeKind,
 };
 
 /// A small snapshot with every section non-empty and every column wider
@@ -17,7 +16,13 @@ use crate::{
 /// has two, so its check reads none.
 fn sample(name: &str) -> Vec<u8> {
     let scratch = Scratch::new(name);
-    commit(&scratch.path, |txn| {
+    sample_in(&scratch.path);
+    std::fs::read(super::snapshot(&scratch.path)).unwrap()
+}
+
+/// Commits the sample to `dir`.
+fn sample_in(dir: &Path) {
+    commit(dir, |txn| {
         txn.set_policy(hash(9));
         let mut w = txn.batch();
         let root = w.root(b"/s", dir_stat(1));
@@ -68,7 +73,6 @@ fn sample(name: &str) -> Vec<u8> {
         );
         txn.add(w);
     });
-    std::fs::read(super::snapshot(&scratch.path)).unwrap()
 }
 
 /// Where `section` starts in `bytes`, from its table.
@@ -1515,5 +1519,97 @@ fn a_names_table_checked_in_ranges_fails_as_one_pass_does() {
         let (serial, _) = decode(case, 1);
         assert!(serial.is_err(), "{label}: accepted");
         assert_eq!(decode(case, 4).0, serial, "{label}");
+    }
+}
+
+/// A tree answers every namespace accessor as the whole catalog does, and
+/// each stored field exactly when it was opened with it, `None` otherwise;
+/// a field it was not opened with is never read from the file.
+#[test]
+fn a_tree_agrees_with_the_whole_catalog_and_holds_only_its_fields() {
+    use crate::{Fields, Target};
+    let scratch = Scratch::new("decode-tree");
+    sample_in(&scratch.path);
+    let whole = Catalog::open(&scratch.path).unwrap().unwrap();
+    let singles = [
+        Fields::IDENTITY,
+        Fields::SIZE,
+        Fields::MTIME,
+        Fields::MTIME_NSEC,
+        Fields::CTIME,
+        Fields::CTIME_NSEC,
+        Fields::MODE,
+        Fields::OWNER,
+        Fields::NLINK,
+        Fields::REVEALED,
+    ];
+    let namespace = LazyCatalog::open(&scratch.path).unwrap().unwrap();
+    namespace.tree(Fields::NONE).unwrap();
+    for fields in [Fields::NONE, Fields::ALL].into_iter().chain(singles) {
+        let lazy = LazyCatalog::open(&scratch.path).unwrap().unwrap();
+        let tree = lazy.tree(fields).unwrap();
+        let read = lazy.bytes_read();
+        if fields == Fields::NONE {
+            assert_eq!(read, namespace.bytes_read());
+        } else {
+            assert!(read > namespace.bytes_read(), "{fields:?} reads its field");
+        }
+        assert_eq!(tree.fields(), fields);
+        assert_eq!(tree.generation(), whole.generation());
+        assert_eq!(tree.next_inode(), whole.next_inode());
+        assert!(tree.roots().eq(whole.roots()));
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        for (id, bytes) in whole.names() {
+            let name = whole.name(id);
+            assert_eq!(tree.name(id), name);
+            assert_eq!(tree.lookup(name.parent, bytes), Some(id));
+            a.clear();
+            b.clear();
+            tree.path(id, &mut a);
+            whole.path(id, &mut b);
+            assert_eq!(a, b);
+            assert_eq!(tree.resolve(&a), whole.resolve(&b));
+            let revealed = fields.contains(Fields::REVEALED);
+            assert_eq!(
+                tree.is_revealed(id),
+                revealed.then(|| whole.is_revealed(id))
+            );
+        }
+        for id in (0..whole.next_inode().0).map(InoId) {
+            assert_eq!(tree.kind(id), whole.kind(id));
+            assert_eq!(tree.link_target(id), whole.link_target(id));
+            let target = Target::Inode(id);
+            assert_eq!(tree.contents(target), whole.contents(target));
+            if whole.is_directory(id) {
+                assert!(tree.is_directory(id));
+                assert!(tree.entries(id).eq(whole.entries(id)));
+                assert_eq!(tree.has_children(id), whole.has_children(id));
+                assert_eq!(tree.entry_count(id), whole.entry_count(id));
+                a.clear();
+                b.clear();
+                tree.dir_path(id, &mut a);
+                whole.dir_path(id, &mut b);
+                assert_eq!(a, b);
+            }
+            let has = |field| fields.contains(field);
+            assert_eq!(
+                tree.identity(id),
+                has(Fields::IDENTITY).then(|| whole.identity(id))
+            );
+            assert_eq!(tree.size(id), has(Fields::SIZE).then(|| whole.size(id)));
+            assert_eq!(tree.mtime(id), has(Fields::MTIME).then(|| whole.mtime(id)));
+            assert_eq!(
+                tree.mtime_nsec(id),
+                has(Fields::MTIME_NSEC).then(|| whole.mtime_nsec(id))
+            );
+            assert_eq!(tree.ctime(id), has(Fields::CTIME).then(|| whole.ctime(id)));
+            assert_eq!(
+                tree.ctime_nsec(id),
+                has(Fields::CTIME_NSEC).then(|| whole.ctime_nsec(id))
+            );
+            assert_eq!(tree.mode(id), has(Fields::MODE).then(|| whole.mode(id)));
+            assert_eq!(tree.owner(id), has(Fields::OWNER).then(|| whole.owner(id)));
+            assert_eq!(tree.nlink(id), has(Fields::NLINK).then(|| whole.nlink(id)));
+        }
     }
 }

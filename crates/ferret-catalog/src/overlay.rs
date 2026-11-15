@@ -299,7 +299,9 @@ impl Pending {
         let mut p = self
             .parent
             .as_ref()
-            .map_or_else(Projection::default, |parent| parent.projection(family).clone());
+            .map_or_else(Projection::default, |parent| {
+                parent.projection(family).clone()
+            });
         let transactions = self.transactions(family)?;
         let base = match family {
             Family::Docs => base(&[Section::Docs, Section::Dormant])?,
@@ -398,167 +400,167 @@ fn check_inodes(
     next: [u32; 3],
     counts: &mut [u32; 4],
 ) -> Result<(), OpenError> {
-        // Only LifePut/InodeDelete affect liveness and counts below;
-        // most touched Namespace records are NamePut/DirPut and
-        // never match. Key the last-wins map on id alone instead of
-        // building a generic map over every touched record.
-        let mut final_rows: BTreeMap<u32, &Record> = BTreeMap::new();
-        for r in records {
-            if let Record::LifePut { id, .. } | Record::InodeDelete { id } = r.as_ref() {
-                final_rows.insert(*id, r.as_ref());
-            }
+    // Only LifePut/InodeDelete affect liveness and counts below;
+    // most touched Namespace records are NamePut/DirPut and
+    // never match. Key the last-wins map on id alone instead of
+    // building a generic map over every touched record.
+    let mut final_rows: BTreeMap<u32, &Record> = BTreeMap::new();
+    for r in records {
+        if let Record::LifePut { id, .. } | Record::InodeDelete { id } = r.as_ref() {
+            final_rows.insert(*id, r.as_ref());
         }
-        let mut births = BTreeSet::new();
-        for r in final_rows.values() {
-            match r {
-                Record::LifePut { id, kind, .. } => {
-                    if matches!(p.get(LIFE, *id), Some(Record::InodeDelete { .. })) {
-                        return Err(bad("retired inode reused"));
-                    }
-                    if *id >= counters[0] {
-                        births.insert(*id);
-                        counts[0] += 1;
-                        counts[2] += u32::from(*kind == Kind::Dir);
-                    } else if let Some(Record::LifePut { kind: old, .. }) = p.get(LIFE, *id) {
-                        if old != kind {
-                            return Err(bad("inode lifetime type changed"));
-                        }
-                    } else if (*id < base.base_dir_count()) != (*kind == Kind::Dir) {
-                        return Err(bad("base directory type changed"));
-                    }
-                }
-                Record::InodeDelete { id } => {
-                    if *id >= counters[0]
-                        || matches!(p.get(LIFE, *id), Some(Record::InodeDelete { .. }))
-                    {
-                        return Err(bad("delete absent inode"));
-                    }
-                    let dir = match p.get(LIFE, *id) {
-                        Some(Record::LifePut { kind, .. }) => *kind == Kind::Dir,
-                        _ => *id < base.base_dir_count(),
-                    };
-                    counts[0] = counts[0]
-                        .checked_sub(1)
-                        .ok_or_else(|| bad("inode counts"))?;
-                    counts[2] = counts[2]
-                        .checked_sub(u32::from(dir))
-                        .ok_or_else(|| bad("directory counts"))?;
-                }
-                _ => {}
-            }
-        }
-        check_births(&births, counters[0]..next[0], "inode allocation gaps")
     }
+    let mut births = BTreeSet::new();
+    for r in final_rows.values() {
+        match r {
+            Record::LifePut { id, kind, .. } => {
+                if matches!(p.get(LIFE, *id), Some(Record::InodeDelete { .. })) {
+                    return Err(bad("retired inode reused"));
+                }
+                if *id >= counters[0] {
+                    births.insert(*id);
+                    counts[0] += 1;
+                    counts[2] += u32::from(*kind == Kind::Dir);
+                } else if let Some(Record::LifePut { kind: old, .. }) = p.get(LIFE, *id) {
+                    if old != kind {
+                        return Err(bad("inode lifetime type changed"));
+                    }
+                } else if (*id < base.base_dir_count()) != (*kind == Kind::Dir) {
+                    return Err(bad("base directory type changed"));
+                }
+            }
+            Record::InodeDelete { id } => {
+                if *id >= counters[0]
+                    || matches!(p.get(LIFE, *id), Some(Record::InodeDelete { .. }))
+                {
+                    return Err(bad("delete absent inode"));
+                }
+                let dir = match p.get(LIFE, *id) {
+                    Some(Record::LifePut { kind, .. }) => *kind == Kind::Dir,
+                    _ => *id < base.base_dir_count(),
+                };
+                counts[0] = counts[0]
+                    .checked_sub(1)
+                    .ok_or_else(|| bad("inode counts"))?;
+                counts[2] = counts[2]
+                    .checked_sub(u32::from(dir))
+                    .ok_or_else(|| bad("directory counts"))?;
+            }
+            _ => {}
+        }
+    }
+    check_births(&births, counters[0]..next[0], "inode allocation gaps")
+}
 /// Checks a transaction's documents against the projection before it,
 /// and counts its births and deaths into `counts`. `base` has Docs and
 /// Dormant.
 fn check_docs(
     base: &Catalog,
     p: &Projection,
-        records: &[Arc<Record>],
-        counters: [u32; 3],
-        next: [u32; 3],
-        counts: &mut [u32; 4],
-    ) -> Result<(), OpenError> {
-        let mut final_rows = BTreeMap::new();
-        for r in records {
-            final_rows.insert(record_key(r), r.as_ref());
-        }
-        let mut births = BTreeSet::new();
-        for r in final_rows.values() {
-            let id = match r {
-                Record::DocPut { id, .. }
-                | Record::DocDelete { id }
-                | Record::DocDormant { id, .. }
-                | Record::DocForget { id } => *id,
-                _ => continue,
-            };
-            let (live, dormant) = match p.get(DOC, id) {
-                Some(Record::DocPut { hash, .. }) => (Some(*hash), None),
-                Some(Record::DocDormant { hash, .. }) => (None, Some(*hash)),
-                Some(_) => (None, None),
-                None => (
-                    base.doc_hash(crate::DocId(id)),
-                    base.dormant_hash(crate::DocId(id)),
-                ),
-            };
-            match r {
-                Record::DocPut { hash, .. } => {
-                    if id >= counters[2] {
-                        births.insert(id);
-                        counts[3] += 1;
-                    } else if let Some(old) = live.or(dormant) {
-                        if old != *hash {
-                            return Err(bad("document hash changed"));
-                        }
-                        counts[3] += u32::from(live.is_none());
-                    } else {
-                        return Err(bad("unassigned/forgotten document reused"));
-                    }
-                }
-                Record::DocDelete { .. } | Record::DocDormant { .. } => {
-                    let Some(hash) = live else {
-                        return Err(bad("delete absent document"));
-                    };
-                    if let Record::DocDormant { hash: retained, .. } = r
-                        && hash != *retained
-                    {
-                        return Err(bad("dormant hash changed"));
-                    }
-                    counts[3] = counts[3]
-                        .checked_sub(1)
-                        .ok_or_else(|| bad("document counts"))?;
-                }
-                Record::DocForget { .. } if dormant.is_none() => {
-                    return Err(bad("forget absent dormant document"));
-                }
-                _ => {}
-            }
-        }
-        check_births(&births, counters[2]..next[2], "document allocation gaps")
+    records: &[Arc<Record>],
+    counters: [u32; 3],
+    next: [u32; 3],
+    counts: &mut [u32; 4],
+) -> Result<(), OpenError> {
+    let mut final_rows = BTreeMap::new();
+    for r in records {
+        final_rows.insert(record_key(r), r.as_ref());
     }
+    let mut births = BTreeSet::new();
+    for r in final_rows.values() {
+        let id = match r {
+            Record::DocPut { id, .. }
+            | Record::DocDelete { id }
+            | Record::DocDormant { id, .. }
+            | Record::DocForget { id } => *id,
+            _ => continue,
+        };
+        let (live, dormant) = match p.get(DOC, id) {
+            Some(Record::DocPut { hash, .. }) => (Some(*hash), None),
+            Some(Record::DocDormant { hash, .. }) => (None, Some(*hash)),
+            Some(_) => (None, None),
+            None => (
+                base.doc_hash(crate::DocId(id)),
+                base.dormant_hash(crate::DocId(id)),
+            ),
+        };
+        match r {
+            Record::DocPut { hash, .. } => {
+                if id >= counters[2] {
+                    births.insert(id);
+                    counts[3] += 1;
+                } else if let Some(old) = live.or(dormant) {
+                    if old != *hash {
+                        return Err(bad("document hash changed"));
+                    }
+                    counts[3] += u32::from(live.is_none());
+                } else {
+                    return Err(bad("unassigned/forgotten document reused"));
+                }
+            }
+            Record::DocDelete { .. } | Record::DocDormant { .. } => {
+                let Some(hash) = live else {
+                    return Err(bad("delete absent document"));
+                };
+                if let Record::DocDormant { hash: retained, .. } = r
+                    && hash != *retained
+                {
+                    return Err(bad("dormant hash changed"));
+                }
+                counts[3] = counts[3]
+                    .checked_sub(1)
+                    .ok_or_else(|| bad("document counts"))?;
+            }
+            Record::DocForget { .. } if dormant.is_none() => {
+                return Err(bad("forget absent dormant document"));
+            }
+            _ => {}
+        }
+    }
+    check_births(&births, counters[2]..next[2], "document allocation gaps")
+}
 /// Checks a transaction's permission changes against the retained state
 /// before it: dormant hashes stay unique and within the cap. Costs are in
 /// the transaction's final document rows, not the retained table.
 fn advance_dormant(
-        base: &Catalog,
-        projection: &mut Projection,
-        records: &[Arc<Record>],
-        sequence: u64,
-    ) -> Result<(), OpenError> {
-        let mut final_rows = BTreeMap::new();
-        for record in records {
-            let id = match record.as_ref() {
-                Record::DocPut { id, .. }
-                | Record::DocDelete { id }
-                | Record::DocDormant { id, .. }
-                | Record::DocForget { id } => *id,
-                _ => continue,
-            };
-            final_rows.insert(id, record.as_ref());
-        }
-        let mut removed = Vec::new();
-        let mut added = Vec::new();
-        for (id, record) in final_rows {
-            let prior = match projection.get(DOC, id) {
-                Some(Record::DocDormant { hash, .. }) => Some(*hash),
-                Some(_) => None,
-                None => base.dormant_hash(crate::DocId(id)),
-            };
-            if let Some(hash) = prior {
-                removed.push((crate::DocId(id), hash));
-            }
-            if let Record::DocDormant { hash, .. } = record {
-                added.push((crate::DocId(id), *hash));
-            }
-        }
-        let Some(state) = projection.dormant.as_mut() else {
-            unreachable!("Docs projection initializes retained metadata");
+    base: &Catalog,
+    projection: &mut Projection,
+    records: &[Arc<Record>],
+    sequence: u64,
+) -> Result<(), OpenError> {
+    let mut final_rows = BTreeMap::new();
+    for record in records {
+        let id = match record.as_ref() {
+            Record::DocPut { id, .. }
+            | Record::DocDelete { id }
+            | Record::DocDormant { id, .. }
+            | Record::DocForget { id } => *id,
+            _ => continue,
         };
-        state
-            .advance(sequence, &removed, &added)
-            .map_err(OpenError::Decode)
+        final_rows.insert(id, record.as_ref());
     }
+    let mut removed = Vec::new();
+    let mut added = Vec::new();
+    for (id, record) in final_rows {
+        let prior = match projection.get(DOC, id) {
+            Some(Record::DocDormant { hash, .. }) => Some(*hash),
+            Some(_) => None,
+            None => base.dormant_hash(crate::DocId(id)),
+        };
+        if let Some(hash) = prior {
+            removed.push((crate::DocId(id), hash));
+        }
+        if let Record::DocDormant { hash, .. } = record {
+            added.push((crate::DocId(id), *hash));
+        }
+    }
+    let Some(state) = projection.dormant.as_mut() else {
+        unreachable!("Docs projection initializes retained metadata");
+    };
+    state
+        .advance(sequence, &removed, &added)
+        .map_err(OpenError::Decode)
+}
 impl Overlay {
     pub(crate) fn projection(&self, family: Family) -> &Projection {
         &self.families[family as usize]

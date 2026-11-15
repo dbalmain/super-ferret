@@ -4,7 +4,7 @@
 use super::*;
 
 impl Catalog {
-    /// One inode's whole row. Needs every section in [`Section::INODE`].
+    /// One inode's whole row.
     pub fn inode(&self, id: InoId) -> Inode {
         if let Some(Record::InodePut {
             stat, state, doc, ..
@@ -42,8 +42,8 @@ impl Catalog {
         }
     }
 
-    /// An inode's `(st_dev, st_ino)`. Needs [`Section::Dev`] and
-    /// [`Section::Ino`].
+    /// An inode's `(st_dev, st_ino)`. Needs `Dev` and
+    /// `Ino`.
     pub fn identity(&self, id: InoId) -> (u64, u64) {
         if let Some(Record::InodePut { stat, .. }) = self.overlay_inode(id) {
             return (stat.dev, stat.ino);
@@ -55,7 +55,7 @@ impl Catalog {
         )
     }
 
-    /// An inode's `st_size`. Needs [`Section::Size`].
+    /// An inode's `st_size`. Needs `Size`.
     pub fn size(&self, id: InoId) -> u64 {
         if let Some(Record::InodePut { stat, .. }) = self.overlay_inode(id) {
             return stat.size;
@@ -63,7 +63,7 @@ impl Catalog {
         self.blocked(Column::Size).get(id.0 as usize)
     }
 
-    /// An inode's mtime, in whole seconds. Needs [`Section::Mtime`].
+    /// An inode's mtime, in whole seconds. Needs `Mtime`.
     pub fn mtime(&self, id: InoId) -> i64 {
         if let Some(Record::InodePut { stat, .. }) = self.overlay_inode(id) {
             return stat.mtime_sec;
@@ -74,7 +74,7 @@ impl Catalog {
     /// The `st_size`s of inodes `64 * run` onwards, up to 64 of them, decoded
     /// together: one word of a bitset over inodes, for a pass that skips the
     /// words it has already cleared. Empty past the last inode. Needs
-    /// [`Section::Size`].
+    /// `Size`.
     pub fn size_run<'o>(&self, run: usize, out: &'o mut [u64; RUN]) -> &'o [u64] {
         let out = &mut out[..self.run_len(run)];
         self.blocked(Column::Size)
@@ -96,7 +96,7 @@ impl Catalog {
     }
 
     /// The mtimes, in whole seconds, of inodes `64 * run` onwards: as
-    /// [`Catalog::size_run`]. Needs [`Section::Mtime`].
+    /// [`Catalog::size_run`]. Needs `Mtime`.
     pub fn mtime_run<'o>(&self, run: usize, out: &'o mut [i64; RUN]) -> &'o [i64] {
         let mut raw = [0; RUN];
         let raw = &mut raw[..self.run_len(run)];
@@ -129,7 +129,7 @@ impl Catalog {
             .min(RUN)
     }
 
-    /// An inode's ctime, in whole seconds. Needs [`Section::Ctime`].
+    /// An inode's ctime, in whole seconds. Needs `Ctime`.
     pub fn ctime(&self, id: InoId) -> i64 {
         if let Some(Record::InodePut { stat, .. }) = self.overlay_inode(id) {
             return stat.ctime_sec;
@@ -154,7 +154,7 @@ impl Catalog {
     }
 
     /// An inode's `st_mode`: type and permission bits. Needs
-    /// [`Section::Mode`].
+    /// `Mode`.
     pub fn mode(&self, id: InoId) -> u32 {
         if let Some(Record::InodePut { stat, .. }) = self.overlay_inode(id) {
             return stat.mode;
@@ -162,7 +162,7 @@ impl Catalog {
         self.column(Column::Mode).lookup(id.0 as usize) as u32
     }
 
-    /// An inode's `(st_uid, st_gid)`. Needs [`Section::Owner`].
+    /// An inode's `(st_uid, st_gid)`. Needs `Owner`.
     pub fn owner(&self, id: InoId) -> (u32, u32) {
         if let Some(Record::InodePut { stat, .. }) = self.overlay_inode(id) {
             return (stat.uid, stat.gid);
@@ -172,7 +172,7 @@ impl Catalog {
     }
 
     /// An inode's `st_nlink`: for a directory, as the filesystem counts it,
-    /// ignored children included (D47). Needs [`Section::Nlink`].
+    /// ignored children included (D47). Needs `Nlink`.
     pub fn nlink(&self, id: InoId) -> u64 {
         if let Some(Record::InodePut { stat, .. }) = self.overlay_inode(id) {
             return stat.nlink;
@@ -181,7 +181,7 @@ impl Catalog {
     }
 
     /// An inode's document, when its state is `Hashed`. Needs
-    /// [`Section::Doc`].
+    /// `Doc`.
     pub fn doc(&self, id: InoId) -> Option<DocId> {
         if let Some(Record::InodePut { doc, .. }) = self.overlay_inode(id) {
             return doc.map(DocId);
@@ -192,7 +192,7 @@ impl Catalog {
     }
 
     /// What the last observation learnt about an inode's content (D37).
-    /// Needs [`Section::States`].
+    /// Needs `States`.
     pub fn state(&self, id: InoId) -> ContentState {
         if let Some(Record::InodePut { state, .. }) = self.overlay_inode(id) {
             return *state;
@@ -205,7 +205,7 @@ impl Catalog {
     /// `.` and `..`, counted before ignore rules dropped any (D47). `None`
     /// when the walk did not list it: unreadable, listing failed partway, or
     /// carried from a generation that did not know. Needs
-    /// [`Section::Entries`].
+    /// `Entries`.
     pub fn entry_count(&self, dir: InoId) -> Option<u32> {
         if let Some(Record::DirPut { entries, flags, .. }) = self.ns_record(overlay::DIR, dir.0) {
             return if flags & 8 != 0 { None } else { *entries };
@@ -215,7 +215,7 @@ impl Catalog {
             .map(|count| count as u32)
     }
 
-    /// The inode's file type. Needs [`Section::Links`] for a non-directory;
+    /// The inode's file type. Needs `Links` for a non-directory;
     /// it also loads the sparse Specials table. No stat column is read.
     pub fn kind(&self, id: InoId) -> Kind {
         if let Some(kind) = self.overlay.as_ref().and_then(|o| o.kind(id.0)) {
@@ -235,7 +235,7 @@ impl Catalog {
 
     /// [`Catalog::kind`] for inodes asked for mostly in rising order, as a
     /// pass over names or inodes asks: each search starts where the last
-    /// ended. Needs [`Section::Links`].
+    /// ended. Needs `Links`.
     pub fn kinds(&self) -> Kinds<'_> {
         Kinds {
             dirs: self.base_dir_count(),
@@ -247,7 +247,7 @@ impl Catalog {
     }
 
     /// A symlink's target, as `readlink` returned it. Needs
-    /// [`Section::Links`], which loads [`Section::Strings`].
+    /// `Links`, which loads `Strings`.
     pub fn link_target(&self, id: InoId) -> Option<&[u8]> {
         match self.family_record(Family::Aux, overlay::LINK, id.0) {
             Some(Record::LinkPut { target, .. }) => return Some(target),
