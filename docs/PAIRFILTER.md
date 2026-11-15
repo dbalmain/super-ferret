@@ -232,6 +232,28 @@ The shared `verify-100k` generator produced 100,000 documents and 2,679,000
 bytes: 500,000 filter bytes, five distinct pairs per document, 12.38 ns/byte.
 These are census measurements, not phrase-query latency measurements.
 
+### M2 storage measurement (2026-11-16)
+
+`ferret-bench pair-storage` rebuilt the copied catalog into a fresh
+directory with one reader, as the paced daemon follows. 13,694 documents
+(242,706,342 bytes; 3 changed since the catalog were skipped) stored
+12,569,588 pair-file bytes: 12,078,183 filter payload, none over the
+bound, plus 491,405 bytes (4.1%) of heads, offsets and chunk sums. That
+is 38.7% of this copy's 32,466,665-byte content index and 720,244 bytes
+above M0's forecast; 232,088 of those are corpus growth since M0 (the
+same-day census forecasts 12,081,432 filter bytes).
+
+Follow took 6.69 s against 4.17 s for main without pairs (+60%, one run
+each). The 2.52 s difference is 10.4 ns a byte, about M0's build cost, so
+extraction dominates, not the third write. Filter bytes also count toward
+the follow buffer: the same corpus published 7 segments instead of 6.
+
+Retained entries cannot be sized from history, so a replay purged 545
+live filters (M0's retained-entry count; the lowest DocIds): the pair
+files shrank by 556,728 bytes, payload plus 7,638 bytes of chunk sums,
+4.4% of the stored total. At the mean filter size, 545 entries would be
+about 481 KB.
+
 ## Tests
 
 The adjacent-unit property is tested in `ferret-query`, with a generator and
