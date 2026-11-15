@@ -711,13 +711,14 @@ will want D30's lazy inverse instead").
 number may follow as a pointer; it never stands in for the sentence. No
 milestone names, and no history or plans, in source.
 
-Do it with item 10, which must retarget those 29 references anyway. Check by
-grep: no `docs/S*.md` path and no milestone tag left under `crates/*/src`.
-Comment-only commits; `nix run .#fmt` will rewrap, so review that diff.
-
-**In progress:** `ferret-policy` and `ferret-text` comments have been reviewed;
-the remaining crates still need this audit. Item 10 must move the milestone
-documents and verify that all remaining source references are retargeted.
+**Done:** Source comments under `crates/*/src` state the implemented rules and
+no longer point to milestone documents. Decision numbers remain only as
+pointers beside the rule. `ferret/src/search.rs` was excluded by standing
+instruction. Benchmark output labels, diagnostic and fixture strings, and
+internal milestone-named identifiers were left unchanged; the done-note lists
+them and the grep results. Item 10 still needs to move the milestone documents
+to the companion repository and update any references outside this source
+scope.
 
 ### 21. Read the environment in one place
 
