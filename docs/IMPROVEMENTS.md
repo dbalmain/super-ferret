@@ -217,22 +217,18 @@ One `#[test]` per table, and the failure message names the row.
 
 **Proof.** Gates green, row counts equal, one named mutation per file.
 
-**Slice 1 progress (2026-11-15, base `cb5be68a`).** Shared scratch allocation,
-XDG setup, daemon spawning and readiness reads now live in the existing
-`tests/support/fixture.rs`. Daemon and watcher test clients connect through
-an open socket-directory handle. Round 1 completes the initial partial fix
-by anchoring test listener binds too, including the unit-test socket sites.
-The long-path regression now starts a real daemon and queries it; a drop
-guard removes its scratch directory on failure. Product behavior is unchanged. The original grep and daemon collected counts at this base
-are 731 and 89; these collected counts include generated and support tests.
-The table above consistently counts explicit definitions in each named file
-or directory, excluding macro-generated tests.
-Grep has 161 direct tests plus 570 macro-generated tests; daemon has 82
-direct tests plus seven in shared protocol support.
-The shared-fixture step preserves existing scenarios and adds one socket
-regression. The three find files are now `tests/find_cli.rs`, preserving
-all 52 tests (including two extended tests) and their assertions. The extended
-runner follows the renamed target. Grep and daemon table conversions remain.
+**Done in part; premise measured false (2026-11-15).** Kept: shared scratch,
+XDG, daemon spawning and readiness reads in `tests/support/fixture.rs`;
+socket binds and connects through a directory handle, so a long TMPDIR no
+longer breaks tests (a regression starts a real daemon over a 108-byte path);
+the three find files merged into `tests/find_cli.rs` with all 52 tests.
+
+Dropped: converting `grep.rs` (609 rows, 146 functions kept) and `daemon.rs`
+(52 rows, 78 functions kept) to tables removed 68 lines net out of about
+11,500: grep -113, daemon +46. Most scenarios carry bespoke set-up or
+lifecycle checks that do not fit a row. The conversion is kept on branch
+`i4` (`61c65a67`, `026777cd`) for reference. Do not table-drive the other
+targets for size; do it only where a file's rows really share one shape.
 
 ### 5. Move the content index to its own repository (decision D143)
 
