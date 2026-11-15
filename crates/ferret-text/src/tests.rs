@@ -196,7 +196,8 @@ fn a_non_ascii_letter_mid_run_moves_the_whole_run_to_the_char_path() {
     );
 }
 
-/// D9's example: the acronym rule needs one byte of lookahead.
+/// The acronym rule needs one byte of lookahead to split before the last
+/// capital.
 #[test]
 fn an_acronym_splits_before_its_last_capital() {
     expect(

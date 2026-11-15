@@ -6,9 +6,7 @@
 //! file, and `oracle` asks `git check-ignore` the
 //! same question, so no expected value rests on a reading of the manual alone.
 //! `differential` keeps the seeded random comparison with git.
-//!
-//! Written blind (D16): from `gitignore(5)`, `.ai/matcher-behaviours.md` and
-//! git as an oracle; neither `ignore`'s nor `globset`'s tests were read.
+
 #![cfg(unix)]
 
 mod anchoring;

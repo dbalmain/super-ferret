@@ -1,15 +1,13 @@
-//! T1 (DECISIONS.md D65 update — token policy, answered C): base64-like runs
-//! leave the content term index. [`tokenize_terms`] is what the term index
-//! holds; [`base64_runs`] is the detector it and the query planner share, so
-//! the two cannot disagree about what a blob is. Trigrams never consult it,
-//! so `grep:` and regex still see every byte.
+//! Base64-like runs leave the content term index. [`tokenize_terms`] is what
+//! the term index holds; [`base64_runs`] is the detector it and the query
+//! planner share, so the two cannot disagree about what a blob is. Trigrams
+//! never consult it, so `grep:` and regex still see every byte.
 //!
-//! The detector was measured on branch `wt/tokens` (docs/TOKENS.md § T1
-//! detector): on `$HOME` it halves codec 1's term index for 2.6% more follow
-//! CPU. Its false suppressions are identifiers built from short capitalised
-//! words and digits (about 4% of reviewed code runs) and SVG path data.
-//! Changing anything here changes what an index holds: bump
-//! [`TERM_VERSION`](crate::TERM_VERSION).
+//! Measurements in docs/TOKENS.md show that the detector halves codec 1's term
+//! index for 2.6% more follow CPU on `$HOME`. Its false suppressions are
+//! identifiers built from short capitalised words and digits (about 4% of
+//! reviewed code runs) and SVG path data. Changing anything here changes what
+//! an index holds: bump [`TERM_VERSION`](crate::TERM_VERSION).
 
 use std::ops::Range;
 

@@ -32,11 +32,10 @@ use std::path::PathBuf;
 pub use grep::{GrepGlobError, GrepIgnore, GrepSelection};
 pub use rules::DirRules;
 
-/// What setup writes to a new global ignore file: the M1 list, measured on
-/// Dave's tree (research M1), less `vendor/`, `dist/` and `build/`, which
-/// rg searches when they are committed (D124). In sections a user can
-/// comment out. After that the file is the user's; nothing here applies
-/// these patterns by itself.
+/// Default contents for a new global ignore file, grouped so users can
+/// comment out sections. `vendor/`, `dist/` and `build/` are omitted because
+/// rg searches them when they are committed (D124). The file belongs to the
+/// user; nothing here applies these patterns by itself.
 /// `result` has no slash: Nix's `result` is a symlink.
 pub const DEFAULT_IGNORE: &str = "\
 # ferret's global ignore file: gitignore syntax, applied under every root,

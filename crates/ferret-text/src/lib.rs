@@ -4,9 +4,8 @@
 //! Versioned, because segments record the version that wrote them. The one
 //! place tokens are defined: indexing and query parsing both call it.
 //! [`tokenize`] is the streaming form the content index uses; [`tokens`] and
-//! [`has_token`] wrap it for D54's name terms. The implementation it replaced
-//! is the test oracle in `tests.rs`, and the token sequence must stay
-//! byte-identical to it while [`TOKENIZER_VERSION`] is 1.
+//! [`has_token`] wrap it for name terms. The token sequence must stay
+//! byte-identical to the oracle in `tests.rs` while [`TOKENIZER_VERSION`] is 1.
 //!
 //! Knows nothing about files or ids.
 
@@ -21,10 +20,10 @@ pub use blob::{BASE64_MIN, base64_runs, has_base64_run, tokenize_terms};
 pub const TOKENIZER_VERSION: u32 = 1;
 
 /// What the content term index holds: [`TOKENIZER_VERSION`]'s tokens less
-/// T1's base64-like runs ([`tokenize_terms`]). Term segments and the index
+/// base64-like runs ([`tokenize_terms`]). Term segments and the index
 /// manifest record it, and an index recording another value is discarded
 /// and rebuilt. Change it when either the tokenizer or the blob detector
-/// changes. Version 1 was the tokenizer alone, before T1.
+/// changes.
 pub const TERM_VERSION: u32 = 2;
 
 /// Change when the raw-byte trigram extraction contract changes.
@@ -83,13 +82,13 @@ impl Scratch {
     }
 }
 
-/// D9: whole alphanumeric/underscore runs, then identifier parts, lowercased.
+/// Whole alphanumeric/underscore runs, then identifier parts, lowercased (D9).
 /// Invalid UTF-8 bytes separate runs. Duplicates are allowed; index builders
 /// deduplicate within a name before writing its postings.
 ///
 /// ASCII runs take a byte-table path; a run containing any other alphanumeric
 /// character takes the per-`char` path. Tokens are not capped: the content
-/// indexer applies [`cap`] itself, because D54's name terms must match whole
+/// indexer applies [`cap`] itself, because name terms must match whole
 /// runs of any length.
 pub fn tokenize(bytes: &[u8], scratch: &mut Scratch, mut emit: impl FnMut(Token<'_>)) {
     let ControlFlow::Continue(()) = tokenize_until(bytes, scratch, |token| {
