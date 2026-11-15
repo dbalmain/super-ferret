@@ -299,7 +299,8 @@ about 481 KB.
 `ferret-bench pair-query <catalog-dir> <fresh-work-dir>` against a
 copy of the live state (37,089,286 bytes, against D66's 392 MB merged
 index). It follows the copied catalog into a fresh index with pairs
-(13,724 documents, 243,999,207 bytes), merges it to one segment, then
+(13,724 documents of 243,999,207 bytes; about 40.7 MB of index),
+merges it to one segment, then
 copies that index without its `.pair` file. Both arms open the same
 segment; the plain one reads every filter as absent (Rule 3).
 
@@ -310,7 +311,9 @@ disk. Every query is content-driven. Each runs in both arms, the order
 alternating, on one verifying thread (`Readers::One`):
 
 - **index evicted**: every file of the arm's index dropped with
-  `posix_fadvise` `DONTNEED`, documents warm;
+  `posix_fadvise` `DONTNEED`, documents warm (not guaranteed for the
+  arm that runs first, which may meet cold documents; this column's
+  ratio is the least reliable of the three);
 - **all evicted**: also every document the plain arm reads, found by a
   discovery pass that reads nothing (read-only opens, no root, no
   `drop_caches`);
