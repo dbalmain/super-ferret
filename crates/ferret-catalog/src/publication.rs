@@ -37,7 +37,8 @@ pub(crate) fn hit(point: Point) -> io::Result<()> {
         }
     }
     #[cfg(debug_assertions)]
-    if std::env::var_os("FERRET_CATALOG_TEST_FAIL")
+    if crate::fault_environment()
+        .0
         .is_some_and(|name| name.to_str() == Some(&format!("{point:?}")))
     {
         return Err(io::Error::other(format!("injected failure at {point:?}")));

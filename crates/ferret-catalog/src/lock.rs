@@ -57,7 +57,7 @@ mod refusal {
     use std::path::Path;
 
     pub(super) fn record(path: &Path, file: &File) {
-        let Some(target) = std::env::var_os("FERRET_LOCK_DIAG") else {
+        let Some(target) = crate::fault_environment().1 else {
             return;
         };
         let report = report(path, file);

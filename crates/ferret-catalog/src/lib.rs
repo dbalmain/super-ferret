@@ -124,3 +124,13 @@ impl ContentState {
 pub fn checkpoint_checksum(bytes: &[u8]) -> Hash {
     generation::checksum(bytes)
 }
+
+/// Debug-only process seams shared by publication and lock diagnostics.
+/// Keeping these here avoids threading test controls through every writer.
+#[cfg(debug_assertions)]
+fn fault_environment() -> (Option<std::ffi::OsString>, Option<std::ffi::OsString>) {
+    (
+        std::env::var_os("FERRET_CATALOG_TEST_FAIL"),
+        std::env::var_os("FERRET_LOCK_DIAG"),
+    )
+}
