@@ -8627,3 +8627,53 @@ graph change, and query seeing policy's other APIs is harmless because
 `ferret` already links both. Change to C if you want `ferret-query` to stay
 buildable without the ignore machinery, for example if query might ever be
 extracted like the content index (D143).
+
+## D148 — Whether to copy GNU's shifted `now` in a standard-time overlap
+
+**Status: Open; review round 1, 2026-11-15.** The original timezone brief
+requires an options brief instead of choosing a GNU bug to copy.
+
+**Question:** Should ferret copy GNU find 4.11.0 when an unambiguous reference
+instant is reinterpreted during a backward change to a standard offset?
+
+**Oracle evidence:** Both clocks are fixed at Unix 1709226000, namely
+2024-02-29T17:00Z, with `TZDIR=/etc/zoneinfo`. Status-checked bisection gives:
+
+| Argument            | UTC cutoff in Asia/Almaty |
+| ------------------- | ------------------------- |
+| `now`               | 2024-02-29T18:00Z         |
+| `today`             | 2024-02-29T18:00Z         |
+| `1 second ago`      | 2024-02-29T17:59:59Z      |
+| `@1709226000`       | 2024-02-29T17:00Z         |
+| `2024-02-29T17:00Z` | 2024-02-29T17:00Z         |
+
+Under `TZ=UTC`, `now` has cutoff 17:00Z and `1 second ago` has 16:59:59Z.
+Almaty's offset changes from +06 to +05 at 18:00Z; both sides have DST flag
+zero. The earlier repeated local hour is mapped to its later occurrence.
+Thus GNU's `now` can exclude files modified *after* the supplied instant.
+Ferret currently preserves the reference instant for these clock arguments.
+The first differing Almaty sample is the affected hour starting at 17:00Z.
+
+The final audit made 202,563 comparisons across 26 zone modes and 5,625
+zone/instant pairs. Nine differ: `now`, `today`, and `24 hours ago` in one
+sampled overlap hour each for Almaty, Moscow, and Caracas. The other 202,554
+comparisons agree, including all calendar conversions, rejections, and seeds.
+The sweep includes Asuncion's October 15 relabelling and shorter day counts.
+Moscow shifts 2014-10-25T21:00Z to 22:00Z; Caracas shifts 2007-12-09T07:00Z
+back to 06:30Z. These are the same reference-wall-clock anomaly.
+
+- **A — Match GNU normalisation.** Reinterpret the reference wall clock,
+  including for `now`, before subtracting clock units. Keeps exact GNU
+  compatibility, but shifts a known instant forward by an hour in this case.
+- **B — Preserve the actual instant.** Keep `now` and elapsed clock units
+  anchored to the supplied instant. Document and test this precise GNU
+  disagreement as an owned exception. Keeps the expected time semantics,
+  but requires a deliberate differential exception.
+- **C — Reject affected clock arguments.** Diagnose ambiguous reference wall
+  clocks. Avoids silently shifting the instant, but rejects valid `now`
+  queries and requires a zone read even for otherwise elapsed operations.
+
+**Recommendation:** B. The reference is already an instant, not ambiguous
+local input. **Would change it:** Dave explicitly prioritising exact GNU
+compatibility here, or a revised pinned oracle eliminating the anomaly.
+No option has been implemented; the failing differential remains visible.
