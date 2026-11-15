@@ -27,7 +27,7 @@
 //! [`TextAtom::read`] does the I/O, [`TextAtom::cursor`] none.
 
 use crate::GrepAtom;
-use ferret_index::{Atom, Candidates, Certainty, Cursor, Pinned, ReadError};
+use ferret_index::{Atom, Candidates, Certainty, Cursor, Pinned, Probe, ReadError};
 use ferret_text::{cap, exact_under_cap, has_base64_run};
 
 use ferret_verify::{Grep, Text, TextMatcher};
@@ -213,13 +213,33 @@ impl TextAtom {
             }),
             _ => None,
         };
-        let units = || Cursor::maybe(Cursor::and(self.units.iter().map(term).collect()));
-        let tree = match whole {
-            Some(whole) if self.units.is_empty() => whole,
-            Some(whole) => Cursor::or(vec![whole, units()], pinned.live().bound(), stopped)?,
-            None => units(),
-        };
+        let units = (!self.units.is_empty())
+            .then(|| Cursor::maybe(Cursor::and(self.units.iter().map(term).collect())));
+        let tree = phrase_cursor(whole, units, None, pinned.live().bound(), stopped)?;
         Ok(pinned.atom(tree))
+    }
+}
+
+/// The phrase planner's whole-token alternative stays outside its pair probe.
+/// M3 supplies the pair probe here; uncovered candidates join through
+/// `Pinned::atom` after this composition, so they cannot be rejected by it.
+pub(crate) fn phrase_cursor<'a>(
+    whole: Option<Cursor<'a>>,
+    units: Option<Cursor<'a>>,
+    pairs: Option<Probe<'a>>,
+    bound: u32,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Cursor<'a>, ReadError> {
+    let Some(units) = units else {
+        return Ok(whole.unwrap_or(Cursor::Empty));
+    };
+    let units = match pairs {
+        Some(probe) => Cursor::filter(units, probe),
+        None => units,
+    };
+    match whole {
+        Some(whole) => Cursor::or(vec![whole, units], bound, stopped),
+        None => Ok(units),
     }
 }
 

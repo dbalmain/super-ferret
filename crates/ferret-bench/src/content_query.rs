@@ -45,7 +45,7 @@ use std::time::{Duration, Instant};
 use ferret_catalog::{Catalog, NameId, Target};
 use ferret_index::{DocSet, Pinned, View};
 use ferret_query::{Content, ContentReport, DocNames, NameIndex, Query, Side};
-use ferret_text::{Kind, Scratch, tokenize};
+use ferret_text::{Kind, Scratch, tokenize, units as tokenize_units};
 use ferret_verify::Text;
 
 /// Queries per class.
@@ -654,18 +654,8 @@ pub(crate) fn pick_phrases(catalog: &Catalog, live: &DocSet) -> crate::Result<Ve
         if !read_name(catalog, name, &mut path, &mut bytes) {
             continue;
         }
-        // The document's units: per run, its parts, or the whole run.
         let mut units: Vec<Vec<u8>> = Vec::new();
-        let (mut run_start, mut parts) = (0, false);
-        tokenize(&bytes, &mut scratch, |token| {
-            match token.kind {
-                Kind::Whole => (run_start, parts) = (units.len(), false),
-                Kind::Part if !parts => {
-                    units.truncate(run_start);
-                    parts = true;
-                }
-                Kind::Part => {}
-            }
+        tokenize_units(&bytes, &mut scratch, |token| {
             units.push(token.bytes.to_vec());
         });
         if units.len() < 2 {
@@ -971,12 +961,14 @@ pub(crate) fn regex_identifiers(
     for attempt in 0..PER_CLASS * PHRASE_TRIES {
         let bytes = fs::read(snapshot.path(ids[rng.below(ids.len() as u64) as usize]))?;
         let mut runs: Vec<(std::ops::Range<usize>, Vec<std::ops::Range<usize>>)> = Vec::new();
-        tokenize(&bytes, &mut scratch, |token| match token.kind {
-            Kind::Whole => runs.push((token.run, Vec::new())),
-            Kind::Part => {
-                if let Some((_, parts)) = runs.last_mut() {
-                    parts.push(token.run);
-                }
+        tokenize(&bytes, &mut scratch, |token| {
+            if token.kind == Kind::Whole {
+                runs.push((token.run.clone(), Vec::new()));
+            }
+            if token.is_unit()
+                && let Some((_, parts)) = runs.last_mut()
+            {
+                parts.push(token.run);
             }
         });
         for (run, parts) in runs {

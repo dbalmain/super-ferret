@@ -67,7 +67,7 @@
 use std::ops::{ControlFlow, Range};
 use std::sync::{LazyLock, OnceLock};
 
-use ferret_text::{Scratch, Token, tokenize, tokenize_until};
+use ferret_text::{Kind, Scratch, Token, tokenize, tokenize_until};
 use regex::bytes::Regex;
 
 use crate::Trigrams;
@@ -214,7 +214,7 @@ impl Text {
                 token: token.bytes.to_vec(),
                 raw: token.run,
             };
-            if token.kind == ferret_text::Kind::Whole {
+            if token.kind == Kind::Whole {
                 runs += 1;
                 whole = Some(unit.clone());
             }
@@ -412,10 +412,12 @@ impl TextMatcher {
         }
     }
 
+    /// Test seam for pair-screen soundness; not a product matching entry point.
     /// Finds only the adjacent-unit alternative, tokenizing all of `doc`.
     /// Uses the same walk and equality as [`Self::find`], with the independent
     /// whole-token alternative disabled. Necessary screens for the unit arm
     /// can be checked against this without treating whole-token hits as units.
+    #[doc(hidden)]
     pub fn find_units(&mut self, text: &Text, doc: &[u8]) -> Option<Range<usize>> {
         self.stats.documents += 1;
         self.stats.whole += 1;

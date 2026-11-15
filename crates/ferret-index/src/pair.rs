@@ -40,21 +40,6 @@ impl PairFilter {
                 .all(|bit| self.bytes[bit / 8] & (1 << (bit % 8)) != 0)
     }
 
-    /// Admission at the pair gate. `alternative` means an independent arm
-    /// (a one-run whole-token hit) already keeps the candidate. Its pairs
-    /// must not be consulted. This is an in-memory decision; the planner
-    /// will supply the arms in M3.
-    pub fn admits(
-        alternative: bool,
-        filter: Option<&Self>,
-        keys: impl IntoIterator<Item = u64>,
-    ) -> bool {
-        if alternative {
-            return true;
-        }
-        Self::allows(filter, keys)
-    }
-
     /// Absent filters keep candidates, including uncovered documents and
     /// filters discarded for a version mismatch. Zero query pairs also pass.
     pub fn allows(filter: Option<&Self>, keys: impl IntoIterator<Item = u64>) -> bool {

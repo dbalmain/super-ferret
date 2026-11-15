@@ -3,7 +3,8 @@
 //! splitting or folding rule. Planner/storage integration remains M2/M3.
 
 use ferret_index::pair::PairFilter;
-use ferret_text::{Scratch, has_base64_run, pair_key, pair_keys, units};
+use ferret_index::{Certainty, Cursor, DocSet, Probe};
+use ferret_text::{Scratch, has_base64_run, pair_keys, phrase_keys, units};
 use ferret_verify::{Text, TextMatcher};
 
 #[derive(Clone, Copy)]
@@ -14,6 +15,9 @@ enum Case {
     SigmaText,
     SigmaSensitive,
     DottedKelvin,
+    KelvinCross,
+    SigmaCross,
+    DottedCrossRejected,
     Blob,
     Whole,
     Parts,
@@ -31,6 +35,9 @@ const CASES: &[(Case, &str)] = &[
     (Case::SigmaText, "sigma_text"),
     (Case::SigmaSensitive, "sigma_case"),
     (Case::DottedKelvin, "dotted_kelvin"),
+    (Case::KelvinCross, "kelvin_cross"),
+    (Case::SigmaCross, "sigma_cross"),
+    (Case::DottedCrossRejected, "dotted_cross_rejected"),
     (Case::Blob, "inside_blob"),
     (Case::Whole, "one_run_whole_token"),
     (Case::Parts, "one_run_parts"),
@@ -85,7 +92,7 @@ fn generate(case: Case, seed: usize) -> Sample {
         }
         Case::UnicodeCap => {
             let long = format!("{}é{}", "a".repeat(63), "𐐨".repeat(1 + seed % 17));
-            let phrase = if seed.is_multiple_of(2) {
+            let phrase = if (seed / 2).is_multiple_of(2) {
                 format!("{long} beta")
             } else {
                 format!("alpha {long}")
@@ -95,6 +102,20 @@ fn generate(case: Case, seed: usize) -> Sample {
         Case::SigmaText | Case::SigmaSensitive => {
             sample.case = matches!(case, Case::SigmaSensitive);
             ("ΑΣΒc tail".into(), "ΑΣ Βc".into())
+        }
+        Case::KelvinCross | Case::SigmaCross => {
+            sample.case = false;
+            if matches!(case, Case::KelvinCross) {
+                ("KValue".into(), "k value".into())
+            } else {
+                ("ΑΣΒc".into(), "ας βc".into())
+            }
+        }
+        Case::DottedCrossRejected => {
+            sample.case = false;
+            sample.adjacent = false;
+            sample.matched = false;
+            ("İThing".into(), "i\u{307} thing".into())
         }
         Case::DottedKelvin => ("İThing KValue".into(), "İ Thing K Value".into()),
         Case::Blob => {
@@ -158,10 +179,14 @@ fn generate(case: Case, seed: usize) -> Sample {
     sample
 }
 
-fn filter(doc: &[u8]) -> PairFilter {
+fn filter(doc: &[u8]) -> (PairFilter, Vec<u64>) {
     let mut keys = Vec::new();
     pair_keys(doc, &mut Scratch::default(), |key| keys.push(key));
-    PairFilter::new(&mut keys)
+    keys.sort_unstable();
+    keys.dedup();
+    let exact = keys.clone();
+    let filter = PairFilter::new(&mut keys);
+    (filter, exact)
 }
 
 #[test]
@@ -184,13 +209,24 @@ fn generated_adjacent_units() {
                 adjacent, sample.adjacent,
                 "{name} seed={seed}: unit matcher"
             );
-            let filter = filter(&sample.doc);
-            let query: Vec<_> = text.units().collect();
-            let keys = query.windows(2).map(|pair| pair_key(pair[0], pair[1]));
-            if adjacent {
+            let (filter, exact) = filter(&sample.doc);
+            for &key in &exact {
                 assert!(
-                    PairFilter::admits(false, Some(&filter), keys),
-                    "{name} seed={seed}: adjacent-unit pair rejected"
+                    filter.contains(key),
+                    "{name} seed={seed}: inserted key rejected"
+                );
+            }
+            if adjacent {
+                let keys: Vec<_> = phrase_keys(text.units()).collect();
+                for &key in &keys {
+                    assert!(
+                        exact.binary_search(&key).is_ok(),
+                        "{name} seed={seed}: exact adjacent-unit pair missing"
+                    );
+                }
+                assert!(
+                    PairFilter::allows(Some(&filter), keys),
+                    "{name} seed={seed}: Bloom adjacent-unit pair rejected"
                 );
             }
         }
@@ -205,11 +241,24 @@ fn one_run_whole_token() {
     let whole = matcher.find(&text, doc).is_some();
     assert!(whole);
     assert!(matcher.find_units(&text, doc).is_none());
-    let filter = filter(doc);
+    let (filter, _) = filter(doc);
     assert!(filter.is_empty());
-    // A poison iterator proves the whole-token arm never consults pairs.
-    let unconsulted = std::iter::from_fn(|| panic!("one_run_whole_token: pair arm consulted"));
-    assert!(PairFilter::admits(whole, Some(&filter), unconsulted));
+    assert!(!PairFilter::allows(
+        Some(&filter),
+        phrase_keys(text.units())
+    ));
+    let docs = DocSet::new(1, [0]);
+    // The real planner composition keeps the whole-token hit even when
+    // its pair probe says No. M3 supplies the pair-specific Probe here.
+    let mut cursor = crate::content::phrase_cursor(
+        Some(Cursor::bits(&docs, Certainty::Yes)),
+        Some(Cursor::Empty),
+        Some(Probe::Cursor(Cursor::Empty)),
+        1,
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(cursor.next_geq(0), Some((0, Certainty::Yes)));
 }
 
 #[test]
@@ -217,8 +266,10 @@ fn absent_filter() {
     let text = Text::new(b"alpha beta", false).unwrap();
     let doc = b"alpha beta";
     assert!(TextMatcher::new().find(&text, doc).is_some());
-    let key = pair_key(b"alpha", b"beta");
-    assert!(PairFilter::admits(false, None, [key]), "absent_filter");
-    let empty = filter(b"");
-    assert!(!PairFilter::admits(false, Some(&empty), [key]));
+    assert!(
+        PairFilter::allows(None, phrase_keys(text.units())),
+        "absent_filter"
+    );
+    let (empty, _) = filter(b"");
+    assert!(!PairFilter::allows(Some(&empty), phrase_keys(text.units())));
 }

@@ -7,8 +7,10 @@ document over its adjacent-unit pairs, probed before a phrase candidate is read
 and verified.
 
 M0 census and M1 in-memory correctness are implemented; storage and
-query-plan integration are not. Facts marked **checked** were read from the
-code at that commit. Sizes and timings are D66's, measured in the private
+query-plan integration are not.
+
+Facts marked **checked** were read from the code at
+that commit. Sizes and timings are D66's, measured in the private
 `pair-fp-bench` repository, not re-measured here.
 
 ## What D66 fixed
@@ -27,6 +29,8 @@ code at that commit. Sizes and timings are D66's, measured in the private
 them, every pair of P probes positive in filter(D). Separately, the plan
 keeps candidates admitted by the whole-token alternative or an absent filter.
 The whole-token arm stays outside the pair gate; absent means Maybe.
+A violation is a silently missing result, and no gate notices it unless a test
+compares against the unfiltered answer.
 
 Found by `one_run_whole_token`: `HttpRequest` matches `httprequest`.
 
@@ -147,6 +151,9 @@ the existing segment container (head, section table, chunk checksums).
 
 ## Writing
 
+Soundness is about the indexed bytes: a file changed before the crawl notices
+may lose a lucky hit on its new bytes, which is acceptable for a stale index.
+
 - **Follow.** `extract.rs` workers already hold the whole document (**checked**:
   `read(doc, &mut self.bytes)`). Each computes the pair keys, sorts and dedups
   them, builds the filter, and hands the bytes to the writer with the terms.
@@ -199,6 +206,14 @@ Build cost, including tokenization, key sorting/dedup and Bloom construction,
 excluding document I/O: 9.95 ns/byte. Distinct pairs per document:
 p50 305, p90 1,608, p99 9,319, maximum 129,953.
 
+The census population equals the catalog live DocIds used by the content
+index: binary, over-cap and faulted inodes have no `Catalog::doc`. On the
+copy, all 13,598 census DocIds are covered live content documents (zero set
+difference). Physical segments additionally count 545 retained dead/dormant
+entries; these are outside the live-filter forecast. Historical filter
+retention overhead must be measured once M2 stores filters. No census rerun
+was needed for the equal live populations.
+
 The shared `verify-100k` generator produced 100,000 documents and 2,679,000
 bytes: 500,000 filter bytes, five distinct pairs per document, 12.38 ns/byte.
 These are census measurements, not phrase-query latency measurements.
@@ -214,9 +229,10 @@ for every document D and phrase P:
         ⇒ every adjacent pair of P probes positive in filter(D)
 ```
 
-`find_units` runs the real verifier's walk and equality with only the
-independent whole-token alternative disabled. Both verifier and pair builder
-use `Token::is_unit` from `ferret-text`; tests never restate splitting or fold.
+The hidden `find_units` test seam runs the real verifier's walk and equality
+with only the independent whole-token alternative disabled. Both verifier and
+pair builder use `Token::is_unit` from `ferret-text`; tests never restate
+splitting or fold.
 The generated cases also drive ordinary `TextMatcher::find`.
 
 The separate admission property is:
@@ -226,12 +242,15 @@ whole-token alternative admits ⇒ keep, without consulting the pair arm
 filter absent                 ⇒ keep
 ```
 
-M1 implements this in-memory decision in `PairFilter::admits`. M3 must wire
-that decision into the actual plan shapes above; M1 does not claim planner
-integration or storage-history coverage.
+`content::phrase_cursor` composes the actual planner's whole-token and unit
+arms. `TextAtom::cursor` calls it today without a pair probe; M3 must attach
+its probe there. The whole-token alternative remains outside the filter.
+`PairFilter::allows` implements absent-filter admission. The tests exercise
+this planner composition and the real filter; storage-history coverage is M3.
 
 The generator's named cases are `long_left`, `long_right`, `unicode_cap`,
-`sigma_text`, `sigma_case`, `dotted_kelvin`, `inside_blob`,
+`sigma_text`, `sigma_case`, `dotted_kelvin`, `kelvin_cross`, `sigma_cross`,
+`dotted_cross_rejected`, `inside_blob`,
 `one_run_whole_token`, `one_run_parts`, `zero_units`, `one_unit`,
 `single_unit_phrase`, `repeated_unit` and `generated_units`. They cover a
 unit longer than 64 bytes on either side, a UTF-8 cap boundary, final `Σ` in
@@ -239,13 +258,23 @@ a part before its run's end in both case modes, `İ` and Kelvin, units inside
 a document blob but outside a query blob, both single-run alternatives,
 zero/one document units, and `a a a`. Generated unit spans come directly
 from the shared stream, with punctuation, invalid UTF-8, NUL and whitespace
-between runs. Every case checks expected matcher acceptance so implications
-cannot pass vacuously.
+between runs. Cases assert their expected matcher result, including deliberate
+negative cases (`zero_units`, `one_unit`, `dotted_cross_rejected` and the unit
+arm of `one_run_whole_token`). Single-unit phrases have no pairs. There are
+8,704 checks, not 8,704 distinct samples: several named cases are fixed inputs.
+Positive multi-unit cases check exact key membership before Bloom probes;
+every inserted document key is also checked against the Bloom filter.
 
 `one_run_whole_token` separately asserts that the whole-token alternative
 admits `HttpRequest` against `httprequest`, while the unit matcher rejects
-it. A poison pair iterator proves the pair arm is not consulted.
-`absent_filter` distinguishes an absent filter from a present empty filter.
+it. The actual planner composition preserves the whole-token hit while its
+pair probe says No. `absent_filter` distinguishes an absent filter from a
+present empty filter. Query keys use product `ferret_text::phrase_keys`, the
+path M3 must reuse with the verifier's lowercase units.
+
+The version fixture pins `TOKENIZER_VERSION`, `TERM_VERSION` and
+`PAIR_VERSION` together. A token-version move requires reconsidering the unit
+stream and bumping `PAIR_VERSION` if it changed, then updating the fixture.
 
 Then, end to end: for a generated corpus and phrase set, the filtered query
 returns exactly the rows the unfiltered query does, with merges, a D142 retry, a
