@@ -250,7 +250,7 @@ fn one_run_whole_token() {
     ));
     let docs = DocSet::new(1, [0]);
     // The real planner composition keeps the whole-token hit even when
-    // its pair probe says No. M3 supplies the pair-specific Probe here.
+    // its pair probe says No; pair_plan.rs drives the real Probe::Pairs.
     let mut cursor = crate::content::phrase_cursor(
         Some(Cursor::bits(&docs, Certainty::Yes)),
         Some(Cursor::Empty),

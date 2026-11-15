@@ -6,8 +6,8 @@ Written 2026-11-14 against main at `1284e8b9`. This is the design for
 document over its adjacent-unit pairs, probed before a phrase candidate is read
 and verified.
 
-M0 census, M1 in-memory correctness and M2 storage are implemented.
-Query-plan integration and phrase latency measurement remain M3 and M4.
+M0 census, M1 in-memory correctness, M2 storage and M3 query-plan
+integration are implemented. Phrase latency measurement remains M4.
 
 Facts marked **checked** were read from the code at
 that commit. Sizes and timings are D66's, measured in the private
@@ -125,6 +125,21 @@ several runs            Filter(Maybe(And(units)), pairs)
 (`ferret-index/src/cursor.rs`), and `Estimate::enumerable` already anticipates
 "a per-document filter cannot; it can only be probed". The new pieces are a
 `Probe` arm for pairs and a `Source::Pairs`.
+
+**As built in M3.** `Source::Pairs(view)` answers `Atom::Pairs(keys)`, the
+keys from `ferret_text::phrase_keys(text.units())`, with
+`Candidates::Pairs(PairKeys)`: the view's pair files (shared `Arc`s) and
+the keys. It is not enumerable, so `Candidates::cursor` returns an
+`Option`. `Probe::Pairs` answers No when the document's filter lacks a
+key and Maybe otherwise, an absent filter included; it never says Yes.
+`TextAtom::read` reads it only when the units arm exists, and
+`TextAtom::cursor` passes it to `phrase_cursor`. A filter within one
+chunk is read once per candidate; a larger one reads its probe chunks.
+
+A pair read that fails with I/O (not a failed check, which is absent)
+admits its candidate and is held in the probe; the executor takes it
+with `Cursor::take_error` when a walk ends and fails the query. So a
+caller that never asks loses precision, never results.
 
 ## Storage
 
@@ -304,11 +319,11 @@ filter absent                 ⇒ keep
 ```
 
 `content::phrase_cursor` composes the actual planner's whole-token and unit
-arms. `TextAtom::cursor` calls it today without a pair probe; M3 must attach
-its probe there. The whole-token alternative remains outside the filter.
+arms. `TextAtom::cursor` calls it with the pair probe (M3). The whole-token
+alternative remains outside the filter.
 `PairFilter::allows` implements absent-filter admission. The tests exercise
 this planner composition and the real filter; storage histories are tested
-in M2; filtered-query histories remain M3.
+in M2; filtered-query histories in M3 (below).
 
 The generator's named cases are `long_left`, `long_right`, `unicode_cap`,
 `sigma_text`, `sigma_case`, `dotted_kelvin`, `kelvin_cross`, `sigma_cross`,
@@ -342,6 +357,19 @@ Then, end to end: for a generated corpus and phrase set, the filtered query
 returns exactly the rows the unfiltered query does, with merges, a D142 retry, a
 dormant revival and a missing pair file each in the history of at least one
 case.
+
+As built (`ferret-query/src/tests/pair_plan.rs`): every case drives
+`Query::run_content` over an index built by follow. The unfiltered plan
+is the same directory with its pair files removed, which the product
+reads as absent, so the comparison needs no seam; both are also checked
+against the verifier over every live document. Each history has changed
+content, a dormant revival, a D142 retry, a merge and uncovered
+documents; variants remove one segment's pair file or fill one with
+garbage. Named tests, the first proving the probe is consulted:
+
+- `a_phrase_whose_words_are_never_adjacent_is_dropped_before_verification`
+- `a_whole_token_hit_survives_a_pair_filter_without_its_parts_pair`
+- `a_pair_read_error_fails_the_query`
 
 One mutation check per rule: break the cap on one side, skip blob spans, filter
 the whole-token arm, treat absent as No. Each must fail a named case.

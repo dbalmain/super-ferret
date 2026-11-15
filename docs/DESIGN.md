@@ -212,7 +212,7 @@ is two enums rather than a trait, and a certainty on every candidate rather
 than one exact flag per source:
 
 ```rust
-pub enum Atom<'q> { Term(&'q [u8]), Trigram([u8; 3]) }
+pub enum Atom<'q> { Term(&'q [u8]), Trigram([u8; 3]), Pairs(&'q [u64]) }
 pub enum Certainty { Maybe, Yes }           // absence is No
 
 impl Source<'_> {                           // one variant per structure
@@ -221,8 +221,8 @@ impl Source<'_> {                           // one variant per structure
 }
 impl Candidates {                           // owned; cursors borrow it
     fn estimate(&self) -> Estimate;         // docs, exact, enumerable, bytes
-    fn cursor(&self) -> Cursor<'_>;
-    fn probe(&self) -> Probe<'_>;
+    fn cursor(&self) -> Option<Cursor<'_>>; // None: probed only (pairs)
+    fn probe(&self) -> Probe<'_>;           // Cursor, or Pairs (PAIRFILTER.md)
 }
 impl Cursor<'_> {                           // And, Or, AndNot, Filter, Maybe, Bits
     fn next_geq(&mut self, target: u32) -> Option<(u32, Certainty)>;
