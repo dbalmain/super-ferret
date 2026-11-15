@@ -6280,7 +6280,7 @@ fn walked_name_swapped_for_a_symlink_after_listing_is_not_followed() {
 }
 
 // A spilled parent replaced by a FIFO must be treated as changed. Opening it
-// O_DIRECTORY|O_NONBLOCK prevents the open from hanging on the FIFO.
+// with O_DIRECTORY|O_NONBLOCK keeps the open from hanging on the FIFO.
 #[test]
 fn walked_parent_swapped_for_a_fifo_after_output_is_changed_not_a_hang() {
     use std::io::Read;
