@@ -393,6 +393,13 @@ These override the item text above where they differ.
 **The design is [PAIRFILTER.md](PAIRFILTER.md)** and supersedes the
 notes below where they differ. Build it milestone by milestone from there.
 
+**Done (2026-11-16, M0–M4, `0419a46c..6f66e17d`).** Units come from the
+verifier's own stream; filters are stored per segment (manifest v4),
+carried through merge and retry, read as absent when missing or bad, and
+probed only on the adjacent-unit arm. Phrase p90 on the live index fell
+from 156 to 40 ms warm and 937 to 206 ms evicted, for +45.9% index bytes
+and +33% one-reader follow time. D150 (always on) is open; built as A.
+
 **Why.** D66 was answered on 2026-10-11: a per-document Bloom filter of
 adjacent-unit pairs, 8 bits per distinct pair, six probes. It was measured
 in the private `pair-fp-bench` repository and never built here: no crate
