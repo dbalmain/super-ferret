@@ -117,6 +117,11 @@ fn counter(path: &str, key: &str) -> Result<u64> {
         .parse()?)
 }
 
+/// Shared synthetic corpus for verify-100k and the pair census.
+pub(crate) fn verification_bytes(dir: usize, file: usize) -> Vec<u8> {
+    format!("alpha beta unique{dir}file{file}\n").into_bytes()
+}
+
 /// Checked verification and follow on a 100k-file tree; see module docs.
 pub(crate) fn verify(smoke: bool) -> Result<()> {
     if smoke {
@@ -132,7 +137,7 @@ pub(crate) fn verify(smoke: bool) -> Result<()> {
         for file in 0..files {
             tree.write(
                 &format!("d{dir}/inner/f{file}.txt"),
-                format!("alpha beta unique{dir}file{file}\n").as_bytes(),
+                &verification_bytes(dir, file),
             )?;
         }
     }

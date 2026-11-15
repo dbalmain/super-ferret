@@ -6,8 +6,9 @@ Written 2026-11-14 against main at `1284e8b9`. This is the design for
 document over its adjacent-unit pairs, probed before a phrase candidate is read
 and verified.
 
-Nothing here is implemented. Facts marked **checked** were read from the code at
-that commit. Sizes and timings are D66's, measured in the private
+M0 census scaffolding and in-memory building are implemented; storage and
+query-plan integration are not. Facts marked **checked** were read from the
+code at that commit. Sizes and timings are D66's, measured in the private
 `pair-fp-bench` repository, not re-measured here.
 
 ## What D66 fixed
@@ -26,6 +27,15 @@ pair of the phrase's units probes positive in that document's filter. A
 violation is a silently missing result, and no gate notices it unless a test
 compares against the unfiltered answer. Every rule below exists to keep that
 property.
+
+**M1 stopped (2026-11-15): this implication is false as written.** The named
+case `one_run_whole_token` is `HttpRequest` against `httprequest`:
+`TextMatcher` accepts the whole-token arm, but the document has one unit and
+an empty filter, which rejects `(http, request)`. The plan shapes below
+already keep this whole-token arm outside the filter. The proposed correction
+is to state the pair implication for the adjacent-unit arm, and separately
+prove that the whole-token alternative and absent filters keep candidates.
+This is a proposal, not a narrowed property implemented as M1's proof.
 
 ## Rule 1: the unit stream is the verifier's
 

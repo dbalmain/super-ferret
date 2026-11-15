@@ -67,7 +67,7 @@
 use std::ops::{ControlFlow, Range};
 use std::sync::{LazyLock, OnceLock};
 
-use ferret_text::{Kind, Scratch, Token, tokenize, tokenize_until};
+use ferret_text::{Scratch, Token, tokenize, tokenize_until};
 use regex::bytes::Regex;
 
 use crate::Trigrams;
@@ -205,27 +205,28 @@ impl Text {
     /// Parses `arg`; `case` asks for `case:text:`'s exact bytes. `None` when
     /// the argument holds no token at all (only punctuation or spaces).
     pub fn new(arg: &[u8], case: bool) -> Option<Self> {
-        // Per run: its whole token, then its parts.
-        let mut runs: Vec<(Unit, Vec<Unit>)> = Vec::new();
+        let mut whole = None;
+        let mut runs = 0;
+        let mut units = Vec::new();
         tokenize(arg, &mut Scratch::default(), |token| {
             let unit = Unit {
                 token: token.bytes.to_vec(),
                 raw: token.run,
             };
-            match (token.kind, runs.last_mut()) {
-                (Kind::Part, Some((_, parts))) => parts.push(unit),
-                _ => runs.push((unit, Vec::new())),
+            if token.kind == ferret_text::Kind::Whole {
+                runs += 1;
+                whole = Some(unit.clone());
+            }
+            if token.is_unit {
+                units.push(unit);
             }
         });
-        let whole = match runs.as_slice() {
-            [] => return None,
-            [(whole, _)] => Some(whole.clone()),
-            _ => None,
-        };
-        let units: Vec<Unit> = runs
-            .into_iter()
-            .flat_map(|(whole, parts)| if parts.is_empty() { vec![whole] } else { parts })
-            .collect();
+        if runs == 0 {
+            return None;
+        }
+        if runs != 1 {
+            whole = None;
+        }
         let same = |a: &Unit, b: &Unit| {
             if case {
                 arg[a.raw.clone()] == arg[b.raw.clone()]
@@ -430,14 +431,13 @@ impl TextMatcher {
             text,
             doc,
             starts: &mut self.starts,
-            pending: None,
             whole_match: None,
             matched: 0,
             fed: 0,
         };
         let found = match tokenize_until(doc, &mut self.scratch, |token| state.token(&token)) {
             ControlFlow::Break(found) => Some(found),
-            ControlFlow::Continue(()) => state.flush().break_value(),
+            ControlFlow::Continue(()) => None,
         };
         self.stats.tokenized += found.as_ref().map_or(doc.len(), |f| f.end) as u64;
         found.map(|f| base + f.start..base + f.end)
@@ -520,9 +520,6 @@ struct Walk<'t, 'd, 's> {
     text: &'t Text,
     doc: &'d [u8],
     starts: &'s mut [usize],
-    /// A whole run's unit, held until it is known whether parts follow; it
-    /// is a unit only when none do.
-    pending: Option<(Option<usize>, Range<usize>)>,
     /// A whole-token match waiting for an earlier unit prefix to settle.
     whole_match: Option<Range<usize>>,
     /// Units of the argument matched so far, the KMP state.
@@ -534,9 +531,6 @@ struct Walk<'t, 'd, 's> {
 impl Walk<'_, '_, '_> {
     /// Breaks with the match's span when `token` completes one.
     fn token(&mut self, token: &Token<'_>) -> ControlFlow<Range<usize>> {
-        if token.kind == Kind::Whole {
-            self.flush()?;
-        }
         if let Some(whole) = &self.text.whole
             && self.text.is(whole, self.doc, token)
         {
@@ -545,23 +539,10 @@ impl Walk<'_, '_, '_> {
             }
             self.whole_match = Some(token.run.clone());
         }
-        match token.kind {
-            Kind::Whole => {
-                self.pending = Some((self.text.id(self.doc, token), token.run.clone()));
-                ControlFlow::Continue(())
-            }
-            Kind::Part => {
-                self.pending = None;
-                self.feed(self.text.id(self.doc, token), token.run.clone())
-            }
-        }
-    }
-
-    /// Feeds a pending whole run, which had no parts.
-    fn flush(&mut self) -> ControlFlow<Range<usize>> {
-        match self.pending.take() {
-            Some((id, run)) => self.feed(id, run),
-            None => ControlFlow::Continue(()),
+        if token.is_unit {
+            self.feed(self.text.id(self.doc, token), token.run.clone())
+        } else {
+            ControlFlow::Continue(())
         }
     }
 

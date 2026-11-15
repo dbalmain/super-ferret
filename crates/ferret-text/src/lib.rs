@@ -13,6 +13,9 @@ use std::collections::BTreeMap;
 use std::ops::{ControlFlow, Range};
 
 mod blob;
+mod pair;
+
+pub use pair::{PAIR_VERSION, pair_key, pair_keys};
 
 pub use blob::{BASE64_MIN, base64_runs, has_base64_run, tokenize_terms};
 
@@ -47,6 +50,9 @@ pub struct Token<'a> {
     /// `input[run]` as a string yields `bytes`.
     pub run: Range<usize>,
     pub kind: Kind,
+    /// Whether this token belongs to the unit stream: a part, or a whole
+    /// run with no parts. Shared by the verifier and pair extraction.
+    pub is_unit: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +117,16 @@ pub fn tokenize_until<B>(
         base += text.len() + chunk.invalid().len();
     }
     ControlFlow::Continue(())
+}
+
+/// The verifier's units, in order, without blob suppression or capping.
+/// Borrows the tokenizer's buffers; no allocation per unit.
+pub fn units(bytes: &[u8], scratch: &mut Scratch, mut emit: impl FnMut(Token<'_>)) {
+    tokenize(bytes, scratch, |token| {
+        if token.is_unit {
+            emit(token);
+        }
+    });
 }
 
 /// [`tokenize`]'s token bytes alone, with a scratch of its own.
@@ -302,12 +318,14 @@ fn emit_ascii<B>(
         bytes: whole,
         run: at..at + len,
         kind: Kind::Whole,
+        is_unit: scratch.parts.is_empty(),
     })?;
     for part in &scratch.parts {
         emit(Token {
             bytes: &whole[part.clone()],
             run: at + part.start..at + part.end,
             kind: Kind::Part,
+            is_unit: true,
         })?;
     }
     ControlFlow::Continue(())
@@ -352,6 +370,7 @@ fn char_run<B>(
         bytes: whole.as_bytes(),
         run: at..at + run.len(),
         kind: Kind::Whole,
+        is_unit: parts.is_empty(),
     })?;
     for range in parts.iter() {
         part.clear();
@@ -360,6 +379,7 @@ fn char_run<B>(
             bytes: part.as_bytes(),
             run: at + range.start..at + range.end,
             kind: Kind::Part,
+            is_unit: true,
         })?;
     }
     ControlFlow::Continue(())

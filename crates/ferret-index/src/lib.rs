@@ -27,6 +27,7 @@ mod extract;
 pub mod live;
 pub mod manifest;
 pub mod merge;
+pub mod pair;
 pub mod postings;
 mod regular;
 pub mod segment;

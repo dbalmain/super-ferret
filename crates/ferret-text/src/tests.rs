@@ -70,13 +70,19 @@ fn oracle(input: &[u8]) -> Vec<Vec<u8>> {
 
 fn run_tokenize(input: &[u8], scratch: &mut Scratch) -> Vec<Owned> {
     let mut out = Vec::new();
-    tokenize(input, scratch, |Token { bytes, run, kind }| {
-        out.push(Owned {
-            bytes: bytes.to_vec(),
-            run,
-            kind,
-        });
-    });
+    tokenize(
+        input,
+        scratch,
+        |Token {
+             bytes, run, kind, ..
+         }| {
+            out.push(Owned {
+                bytes: bytes.to_vec(),
+                run,
+                kind,
+            });
+        },
+    );
     out
 }
 
