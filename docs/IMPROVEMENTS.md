@@ -715,6 +715,10 @@ Do it with item 10, which must retarget those 29 references anyway. Check by
 grep: no `docs/S*.md` path and no milestone tag left under `crates/*/src`.
 Comment-only commits; `nix run .#fmt` will rewrap, so review that diff.
 
+**In progress:** `ferret-policy` and `ferret-text` comments have been reviewed;
+the remaining crates still need this audit. Item 10 must move the milestone
+documents and verify that all remaining source references are retargeted.
+
 ### 21. Read the environment in one place
 
 Product code reads the environment at 44 sites in 21 files across five
