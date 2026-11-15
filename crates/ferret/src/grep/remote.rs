@@ -56,7 +56,7 @@ pub(super) fn names(
 /// The temporary directory a local run would spill into, made absolute
 /// against this process's cwd. `None` keeps the search in process.
 fn temp_dir() -> Option<Vec<u8>> {
-    std::path::absolute(std::env::temp_dir())
+    std::path::absolute(&*crate::environment::get().temp_dir)
         .ok()
         .map(PathBuf::into_os_string)
         .map(OsString::into_vec)

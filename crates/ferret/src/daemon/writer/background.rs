@@ -52,10 +52,9 @@ impl<'h> Background<'h> {
             watch,
             context,
             options: IndexOptions {
-                nice: crate::environment::get().nice(),
                 watch: watch.clone(),
                 bulk: Some(scheduler.clone()),
-                ..IndexOptions::default()
+                ..crate::environment::get().index_options()
             },
             hourly,
             polling,

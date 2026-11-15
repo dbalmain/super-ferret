@@ -76,8 +76,8 @@ impl OutputBuffer {
         self
     }
 
-    /// Spill into `dir` instead of the process's temporary directory, which
-    /// is read when the spill is created. A resident host serving another
+    /// Spill into `dir` instead of the process's temporary directory (`/tmp`
+    /// unless the host supplies one). A resident host serving another
     /// process's request passes that caller's resolved directory.
     pub fn with_spill_dir(mut self, dir: Arc<Path>) -> Self {
         self.spill_dir = Some(dir);
@@ -90,7 +90,7 @@ impl OutputBuffer {
             let dir = self
                 .spill_dir
                 .as_deref()
-                .map_or_else(std::env::temp_dir, Path::to_path_buf);
+                .map_or_else(|| PathBuf::from("/tmp"), Path::to_path_buf);
             loop {
                 let path = dir.join(format!(
                     "ferret-output-{}-{}",
@@ -343,6 +343,12 @@ pub(super) struct Checkpoint {
 }
 
 impl Record {
+    pub(super) fn configure(&mut self, effects: &impl Effects) {
+        if self.stdout.spill_dir.is_none() {
+            self.stdout.spill_dir = Some(effects.process_options().temp_dir);
+        }
+    }
+
     pub fn checkpoint(&mut self) -> Checkpoint {
         for (_, spool) in &mut self.files {
             spool.checkpoint = spool.len;
@@ -441,6 +447,10 @@ impl<E: Effects> EntryEffects<'_, E> {
 }
 
 impl<E: Effects> Effects for EntryEffects<'_, E> {
+    fn process_options(&self) -> super::ProcessOptions {
+        self.host.process_options()
+    }
+
     fn print(&mut self, path: &Path, nul: bool) -> io::Result<()> {
         self.record
             .stdout
@@ -458,9 +468,10 @@ impl<E: Effects> Effects for EntryEffects<'_, E> {
         {
             Some(index) => index,
             None => {
-                self.record
-                    .files
-                    .push((file.clone(), OutputBuffer::default()));
+                self.record.files.push((
+                    file.clone(),
+                    OutputBuffer::default().with_spill_dir(self.host.process_options().temp_dir),
+                ));
                 self.record.files.len() - 1
             }
         };

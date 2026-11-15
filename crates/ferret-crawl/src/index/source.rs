@@ -174,6 +174,10 @@ fn walk_root<'a>(
             // An unpaced bulk control is an explicit command. Its workers
             // keep the spawning thread's nice; background crawls still lower.
             hasher.nice = options.nice;
+            #[cfg(debug_assertions)]
+            {
+                hasher.worker_gate = options.worker_gate.clone();
+            }
             hasher.lower_priority = options.bulk.as_ref().is_none_or(|control| control.paced());
             if bulk_read {
                 hasher.reader.limiter = options

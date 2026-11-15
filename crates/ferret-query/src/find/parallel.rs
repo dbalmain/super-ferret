@@ -64,6 +64,7 @@ impl Task {
         effects: &mut impl Effects,
         policy: super::output::Policy,
     ) -> bool {
+        self.record.configure(effects);
         if effects.cancelled() {
             self.quit.store(true, Ordering::Release);
             return false;

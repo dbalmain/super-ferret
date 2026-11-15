@@ -175,9 +175,39 @@ pub(super) fn unmark_output_failure(error: io::Error) -> io::Error {
     }
 }
 
+/// Process inputs captured by the host. An absent PATH skips execdir's PATH
+/// check; a host should supply its real PATH, environment size and spill path.
+#[derive(Clone, Debug)]
+pub struct ProcessOptions {
+    /// PATH used to reject relative command lookup with -execdir/-okdir.
+    pub path: Option<OsString>,
+    /// Current directory used by process-relative parsing.
+    pub cwd: Option<std::sync::Arc<std::path::PathBuf>>,
+    /// Environment strings, terminators and pointer slots charged to ARG_MAX.
+    pub environment_bytes: usize,
+    /// Directory for unlinked output spill files.
+    pub temp_dir: std::sync::Arc<Path>,
+}
+
+impl Default for ProcessOptions {
+    fn default() -> Self {
+        Self {
+            path: None,
+            cwd: None,
+            environment_bytes: 0,
+            temp_dir: std::sync::Arc::from(Path::new("/tmp")),
+        }
+    }
+}
+
 /// The host supplies process output. A failed print stops the walk and is
 /// reported through `error`, like any other I/O failure.
 pub trait Effects {
+    /// Host process inputs used by command batching and output captures.
+    fn process_options(&self) -> ProcessOptions {
+        ProcessOptions::default()
+    }
+
     /// Checked before taking the next entry. Already started commits finish.
     fn cancelled(&self) -> bool {
         false
@@ -216,7 +246,7 @@ pub trait Effects {
     /// Executes a prepared command, draining stdout through the host capture
     /// hook.
     fn command(&mut self, command: &mut std::process::Command) -> io::Result<bool> {
-        let mut output = OutputBuffer::default();
+        let mut output = OutputBuffer::default().with_spill_dir(self.process_options().temp_dir);
         let success = self.capture(command, &mut output)?;
         self.output(&mut output).map_err(mark_output_failure)?;
         Ok(success)
@@ -315,8 +345,8 @@ struct Control {
 impl Plan {
     /// Parses a GNU find argument list for the current process, including `-I`.
     /// Relative lookups capture its cwd; ordinary exec inherits its cwd.
-    pub fn parse(args: &[OsString]) -> Result<Self, ParseError> {
-        Self::parse_started(args, std::time::SystemTime::now())
+    pub fn parse(args: &[OsString], process: &ProcessOptions) -> Result<Self, ParseError> {
+        Self::parse_started(args, std::time::SystemTime::now(), process)
     }
 
     /// Parses in the current process with a time captured by its query host.
@@ -324,13 +354,9 @@ impl Plan {
     pub fn parse_started(
         args: &[OsString],
         started: std::time::SystemTime,
+        process: &ProcessOptions,
     ) -> Result<Self, ParseError> {
-        Self::parse_context(
-            args,
-            std::env::current_dir().ok().map(std::sync::Arc::new),
-            started,
-            true,
-        )
+        Self::parse_context(args, process.cwd.clone(), started, true, process)
     }
 
     /// Parses against an explicit absolute cwd and a captured query start time.
@@ -341,6 +367,7 @@ impl Plan {
         args: &[OsString],
         cwd: &Path,
         started: std::time::SystemTime,
+        process: &ProcessOptions,
     ) -> Result<Self, ParseError> {
         if !cwd.is_absolute() {
             return Err(ParseError::Feature("query cwd must be absolute".into()));
@@ -350,6 +377,7 @@ impl Plan {
             Some(std::sync::Arc::new(cwd.to_owned())),
             started,
             false,
+            process,
         )
     }
 
@@ -358,8 +386,9 @@ impl Plan {
         cwd: Option<std::sync::Arc<std::path::PathBuf>>,
         started: std::time::SystemTime,
         inherit_cwd: bool,
+        process: &ProcessOptions,
     ) -> Result<Self, ParseError> {
-        let mut plan = parse::parse(args, cwd, started)?;
+        let mut plan = parse::parse(args, cwd, started, process)?;
         if let Some(cwd) = &plan.options.cwd
             && !plan.is_information()
             && plan.unsupported().is_none()
@@ -660,3 +689,6 @@ mod tests;
 #[cfg(test)]
 #[path = "../../../../tests/support/gnu_find.rs"]
 mod gnu;
+
+#[cfg(test)]
+pub(crate) use tests::process_options;

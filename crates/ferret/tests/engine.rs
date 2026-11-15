@@ -144,7 +144,13 @@ fn search_and_find_match_current_hosts_and_two_queries_share_one_load() {
     );
     assert_eq!(lines(&cli.stdout), expected);
     let args = ["tree".into(), "-type".into(), "f".into(), "-print".into()];
-    let plan = Plan::parse_at(&args, &tree.0, SystemTime::now()).unwrap();
+    let plan = Plan::parse_at(
+        &args,
+        &tree.0,
+        SystemTime::now(),
+        &ferret_query::find::ProcessOptions::default(),
+    )
+    .unwrap();
     let output = Output::default();
     assert_eq!(pin.find(&plan, output.clone(), 4).unwrap().errors, 0);
     let cli = fixture::bounded_command(env!("CARGO_BIN_EXE_ferret"), &tree.0)
@@ -162,6 +168,7 @@ fn search_and_find_match_current_hosts_and_two_queries_share_one_load() {
         &["-I".into(), "tree".into(), "-type".into(), "f".into()],
         &tree.0,
         SystemTime::now(),
+        &ferret_query::find::ProcessOptions::default(),
     )
     .unwrap();
     let live = Output::default();
@@ -354,6 +361,7 @@ fn find_subtree(pin: &QuerySession, tree: &Tree, live: bool) -> Vec<Vec<u8>> {
         ],
         &tree.0,
         SystemTime::now(),
+        &ferret_query::find::ProcessOptions::default(),
     )
     .unwrap();
     let output = Output::default();
@@ -489,7 +497,13 @@ fn explicit_cwd_reaches_reference_files_output_files_and_single_and_batched_exec
     ];
     for args in cases {
         let args: Vec<_> = args.iter().map(std::ffi::OsString::from).collect();
-        let plan = Plan::parse_at(&args, &tree.0, SystemTime::now()).unwrap();
+        let plan = Plan::parse_at(
+            &args,
+            &tree.0,
+            SystemTime::now(),
+            &ferret_query::find::ProcessOptions::default(),
+        )
+        .unwrap();
         let output = Output::default();
         assert_eq!(pin.find(&plan, output.clone(), 4).unwrap().errors, 0);
         let cli = fixture::bounded_command(env!("CARGO_BIN_EXE_ferret"), &tree.0)
@@ -508,6 +522,7 @@ fn explicit_cwd_reaches_reference_files_output_files_and_single_and_batched_exec
         &["tree/a.txt".into(), "-fprint".into(), "result".into()],
         &tree.0,
         SystemTime::now(),
+        &ferret_query::find::ProcessOptions::default(),
     )
     .unwrap();
     pin.find(&plan, Output::default(), 4).unwrap();
@@ -528,6 +543,7 @@ fn a_captured_start_time_controls_relative_find_dates_on_a_resident_pin() {
             &["tree/a.txt".into(), "-newermt".into(), "now".into()],
             &tree.0,
             started,
+            &ferret_query::find::ProcessOptions::default(),
         )
         .unwrap();
         let output = Output::default();
@@ -620,6 +636,7 @@ fn a_captured_nonprocess_cwd_survives_a_move_before_reference_output_and_exec() 
         ],
         &tree.0,
         SystemTime::now(),
+        &ferret_query::find::ProcessOptions::default(),
     )
     .unwrap();
     let mut plans = Vec::new();
@@ -637,6 +654,7 @@ fn a_captured_nonprocess_cwd_survives_a_move_before_reference_output_and_exec() 
                 ],
                 &tree.0,
                 SystemTime::now(),
+                &ferret_query::find::ProcessOptions::default(),
             )
             .unwrap(),
         );
@@ -699,6 +717,7 @@ fn a_moved_cwd_with_an_external_symlink_back_to_a_catalog_ancestor_reports_the_f
         ],
         &tree.0,
         SystemTime::now(),
+        &ferret_query::find::ProcessOptions::default(),
     )
     .unwrap();
     let _moved = MovedCwd::new(&tree.0);
@@ -986,7 +1005,13 @@ fn rare_scoped_postings_become_a_common_scope_walk_when_delta_births_change_the_
     assert_eq!(rare.rows(old.catalog()).unwrap().len(), 1);
     assert_eq!(plan(&old, b"common").estimate.plan, NamePlan::ScopeWalk);
     let args = ["tree/sub".into(), "-name".into(), "RareAtom*".into()];
-    let find = Plan::parse_at(&args, &tree.0, SystemTime::now()).unwrap();
+    let find = Plan::parse_at(
+        &args,
+        &tree.0,
+        SystemTime::now(),
+        &ferret_query::find::ProcessOptions::default(),
+    )
+    .unwrap();
     let output = Output::default();
     old.find(&find, output.clone(), 4).unwrap();
     assert_eq!(lines(&output.0.lock().unwrap()).len(), 1);
@@ -1024,7 +1049,13 @@ fn pure_name_postings_preserve_operand_spelling_and_live_fault_fallback() {
     let engine = writer_engine(&tree);
     let compare = |pin: &QuerySession, start: &str| {
         let args = [start.into(), "-name".into(), "RareAtom*".into()];
-        let plan = Plan::parse_at(&args, &tree.0, SystemTime::now()).unwrap();
+        let plan = Plan::parse_at(
+            &args,
+            &tree.0,
+            SystemTime::now(),
+            &ferret_query::find::ProcessOptions::default(),
+        )
+        .unwrap();
         let expected = Output::default();
         plan.run(
             &mut plan.catalog_source(pin.catalog().clone()),

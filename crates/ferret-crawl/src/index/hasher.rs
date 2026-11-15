@@ -37,6 +37,8 @@ pub(crate) struct Hasher<'a> {
     /// this false so the worker keeps the nice of the thread that spawned it.
     pub(super) lower_priority: bool,
     pub(super) nice: i32,
+    #[cfg(debug_assertions)]
+    pub(super) worker_gate: Option<PathBuf>,
 }
 
 /// What a worker leaves behind.
@@ -85,6 +87,8 @@ impl<'a> Hasher<'a> {
             priority_error: None,
             lower_priority: true,
             nice: 19,
+            #[cfg(debug_assertions)]
+            worker_gate: None,
         }
     }
 
@@ -350,9 +354,8 @@ impl Output {
 /// thread id as `worker.<tid>.reached` and waits, so a test can read the nice
 /// of a worker that is known to be past the point where it could lower itself.
 #[cfg(debug_assertions)]
-fn worker_checkpoint() {
-    let Some(gate) = std::env::var_os("FERRET_CRAWL_TEST_GATE").map(std::path::PathBuf::from)
-    else {
+fn worker_checkpoint(gate: Option<&Path>) {
+    let Some(gate) = gate else {
         return;
     };
     let held = gate.join("worker");
@@ -382,7 +385,7 @@ impl EventVisitor for Hasher<'_> {
         }
         #[cfg(debug_assertions)]
         if !self.lower_priority {
-            worker_checkpoint();
+            worker_checkpoint(self.worker_gate.as_deref());
         }
     }
     type Dir = DirToken;

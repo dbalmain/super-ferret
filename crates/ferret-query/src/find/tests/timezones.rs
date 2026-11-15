@@ -81,7 +81,13 @@ fn zone_process() {
         assert_eq!(outcome.errors, 0);
         assert!(output.bytes.is_empty());
         // This date's wall-clock seconds are already outside i64; reject it.
-        assert!(Plan::parse(&tree.args(&["-newermt", "292277026597-01-01"])).is_err());
+        assert!(
+            Plan::parse(
+                &tree.args(&["-newermt", "292277026597-01-01"]),
+                &crate::find::process_options()
+            )
+            .is_err()
+        );
         return;
     }
     let tree = Tree::new("timezones");
@@ -215,7 +221,7 @@ fn zone_process() {
         let args = tree.args(&expression);
         if !gnu.status.success() {
             assert!(
-                Plan::parse(&args).is_err(),
+                Plan::parse(&args, &crate::find::process_options()).is_err(),
                 "gap accepted {zone} {expression:?}"
             );
             continue;

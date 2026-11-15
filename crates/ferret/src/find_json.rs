@@ -142,6 +142,10 @@ pub(crate) struct FrameOutput<'a> {
     panic: Arc<AtomicBool>,
 }
 impl Effects for FrameOutput<'_> {
+    fn process_options(&self) -> ferret_query::find::ProcessOptions {
+        crate::environment::get().find_process()
+    }
+
     fn cancelled(&self) -> bool {
         self.cancelled()
     }

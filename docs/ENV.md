@@ -1,8 +1,11 @@
 # Environment variables and debug seams
 
-Every environment variable the workspace reads, built by grepping the source for
-`env::var`, `var_os`, `env!` and `.env(` (2026-10-26, from 93563b6). When you
-add one, add its row here in the same commit.
+The host reads its inputs once in `ferret/src/environment.rs`. Libraries keep
+one debug seam reader each where passing controls would spread test-only
+options through many layers. Find's lazy timezone reader is the exception
+below. `environment_inventory_matches_runtime_readers` compares the real
+readers with the supported, standard and debug tables and rejects variable
+reads outside those readers. Test markers and tooling are separate below.
 
 Five kinds, which differ in who may rely on them:
 
@@ -64,8 +67,10 @@ Standard variables ferret reads, all in release builds:
 | `GIT_CONFIG_GLOBAL`                                                            | `ferret` `environment.rs` | First place `--live` grep looks for `core.excludesFile`.                                  |
 | `NO_COLOR`, `TERM`                                                             | `ferret` `environment.rs` | `--color=auto`: no colour when `NO_COLOR` is set or `TERM=dumb`.                          |
 | `RIPGREP_CONFIG_PATH`                                                          | `ferret` `environment.rs` | Non-empty is refused: ferret grep reads no rg config file, so it asks for explicit flags. |
-| `PATH`                                                                         | `ferret-query` `find/parse.rs`    | `-execdir`/`-okdir` refuse a relative `PATH` entry, as GNU find does.                     |
-| `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_SESSION_TYPE` | `ferret` `environment.rs` | Presence prevents assuming a headless session. |
+| `PATH`                                                                         | `ferret` `environment.rs`    | `-execdir`/`-okdir` refuse a relative `PATH` entry, as GNU find does.                     |
+| `DISPLAY`, `WAYLAND_DISPLAY` | `environment.rs` | Desktop session presence. |
+| `XDG_SESSION_TYPE` | `environment.rs` | Desktop session presence. |
+| `TMPDIR` | `environment.rs` | Spill directory; `/tmp` when unset. |
 | `TZ`, `TZDIR` | `ferret-query` `find/zone.rs` | Local zone; see below. |
 
 `TZ` and `TZDIR` are supported standard inputs, read by
@@ -76,6 +81,12 @@ otherwise find discovers `/usr/share/zoneinfo`, `/etc/zoneinfo`, then
 `/usr/lib/zoneinfo`. A missing or malformed zone uses zero offset. The process
 caches the result. Find's extended GNU differential covers these inputs,
 including unset/empty `TZ`, missing `TZDIR`, malformed files and POSIX rules.
+
+These reads deliberately remain in the library: the GNU differential launches
+library-only child processes with each zone's environment, without the CLI
+host. Moving them into the host would change that contract and the lazy
+first-local-time snapshot. All other library process inputs are supplied by
+the host through crawl options and find's `ProcessOptions`/`Effects`.
 
 ## Debug-only injections
 
@@ -89,7 +100,7 @@ production code parks on it at a real checkpoint.
 | `FERRET_INDEX_TEST_FAIL` | `ferret-index` `store.rs` | Fails the named merge/publication point, preserving crash debris for recovery. | `ferret/src/engine/tests/dormant.rs` |
 | `FERRET_LOCK_DIAG`                                              | `ferret-catalog` `fault_environment`          | A file to append, on a refused catalog lock, the `/proc/locks` holders and every process with it open. | fixtures set it; `tests/daemon.rs`, `tests/watch.rs` print it on failure |
 | `FERRET_CONTENT_TEST_GATE`                                      | `ferret` `environment.rs` | Parks content indexing at a named phase's cancellation checkpoint.                                     | `tests/daemon.rs`, `tests/watch.rs`                                      |
-| `FERRET_CRAWL_TEST_GATE`                                        | `ferret-crawl` `worker_checkpoint`           | Parks each crawl worker after its priority decision, recording its thread id.                          | `tests/watch.rs`                                                         |
+| `FERRET_CRAWL_TEST_GATE`                                        | `ferret` `environment.rs`           | Parks each crawl worker after its priority decision, recording its thread id.                          | `tests/watch.rs`                                                         |
 | `FERRET_DAEMON_TEST_LOAD_GATE`                                  | `ferret` `environment.rs` | Holds the daemon in `loading` while the gate exists.                                                   | `tests/daemon.rs`                                                        |
 | `FERRET_DAEMON_LOAD_DELAY_MS`                                   | `ferret` `environment.rs` | Sleeps before the daemon loads its engine.                                                             | `tests/daemon.rs`                                                        |
 | `FERRET_DAEMON_TEST_PIN_GATE`                                   | `ferret` `environment.rs` | Parks the first pin selection that claims the gate's `hold` file.                                      | `tests/daemon.rs`                                                        |

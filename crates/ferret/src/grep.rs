@@ -184,6 +184,7 @@ fn search(
     consumed: bool,
     start: std::time::Instant,
 ) -> Exit {
+    plan.spill_dir = Some(crate::environment::get().temp_dir.clone());
     let tty = presentation::resolve(&mut plan.presentation);
     plan.line_number = plan.presentation.numbers.unwrap_or(tty || plan.json);
     let selection = match preflight::prepare(&plan) {

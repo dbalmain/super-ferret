@@ -49,7 +49,7 @@ pub(super) struct Before<'a> {
 
 impl<'a> Before<'a> {
     /// `spill_dir` is [`super::Plan::spill_dir`]: `None` spills into the
-    /// process's temporary directory.
+    /// default `/tmp` directory; hosts supply their resolved directory.
     pub fn new(limit: u64, stopped: &'a dyn Fn() -> bool, spill_dir: Option<Arc<Path>>) -> Self {
         let mut window = Self {
             store: OutputBuffer::default(),

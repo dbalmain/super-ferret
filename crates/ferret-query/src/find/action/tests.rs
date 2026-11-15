@@ -111,7 +111,7 @@ impl Effects for Output {
 }
 
 pub(in crate::find) fn run(args: &[OsString]) -> (Outcome, Output) {
-    let plan = Plan::parse(args).unwrap();
+    let plan = Plan::parse(args, &crate::find::process_options()).unwrap();
     let mut output = Output::default();
     let outcome = plan.run(&mut plan.live_source(), &mut output).unwrap();
     (outcome, output)
@@ -200,8 +200,20 @@ fn delete_failure_is_false_and_removing_a_directory_before_descent_faults() {
     let (outcome, _) = tree.run(&["-delete"]);
     assert_eq!(outcome.errors, 0);
     assert!(!tree.0.exists());
-    assert!(Plan::parse(&["-prune", "-delete"].map(OsString::from)).is_err());
-    assert!(Plan::parse(&["-prune", "-delete", "-depth"].map(OsString::from)).is_ok());
+    assert!(
+        Plan::parse(
+            &["-prune", "-delete"].map(OsString::from),
+            &crate::find::process_options()
+        )
+        .is_err()
+    );
+    assert!(
+        Plan::parse(
+            &["-prune", "-delete", "-depth"].map(OsString::from),
+            &crate::find::process_options()
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -265,7 +277,7 @@ fn output_files_open_during_prepare_and_same_name_shares_one_stream() {
         "-fprint".into(),
         path.clone().into_os_string(),
     ];
-    let plan = Plan::parse(&args).unwrap();
+    let plan = Plan::parse(&args, &crate::find::process_options()).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"old", "parsing must not open it");
     drop(plan);
     run(&args);
@@ -309,16 +321,19 @@ fn nonexecutable_command_and_confirmation_do_not_change_find_status() {
     let (outcome, output) = run(&args);
     assert_eq!(outcome.errors, 0);
     assert_eq!(output.diagnostics.len(), 1);
-    let plan = Plan::parse(&tree.args(&[
-        "-maxdepth",
-        "0",
-        "-okdir",
-        "echo",
-        "{}",
-        ";",
-        "-o",
-        "-print",
-    ]))
+    let plan = Plan::parse(
+        &tree.args(&[
+            "-maxdepth",
+            "0",
+            "-okdir",
+            "echo",
+            "{}",
+            ";",
+            "-o",
+            "-print",
+        ]),
+        &crate::find::process_options(),
+    )
     .unwrap();
     for answer in [false, true] {
         let mut output = Output {
@@ -444,7 +459,7 @@ fn compare(tree: &Tree, args: &[OsString]) {
             .env("LC_ALL", "C")
             .env("TZ", "UTC"),
     );
-    let Ok(plan) = Plan::parse(args) else {
+    let Ok(plan) = Plan::parse(args, &crate::find::process_options()) else {
         assert_eq!(expected.status.code(), Some(1), "status {args:?}");
         assert!(expected.stdout.is_empty(), "stdout {args:?}");
         assert!(!expected.stderr.is_empty(), "stderr {args:?}");
@@ -636,7 +651,7 @@ fn differential_extra(tree: &Tree) -> usize {
                     .env("LC_ALL", "C")
                     .env("TZ", "UTC"),
             );
-            let plan = Plan::parse(&args).unwrap();
+            let plan = Plan::parse(&args, &crate::find::process_options()).unwrap();
             let mut output = Output {
                 answer,
                 ..Output::default()

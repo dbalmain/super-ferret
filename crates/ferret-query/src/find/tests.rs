@@ -69,6 +69,9 @@ struct Output {
 }
 
 impl Effects for Output {
+    fn process_options(&self) -> super::ProcessOptions {
+        process_options()
+    }
     fn print(&mut self, path: &Path, nul: bool) -> io::Result<()> {
         self.bytes.extend_from_slice(path.as_os_str().as_bytes());
         self.bytes.push(if nul { 0 } else { b'\n' });
@@ -101,7 +104,7 @@ impl Effects for Output {
 }
 
 fn run(args: &[OsString]) -> (Outcome, Output) {
-    let plan = Plan::parse(args).unwrap();
+    let plan = Plan::parse(args, &crate::find::process_options()).unwrap();
     assert!(plan.unsupported().is_none());
     let mut output = Output::default();
     let outcome = plan.run(&mut plan.live_source(), &mut output).unwrap();
@@ -111,6 +114,9 @@ fn run(args: &[OsString]) -> (Outcome, Output) {
 #[derive(Clone, Default)]
 struct ParallelOutput(std::sync::Arc<std::sync::Mutex<Output>>);
 impl Effects for ParallelOutput {
+    fn process_options(&self) -> super::ProcessOptions {
+        process_options()
+    }
     fn print(&mut self, path: &Path, nul: bool) -> io::Result<()> {
         self.0.lock().unwrap().print(path, nul)
     }
@@ -123,7 +129,7 @@ impl Effects for ParallelOutput {
 }
 
 fn run_parallel(args: &[OsString]) -> (Outcome, ParallelOutput) {
-    let plan = Plan::parse(args).unwrap();
+    let plan = Plan::parse(args, &crate::find::process_options()).unwrap();
     let output = ParallelOutput::default();
     let outcome = plan
         .run_parallel(plan.live_source(), output.clone(), 16)
@@ -296,15 +302,18 @@ fn live_walk_cancels_within_one_directory_check_interval() {
         }
     }
 
-    let plan = Plan::parse(&[
-        "-I".into(),
-        tree.0.as_os_str().to_owned(),
-        "-print".into(),
-        "-exec".into(),
-        "true".into(),
-        "{}".into(),
-        ";".into(),
-    ])
+    let plan = Plan::parse(
+        &[
+            "-I".into(),
+            tree.0.as_os_str().to_owned(),
+            "-print".into(),
+            "-exec".into(),
+            "true".into(),
+            "{}".into(),
+            ";".into(),
+        ],
+        &crate::find::process_options(),
+    )
     .unwrap();
     let mut output = CancelOutput {
         output: Output::default(),
@@ -456,16 +465,19 @@ fn a_directory_removed_after_its_visit_faults_without_losing_siblings() {
     let tree = Tree::new("vanish");
     // Printing is captured now; mutate through a real synchronous command
     // after observing the directory, before attempting its descent.
-    let plan = Plan::parse(&tree.args(&[
-        "-exec",
-        "sh",
-        "-c",
-        "case \"$1\" in */dir) rm -rf \"$1\";; esac",
-        "sh",
-        "{}",
-        ";",
-        "-print",
-    ]))
+    let plan = Plan::parse(
+        &tree.args(&[
+            "-exec",
+            "sh",
+            "-c",
+            "case \"$1\" in */dir) rm -rf \"$1\";; esac",
+            "sh",
+            "{}",
+            ";",
+            "-print",
+        ]),
+        &crate::find::process_options(),
+    )
     .unwrap();
     let mut output = Output::default();
     let outcome = plan.run(&mut plan.live_source(), &mut output).unwrap();
@@ -559,7 +571,11 @@ fn a_chain_past_path_max_spells_every_level_and_the_walk_continues() {
 #[test]
 fn metadata_observations_and_failures_are_cached_and_name_tests_are_lazy() {
     let tree = Tree::new("stat");
-    let plan = Plan::parse(&tree.args(&["-name", "a.c"])).unwrap();
+    let plan = Plan::parse(
+        &tree.args(&["-name", "a.c"]),
+        &crate::find::process_options(),
+    )
+    .unwrap();
     let mut source = plan.live_source();
     while let Some(item) = source.next(true) {
         let entry = item.unwrap();
@@ -602,20 +618,28 @@ fn parser_rejects_a_combinator_chain_deep_enough_to_overflow_the_stack() {
     // turning the abort into an ordinary parse error.
     let mut args: Vec<OsString> = vec!["-I".into(), ".".into()];
     args.extend(std::iter::repeat_n(OsString::from("-true"), 50_000));
-    assert!(Plan::parse(&args).is_err());
+    assert!(Plan::parse(&args, &crate::find::process_options()).is_err());
 
     // A chain well under the limit still parses and evaluates normally.
     let mut args: Vec<OsString> = vec!["-I".into(), ".".into()];
     args.extend(std::iter::repeat_n(OsString::from("-true"), 100));
     args.push("-print".into());
-    Plan::parse(&args).unwrap();
+    Plan::parse(&args, &crate::find::process_options()).unwrap();
 }
 
 #[test]
 fn parser_rejects_bad_syntax_and_retains_every_unsupported_operand() {
-    let warning = Plan::parse(&["-I", ".", "-perm", "/000"].map(OsString::from)).unwrap();
+    let warning = Plan::parse(
+        &["-I", ".", "-perm", "/000"].map(OsString::from),
+        &crate::find::process_options(),
+    )
+    .unwrap();
     assert!(warning.permission_warning());
-    let quiet = Plan::parse(&["-I", ".", "-perm", "-000"].map(OsString::from)).unwrap();
+    let quiet = Plan::parse(
+        &["-I", ".", "-perm", "-000"].map(OsString::from),
+        &crate::find::process_options(),
+    )
+    .unwrap();
     assert!(!quiet.permission_warning());
     let invalid: &[&[&str]] = &[
         &["-unknown"],
@@ -658,22 +682,37 @@ fn parser_rejects_bad_syntax_and_retains_every_unsupported_operand() {
     ];
     for args in invalid {
         assert!(
-            Plan::parse(&args.iter().map(OsString::from).collect::<Vec<_>>()).is_err(),
+            Plan::parse(
+                &args.iter().map(OsString::from).collect::<Vec<_>>(),
+                &crate::find::process_options()
+            )
+            .is_err(),
             "{args:?}"
         );
     }
     let cases: &[&[&str]] = &[];
     for args in cases {
-        let plan = Plan::parse(&args.iter().map(OsString::from).collect::<Vec<_>>()).unwrap();
+        let plan = Plan::parse(
+            &args.iter().map(OsString::from).collect::<Vec<_>>(),
+            &crate::find::process_options(),
+        )
+        .unwrap();
         assert!(plan.unsupported().is_some(), "{args:?}");
     }
     // GNU skips an empty -D flag without a warning.
     for value in ["exec,", ",stat", "exec,,stat"] {
-        let plan = Plan::parse(&["-D", value, "."].map(OsString::from)).unwrap();
+        let plan = Plan::parse(
+            &["-D", value, "."].map(OsString::from),
+            &crate::find::process_options(),
+        )
+        .unwrap();
         assert!(plan.warnings.is_empty(), "{value} {:?}", plan.warnings);
     }
-    let plan = Plan::parse(&["-L", "-I", "-O3", "-P", "a", "b", "-type", "f"].map(OsString::from))
-        .unwrap();
+    let plan = Plan::parse(
+        &["-L", "-I", "-O3", "-P", "a", "b", "-type", "f"].map(OsString::from),
+        &crate::find::process_options(),
+    )
+    .unwrap();
     assert!(plan.no_ignore());
     assert!(plan.unsupported().is_none());
     assert_eq!(plan.paths, [PathBuf::from("a"), PathBuf::from("b")]);
@@ -797,7 +836,7 @@ fn c_locale_case_folding_distinguishes_ranges_classes_and_collating_symbols() {
 #[test]
 fn unknown_dtype_uses_one_lazy_stat_and_a_failed_stat_keeps_walking() {
     let tree = Tree::new("unknown");
-    let plan = Plan::parse(&tree.args(&["-type", "f"])).unwrap();
+    let plan = Plan::parse(&tree.args(&["-type", "f"]), &crate::find::process_options()).unwrap();
     let mut live = plan.live_source();
     live.force_unknown = true;
     struct Vanishing {
@@ -829,7 +868,11 @@ fn unknown_dtype_uses_one_lazy_stat_and_a_failed_stat_keeps_walking() {
     );
 
     // With a depth limit and a name-only test, unknown d_type needs no stat.
-    let plan = Plan::parse(&tree.args(&["-maxdepth", "1", "-name", "b.txt"])).unwrap();
+    let plan = Plan::parse(
+        &tree.args(&["-maxdepth", "1", "-name", "b.txt"]),
+        &crate::find::process_options(),
+    )
+    .unwrap();
     let mut live = plan.live_source();
     live.force_unknown = true;
     let mut source = Vanishing {
@@ -845,7 +888,7 @@ fn unknown_dtype_uses_one_lazy_stat_and_a_failed_stat_keeps_walking() {
 #[test]
 fn parser_precedence_and_implicit_action_are_visible_in_the_ast() {
     let args = ["-false", "-o", "!", "-false", "-a", "-true", ",", "-false"].map(OsString::from);
-    let plan = Plan::parse(&args).unwrap();
+    let plan = Plan::parse(&args, &crate::find::process_options()).unwrap();
     let Expression::And(expression, print) = plan.expression else {
         panic!("implicit print must wrap expression");
     };
@@ -870,8 +913,11 @@ fn parser_precedence_and_implicit_action_are_visible_in_the_ast() {
 
 #[test]
 fn unsupported_plans_fail_before_the_source_or_effects_are_used() {
-    let plan =
-        Plan::parse(&["-I", "missing", "-context", "x", "-name", "x"].map(OsString::from)).unwrap();
+    let plan = Plan::parse(
+        &["-I", "missing", "-context", "x", "-name", "x"].map(OsString::from),
+        &crate::find::process_options(),
+    )
+    .unwrap();
     struct UnusedSource;
     impl EntrySource for UnusedSource {
         fn catalog(&self) -> Option<&ferret_catalog::Catalog> {
@@ -946,10 +992,18 @@ fn prune_stats_a_removed_non_directory_but_not_a_removed_directory() {
 
 #[test]
 fn d_spells_depth_and_a_path_ending_in_slash_warns() {
-    let plan = Plan::parse(&["-I", ".", "-d", "-path", "./"].map(OsString::from)).unwrap();
+    let plan = Plan::parse(
+        &["-I", ".", "-d", "-path", "./"].map(OsString::from),
+        &crate::find::process_options(),
+    )
+    .unwrap();
     assert!(plan.options.depth_first);
     assert_eq!(plan.warnings.len(), 1);
-    let plan = Plan::parse(&["-I", ".", "-name", "a/"].map(OsString::from)).unwrap();
+    let plan = Plan::parse(
+        &["-I", ".", "-name", "a/"].map(OsString::from),
+        &crate::find::process_options(),
+    )
+    .unwrap();
     assert!(plan.warnings.is_empty());
 }
 
@@ -1160,7 +1214,25 @@ fn local_zone_routing_comes_from_date_parsing_and_compiled_output() {
         (vec!["-printf", "%T@ %Ts %T% %p"], false),
         (vec!["-print"], false),
     ] {
-        let plan = Plan::parse(&args.iter().map(OsString::from).collect::<Vec<_>>()).unwrap();
+        let plan = Plan::parse(
+            &args.iter().map(OsString::from).collect::<Vec<_>>(),
+            &crate::find::process_options(),
+        )
+        .unwrap();
         assert_eq!(plan.needs_local_time(), expected, "{args:?}");
+    }
+}
+
+/// Library-only hosts capture the same process inputs as the CLI does.
+pub(crate) fn process_options() -> super::ProcessOptions {
+    super::ProcessOptions {
+        path: std::env::var_os("PATH"),
+        cwd: std::env::current_dir().ok().map(std::sync::Arc::new),
+        environment_bytes: std::env::vars_os()
+            .map(|(key, value)| {
+                key.as_bytes().len() + value.as_bytes().len() + 2 + std::mem::size_of::<usize>()
+            })
+            .sum(),
+        temp_dir: std::sync::Arc::from(std::env::temp_dir()),
     }
 }

@@ -71,6 +71,9 @@ pub struct IndexOptions {
     pub workers: usize,
     /// Background worker nice, 0–19; zero retains the inherited priority.
     pub nice: i32,
+    /// Debug worker checkpoint directory, supplied by the host's test harness.
+    #[cfg(debug_assertions)]
+    pub worker_gate: Option<PathBuf>,
     /// The sniffer's version. A change refreshes every root (D37).
     pub sniffer: u32,
     /// Optional daemon intake, armed before directory listing.
@@ -86,6 +89,8 @@ impl Default for IndexOptions {
             config: Config::default(),
             workers: crate::default_workers(),
             nice: 19,
+            #[cfg(debug_assertions)]
+            worker_gate: None,
             sniffer: ferret_policy::SNIFFER_VERSION,
             watch: None,
             bulk: None,

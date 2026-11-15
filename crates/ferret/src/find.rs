@@ -165,7 +165,7 @@ fn prepare(
 /// writes a query log.
 pub fn run(args: &[OsString], index: Option<&Path>) -> Exit {
     let now = std::time::SystemTime::now();
-    let plan = match Plan::parse_started(args, now) {
+    let plan = match Plan::parse_started(args, now, &crate::environment::get().find_process()) {
         Ok(plan) => plan,
         Err(error) => {
             cli::error(&format!("find: {error}"));
@@ -234,23 +234,24 @@ pub fn run_json(args: &[OsString], index: Option<&Path>) -> Exit {
     const ID: &str = "find";
     let started = std::time::Instant::now();
     let now = std::time::SystemTime::now();
-    let (plan, source) = match Plan::parse_started(args, now) {
-        Err(error) => (
-            Err(find_json::Failure::new("parse", error.to_string())),
-            FindSource::Live,
-        ),
-        // The block reports the unsupported feature; nothing is routed or
-        // opened for a plan that cannot run.
-        Ok(plan) if plan.unsupported().is_some() => (Ok(plan), FindSource::Live),
-        Ok(plan) => match prepare(args, &plan, index, true, now) {
-            Ok(Prepared::Answered(exit)) => return exit,
-            Ok(Prepared::Local(source)) => (Ok(plan), source),
-            Err(message) => (
-                Err(find_json::Failure::new("resolve", message)),
+    let (plan, source) =
+        match Plan::parse_started(args, now, &crate::environment::get().find_process()) {
+            Err(error) => (
+                Err(find_json::Failure::new("parse", error.to_string())),
                 FindSource::Live,
             ),
-        },
-    };
+            // The block reports the unsupported feature; nothing is routed or
+            // opened for a plan that cannot run.
+            Ok(plan) if plan.unsupported().is_some() => (Ok(plan), FindSource::Live),
+            Ok(plan) => match prepare(args, &plan, index, true, now) {
+                Ok(Prepared::Answered(exit)) => return exit,
+                Ok(Prepared::Local(source)) => (Ok(plan), source),
+                Err(message) => (
+                    Err(find_json::Failure::new("resolve", message)),
+                    FindSource::Live,
+                ),
+            },
+        };
     let host = FrameOutput::new(ID, ChildStdin::Inherit).with_warning_stderr();
     let workers = ferret_crawl::default_workers();
     match find_json::run_block(host, source, plan, workers, started) {
@@ -312,6 +313,10 @@ impl Output {
 }
 
 impl Effects for Output {
+    fn process_options(&self) -> ferret_query::find::ProcessOptions {
+        crate::environment::get().find_process()
+    }
+
     fn print(&mut self, path: &Path, nul: bool) -> io::Result<()> {
         self.with_writer(|writer| {
             writer.write_all(path.as_os_str().as_bytes())?;

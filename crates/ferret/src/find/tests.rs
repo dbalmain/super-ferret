@@ -41,7 +41,7 @@ fn local_plans_open_the_catalog_without_resident_names() {
     let plan = |args: &[&str]| {
         let mut argv = vec![root.clone().into_os_string()];
         argv.extend(args.iter().map(OsString::from));
-        Plan::parse(&argv).unwrap()
+        Plan::parse(&argv, &crate::environment::get().find_process()).unwrap()
     };
 
     // Neither plan reads sizes, so neither loads them (D140 A).
@@ -103,12 +103,15 @@ fn spilled_record_reaches_the_cli_destination_before_another_worker_flushes() {
     std::os::unix::fs::symlink("S", &short).unwrap();
     let format = OsString::from(format!("{}\\n", "%l".repeat(100)));
     let make_plan = |path: &Path| {
-        Plan::parse(&[
-            "-I".into(),
-            path.as_os_str().to_owned(),
-            "-printf".into(),
-            format.clone(),
-        ])
+        Plan::parse(
+            &[
+                "-I".into(),
+                path.as_os_str().to_owned(),
+                "-printf".into(),
+                format.clone(),
+            ],
+            &crate::environment::get().find_process(),
+        )
         .unwrap()
     };
     let plan = make_plan(&long);
@@ -231,13 +234,16 @@ fn spilled_file_record_excludes_a_short_record_between_destination_writes() {
     std::os::unix::fs::symlink("L".repeat(2000), &long).unwrap();
     std::os::unix::fs::symlink("S", &short).unwrap();
     let plan = Arc::new(
-        Plan::parse(&[
-            "-I".into(),
-            long.as_os_str().to_owned(),
-            "-fprintf".into(),
-            destination.as_os_str().to_owned(),
-            format!("{}\\n", "%l".repeat(100)).into(),
-        ])
+        Plan::parse(
+            &[
+                "-I".into(),
+                long.as_os_str().to_owned(),
+                "-fprintf".into(),
+                destination.as_os_str().to_owned(),
+                format!("{}\\n", "%l".repeat(100)).into(),
+            ],
+            &crate::environment::get().find_process(),
+        )
         .unwrap(),
     );
     let cli = Output::test(Vec::new());
@@ -311,7 +317,7 @@ fn a_batch_child_does_not_hold_back_another_workers_output() {
         "{}".into(),
         "+".into(),
     ];
-    let plan = Plan::parse(&args).unwrap();
+    let plan = Plan::parse(&args, &crate::environment::get().find_process()).unwrap();
     let (sent, received) = mpsc::channel();
     let effects = Output::test(Sink(sent));
     let slow = effects.clone();
@@ -322,14 +328,17 @@ fn a_batch_child_does_not_hold_back_another_workers_output() {
     }
     let child_started = started.exists();
     let fast = effects.clone();
-    let fast_plan = Plan::parse(&[
-        OsString::from("-I"),
-        entry.into_os_string(),
-        "-maxdepth".into(),
-        "0".into(),
-        "-printf".into(),
-        "fast\n".into(),
-    ])
+    let fast_plan = Plan::parse(
+        &[
+            OsString::from("-I"),
+            entry.into_os_string(),
+            "-maxdepth".into(),
+            "0".into(),
+            "-printf".into(),
+            "fast\n".into(),
+        ],
+        &crate::environment::get().find_process(),
+    )
     .unwrap();
     let other = std::thread::spawn(move || {
         fast_plan

@@ -311,7 +311,7 @@ pub(super) fn find_request(
         .collect();
     // The socket host's authority: a plan the request's capabilities or
     // stdin do not permit ends the block refused.
-    let plan = match Plan::parse_at(&args, &cwd, now) {
+    let plan = match Plan::parse_at(&args, &cwd, now, &crate::environment::get().find_process()) {
         Ok(plan) => match crate::find_json::socket_refusal(&plan, request.child_stdin) {
             Some(refusal) => Err(Failure::refused(refusal)),
             None => Ok(plan),

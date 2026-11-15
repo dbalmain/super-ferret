@@ -70,6 +70,12 @@ pub(crate) struct Environment {
     pub test_grep_append_path: Option<OsString>,
     #[cfg(debug_assertions)]
     pub test_grep_append_bytes: Option<OsString>,
+    pub path: Option<OsString>,
+    pub cwd: Option<std::sync::Arc<std::path::PathBuf>>,
+    pub temp_dir: std::sync::Arc<std::path::Path>,
+    pub environment_bytes: usize,
+    #[cfg(debug_assertions)]
+    pub crawl_test_gate: Option<OsString>,
     pub test_injections: bool,
     pub desktop_session: bool,
 }
@@ -81,7 +87,18 @@ pub(crate) fn get() -> &'static Environment {
 
 fn read() -> Environment {
     use std::os::unix::ffi::OsStrExt;
-    let mut values: BTreeMap<_, _> = std::env::vars_os().collect();
+    let mut values = BTreeMap::new();
+    let mut environment_bytes = 0;
+    for (key, value) in std::env::vars_os() {
+        environment_bytes +=
+            key.as_bytes().len() + value.as_bytes().len() + 2 + std::mem::size_of::<usize>();
+        // getenv selects the first occurrence; ARG_MAX charges every one.
+        values.entry(key).or_insert(value);
+    }
+    let temp_dir = values.remove(std::ffi::OsStr::new("TMPDIR")).map_or_else(
+        || std::path::PathBuf::from("/tmp"),
+        std::path::PathBuf::from,
+    );
     let test_injections = values
         .keys()
         .any(|key| key.as_bytes().starts_with(b"FERRET_TEST_"));
@@ -163,12 +180,36 @@ fn read() -> Environment {
         #[cfg(debug_assertions)]
         test_grep_append_bytes: values
             .remove(std::ffi::OsStr::new("FERRET_TEST_GREP_APPEND_BYTES")),
+        cwd: std::env::current_dir().ok().map(std::sync::Arc::new),
+        path: values.remove(std::ffi::OsStr::new("PATH")),
+        temp_dir: std::sync::Arc::from(temp_dir),
+        environment_bytes,
+        #[cfg(debug_assertions)]
+        crawl_test_gate: values.remove(std::ffi::OsStr::new("FERRET_CRAWL_TEST_GATE")),
         test_injections,
         desktop_session,
     }
 }
 
 impl Environment {
+    pub fn index_options(&self) -> ferret_crawl::IndexOptions {
+        ferret_crawl::IndexOptions {
+            nice: self.nice(),
+            #[cfg(debug_assertions)]
+            worker_gate: self.crawl_test_gate.clone().map(std::path::PathBuf::from),
+            ..ferret_crawl::IndexOptions::default()
+        }
+    }
+
+    pub fn find_process(&self) -> ferret_query::find::ProcessOptions {
+        ferret_query::find::ProcessOptions {
+            path: self.path.clone(),
+            cwd: self.cwd.clone(),
+            environment_bytes: self.environment_bytes,
+            temp_dir: self.temp_dir.clone(),
+        }
+    }
+
     pub fn nice(&self) -> i32 {
         self.index_nice
             .as_ref()

@@ -406,7 +406,7 @@ fn find_paths(c: &Catalog, args: &[&str]) -> Vec<Vec<u8>> {
         .chain(roots)
         .chain(args.iter().map(OsString::from))
         .collect();
-    let plan = Plan::parse(&args).unwrap();
+    let plan = Plan::parse(&args, &crate::find::process_options()).unwrap();
     c.load(&plan.catalog_sections()).unwrap();
     let mut source = plan.catalog_source(c.clone());
     let mut out = Output::default();

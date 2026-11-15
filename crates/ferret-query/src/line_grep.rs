@@ -131,8 +131,8 @@ pub struct Plan {
     pub multiline: bool,
     pub json: bool,
     pub replacement: Option<Box<ferret_verify::Replacement>>,
-    /// Where before-context windows spill. `None`, as parsed, reads the
-    /// process's temporary directory when a spool is created; a resident host
+    /// Where before-context windows spill. `None`, as parsed, uses `/tmp`;
+    /// hosts supply their captured temporary directory, and a resident host
     /// serving another process sets that caller's absolute directory.
     pub spill_dir: Option<Arc<Path>>,
     #[cfg(test)]

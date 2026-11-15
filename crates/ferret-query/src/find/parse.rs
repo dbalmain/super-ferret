@@ -70,8 +70,9 @@ pub(super) fn parse(
     args: &[OsString],
     cwd: Option<Arc<PathBuf>>,
     now: std::time::SystemTime,
+    process: &super::ProcessOptions,
 ) -> Result<Plan, ParseError> {
-    let mut parser = Parser::new(args, cwd, now);
+    let mut parser = Parser::new(args, cwd, now, process);
     let no_ignore = parser.leading_options()?;
     let paths = parser.paths();
     let mut expression = if parser.at == args.len() || parser.message.is_some() {
@@ -126,6 +127,7 @@ fn supported_zone() -> Result<(), ParseError> {
 
 struct Parser<'a> {
     args: &'a [OsString],
+    process: &'a super::ProcessOptions,
     at: usize,
     options: Options,
     action: bool,
@@ -161,9 +163,15 @@ const MAX_COMBINATORS: usize = 2000;
 const MAX_NESTING: usize = 128;
 
 impl<'a> Parser<'a> {
-    fn new(args: &'a [OsString], cwd: Option<Arc<PathBuf>>, now: std::time::SystemTime) -> Self {
+    fn new(
+        args: &'a [OsString],
+        cwd: Option<Arc<PathBuf>>,
+        now: std::time::SystemTime,
+        process: &'a super::ProcessOptions,
+    ) -> Self {
         Self {
             args,
+            process,
             at: 0,
             options: Options {
                 cwd,
@@ -691,7 +699,7 @@ impl<'a> Parser<'a> {
     ) -> Result<Exec, ParseError> {
         let directory = primary.as_bytes().ends_with(b"dir");
         if directory
-            && std::env::var_os("PATH").is_some_and(|path| {
+            && self.process.path.as_ref().is_some_and(|path| {
                 path.as_bytes()
                     .split(|&b| b == b':')
                     .any(|part| !part.starts_with(b"/"))

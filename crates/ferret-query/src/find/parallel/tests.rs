@@ -38,7 +38,7 @@ impl Tree {
             .into_iter()
             .chain(expression.iter().map(OsString::from))
             .collect();
-        Plan::parse(&args).unwrap()
+        Plan::parse(&args, &crate::find::process_options()).unwrap()
     }
     fn run(&self, expression: &[&str], workers: usize) -> (Outcome, Output) {
         let plan = self.plan(expression);
@@ -278,7 +278,7 @@ fn start_donation_uses_existing_effectful_plan_for_every_action_variant() {
             tree.0.join("b0").into_os_string(),
         ];
         args.extend(expression.iter().map(OsString::from));
-        let plan = Plan::parse(&args).unwrap();
+        let plan = Plan::parse(&args, &crate::find::process_options()).unwrap();
         assert_eq!(
             super::super::has_actions(&plan.expression),
             effectful,
@@ -334,7 +334,7 @@ fn a_batch_boundary_output_failure_cancels_queued_workers() {
     .into_iter()
     .chain(["-execdir", "true", "{}", "+", "-print"].map(OsString::from))
     .collect();
-    let plan = Plan::parse(&args).unwrap();
+    let plan = Plan::parse(&args, &crate::find::process_options()).unwrap();
     let mut sequential = FaultOutput {
         output: Output::default(),
         flushes: Arc::default(),
@@ -426,7 +426,7 @@ fn execdir_cwd_failure_stops_before_the_next_start_like_gnu() {
         .map(<[u8]>::to_vec)
         .collect();
     assert_eq!(expected.len(), 1);
-    let plan = Plan::parse(&args).unwrap();
+    let plan = Plan::parse(&args, &crate::find::process_options()).unwrap();
     for workers in [1, 8] {
         let output = Output::default();
         let outcome = plan
@@ -530,7 +530,11 @@ fn long_steps_in_one_directory_run_at_once() {
     for file in 0..FILES {
         fs::write(directory.join(format!("f{file}")), b"x").unwrap();
     }
-    let plan = Plan::parse(&[OsString::from("-I"), directory.into_os_string()]).unwrap();
+    let plan = Plan::parse(
+        &[OsString::from("-I"), directory.into_os_string()],
+        &crate::find::process_options(),
+    )
+    .unwrap();
     let rendezvous = Rendezvous::default();
     let quit = super::AtomicBool::new(false);
     let schedule = super::Schedule {

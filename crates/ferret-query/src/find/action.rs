@@ -151,7 +151,9 @@ impl State {
             self.flush_files()?;
         }
         if !directories_only && !self.staged.is_empty() {
-            let limit = *self.limit.get_or_insert_with(batch_limit);
+            let limit = *self
+                .limit
+                .get_or_insert_with(|| batch_limit(effects.process_options().environment_bytes));
             for batch in self.staged.values_mut() {
                 self.errors += batch.collect(&self.shared, limit, effects, &self.gate)?;
             }
@@ -281,7 +283,7 @@ struct Budget {
     kernel: usize,
 }
 
-fn batch_limit() -> Budget {
+fn batch_limit(environment: usize) -> Budget {
     // GNU's default observed buffer is 128 KiB. Linux ARG_MAX is a quarter of
     // the stack limit, with a 128 KiB floor; environment strings and safety
     // slack only shrink that default on a constrained process.
@@ -297,11 +299,6 @@ fn batch_limit() -> Budget {
             })
         })
         .unwrap_or(8 * 1024 * 1024);
-    let environment: usize = std::env::vars_os()
-        .map(|(key, value)| {
-            key.as_bytes().len() + value.as_bytes().len() + 2 + std::mem::size_of::<usize>()
-        })
-        .sum();
     let kernel = (stack / 4)
         .max(128 * 1024)
         .saturating_sub(environment + 2048);
@@ -476,7 +473,9 @@ fn execute(
 /// Stages an `-exec … {} +` path in this worker's batch, collecting it into
 /// the shared batch once it is large enough.
 fn stage(exec: &Exec, site: Site, effects: &mut impl Effects, state: &mut State) -> io::Result<()> {
-    let limit = *state.limit.get_or_insert_with(batch_limit);
+    let limit = *state
+        .limit
+        .get_or_insert_with(|| batch_limit(effects.process_options().environment_bytes));
     let batch = state
         .staged
         .entry(exec.id)
@@ -500,7 +499,9 @@ fn batch_in_directory(
     effects: &mut impl Effects,
     state: &mut State,
 ) -> io::Result<()> {
-    let limit = *state.limit.get_or_insert_with(batch_limit);
+    let limit = *state
+        .limit
+        .get_or_insert_with(|| batch_limit(effects.process_options().environment_bytes));
     let batch = state
         .batches
         .entry(exec.id)
@@ -645,7 +646,7 @@ fn spawn_batch(
 ) -> io::Result<bool> {
     effects.flush()?;
     let mut command = prepare(args, directory, handle);
-    let mut buffer = OutputBuffer::default();
+    let mut buffer = OutputBuffer::default().with_spill_dir(effects.process_options().temp_dir);
     match effects.capture(&mut command, &mut buffer) {
         Ok(success) => {
             // Unlike an entry's own record, a batch's already-collected

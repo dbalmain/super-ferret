@@ -328,9 +328,8 @@ fn run(context: &Context, command: &str, change: RootChange<'_>, refresh: Refres
         return exit;
     }
     let options = IndexOptions {
-        nice: crate::environment::get().nice(),
         global: Some(global),
-        ..IndexOptions::default()
+        ..crate::environment::get().index_options()
     };
     let creating = creates_catalog(&context.index);
     let completed = index_change_then(&context.index, change, refresh, &options, |session| {

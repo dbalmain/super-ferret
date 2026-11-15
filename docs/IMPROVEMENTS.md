@@ -724,17 +724,25 @@ the companion repository and update references outside this audited scope.
 
 ### 21. Read the environment in one place
 
-Product code reads the environment at 44 sites in 21 files across five
-crates. Fifteen of the variables are test seams compiled into the release
-binary (`FERRET_INDEX_TEST_FAIL`, `FERRET_DAEMON_TEST_PIN_GATE`, …).
-`docs/ENV.md` has 80 rows to keep in step by hand.
+**Done (2026-11-16).** The host snapshots variable inputs once in
+`environment::read`, then supplies crawl priority/checkpoints and find's
+PATH, cwd, environment budget and spill directory through options/effects.
+Catalog and index publication faults and query thread refusal retain one
+seam reader per crate. Find's lazy TZ/TZDIR reads remain because GNU parity
+runs the library in fresh zone-specific subprocesses without the host.
 
-**Proposal.** The host reads the environment once into a struct and passes
-values down through the options structs the library crates already take
-(`IndexOptions`, `Budget`, item 16's search options). Each library crate keeps
-at most one function that names a fault point, so a seam is one grep. ENV.md
-then has one source to be checked against; a test can compare the two lists.
-Lowest value of the six; take it when item 16 touches the same options.
+The base has 45 direct variable-read expressions across five crates, rather
+than the proposal's 44. The fifteen-release-hooks claim was stale: the
+existing fault readers already had `debug_assertions` guards. There are now
+seven expressions: one host enumeration, two catalog reads in one function,
+one index read, one query seam read, and the two timezone exceptions. Crawl
+has none. `search.rs` was untouched and contains no environment read.
+
+`environment_inventory_matches_runtime_readers` compares the real reader
+lists against ENV.md's runtime tables and rejects reads outside those
+readers. The ordinary gate passed: 2,183 passed, 0 failed, 11 ignored (one added
+inventory guard). The extended gate passed all 10 tests. All four gates were
+green with zero compiler warnings; details are in `.ai/done-i21.md`.
 
 ### Noted, not listed
 
