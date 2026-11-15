@@ -1,12 +1,10 @@
-//! S3 M6: the D66 heuristic chunk census (docs/S3.md § Experiment: D66 C,
-//! reduced to a census). Every figure here is a **heuristic estimate**, not
-//! a bound: it assumes a lazy reader would visit only the anchor's marked
-//! chunks, while the real matcher ([`ferret_verify::TextMatcher`]) always
-//! runs a whole-document İ/Kelvin check first and can find a substring
-//! anchor inside an unrelated token. The result can **start** a D66 C design
-//! task; it can never **close** the experiment (S3.md).
+//! A heuristic chunk census (D66). Every figure here is a **heuristic
+//! estimate**, not a bound: it assumes a lazy reader would visit only the
+//! anchor's marked chunks, while the real matcher
+//! ([`ferret_verify::TextMatcher`]) always runs a whole-document İ/Kelvin check
+//! first and can find a substring anchor inside an unrelated token.
 //!
-//! `chunk-census <catalog-dir> <index-dir>` regenerates M4c's 50 phrase
+//! `chunk-census <catalog-dir> <index-dir>` regenerates 50 phrase
 //! queries through the same code path
 //! ([`content_query::pick_phrases`]), not a copy of its output, and for
 //! each one:
@@ -21,8 +19,7 @@
 //!    ([`ferret_verify::forces_whole`]), counts once at its whole size instead
 //!    of being chunk-mapped.
 //! 3. **Opportunity.** Per query, (1) + (2) is reported against the real bytes
-//!    [`content_query::once`] measures reading for that query (M4c's code
-//!    path), median and p90.
+//!    [`content_query::once`] measures reading for that query, median and p90.
 //! 4. **Map size.** Separately, over every live document of 1 MiB or more (not
 //!    only the 50 queries' candidates), counts distinct (term, document, chunk)
 //!    triples at each chunk size, from the same whole-document token spans.
@@ -42,22 +39,22 @@ use ferret_verify::forces_whole;
 
 use crate::content_query::{self, quantile};
 
-/// D66 C only targets documents at or above this size (S3.md).
+/// Only documents at or above this size enter the chunk census.
 const LARGE: u64 = 1 << 20;
 
-/// (label, chunk size in bytes), in the order S3.md's spec lists them.
+/// (label, chunk size in bytes), in report order.
 const CHUNK_SIZES: [(&str, usize); 3] = [
     ("1 MiB", 1 << 20),
     ("256 KiB", 256 * 1024),
     ("64 KiB", 64 * 1024),
 ];
 
-/// M2c's measured merged content index size (S2 M4c done-note), the
+/// Measured merged content index size, the
 /// baseline the map-bytes estimate is compared against for the decision
 /// rule's "at most 10% more index bytes".
 const M4C_INDEX_BYTES: u64 = 392_012_728;
 
-/// The decision rule (S3.md § Experiment): cut p90 bytes read by at least
+/// The decision rule: cut p90 bytes read by at least
 /// this fraction...
 const CUT_THRESHOLD: f64 = 0.5;
 /// ...for at most this much more index bytes.

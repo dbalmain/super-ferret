@@ -1,4 +1,4 @@
-//! Matched-snapshot M5 diagnostic: shipped selection, every capped constraint,
+//! Matched-snapshot diagnostic: shipped selection, every capped constraint,
 //! and actual matches. Candidate bytes use catalog sizes; readable bytes use
 //! successful snapshot reads. Only aggregate counts and sizes leave this
 //! module.

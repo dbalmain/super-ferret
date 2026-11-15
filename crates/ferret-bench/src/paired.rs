@@ -76,7 +76,7 @@ mod tests {
     use super::*;
     use crate::support::Fixture;
 
-    /// D60: diagnostic readers must pin every input before a death/merge
+    /// Diagnostic readers must pin every input before a death/merge
     /// can remove postings that an older catalog would still consider live.
     #[test]
     fn a_death_and_merge_between_pair_reads_cannot_lose_candidates() {

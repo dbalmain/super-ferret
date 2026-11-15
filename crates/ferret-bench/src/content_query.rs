@@ -1,6 +1,6 @@
-//! S2 M4b's measurements (docs/S2.md § M4): `text:` query latency by term
+//! Measures `text:` query latency by term
 //! class, warm and evicted, and phrase candidate counts and verification
-//! time, D7's deciding fact.
+//! time, which inform the choice of whether to index positions (D7).
 //!
 //! `content-query <catalog-dir> <index-dir>` opens the catalog and the
 //! content index built beside it (`index-build`), and runs [`PER_CLASS`]
@@ -28,7 +28,7 @@
 //! Nothing here prints a term or a byte of content: only classes, counts
 //! and times.
 //!
-//! S3 M5's `regex-query <catalog-dir> <index-dir> <snapshot-dir>` uses the
+//! `regex-query <catalog-dir> <index-dir> <snapshot-dir>` uses the
 //! same real planner and frozen reader for the five regex classes. Cold
 //! runs also evict candidate documents; warm runs reuse the compiled query.
 //! The reports split verification and engine time and compare the planner's
@@ -619,7 +619,7 @@ fn term_query(term: &[u8]) -> bool {
 }
 
 /// One live name per live document (the first one `name_reader` visits).
-/// Shared by phrase sampling and the chunk census's global map pass (S3 M6),
+/// Shared by phrase sampling and the chunk census's global map pass,
 /// which both need every live document exactly once.
 pub(crate) fn live_doc_names(catalog: &Catalog, live: &DocSet) -> Vec<(u32, NameId)> {
     let mut first = vec![None; catalog.next_doc().0 as usize];
@@ -702,8 +702,8 @@ pub(crate) fn quantile(values: &mut [f64], q: f64) -> f64 {
     values[rank]
 }
 
-/// S3 M5 through the real planner and verifier. Definitions remain in memory;
-/// output contains only class labels, counts, bytes and timings.
+/// Run regex queries through the real planner and verifier. Definitions remain
+/// in memory; output contains only class labels, counts, bytes and timings.
 pub(crate) fn run_regex(dir: &Path, index_dir: &Path, snapshot_dir: &Path) -> crate::Result<()> {
     let crate::paired::Inputs { catalog, view, .. } =
         crate::paired::open(dir, index_dir, None, None)?;

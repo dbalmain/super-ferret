@@ -9,7 +9,7 @@
 //!
 //! `steady-content-follow` measures forty eight-file follow refreshes over
 //! 512 files of 64 KiB, after real refresh has warmed each edited document.
-//! It prints M5_FOLLOW: bytes, I/O counters, CPU/wall ns, resident view bytes,
+//! It reports bytes, I/O counters, CPU/wall ns, resident view bytes,
 //! and the RSS cost of 128 pins. Both commands own and remove their scratch
 //! trees; neither connects to a daemon. Run in release, one at a time.
 //!

@@ -4,23 +4,23 @@
 //! ferret-bench scan  <catalog-dir> [needle...]   scanner arms against memmem
 //! ferret-bench open  <catalog-dir>               open and load, by section set
 //! ferret-bench sections <catalog-dir>            bytes per name, per section
-//! ferret-bench query <catalog-dir> [query...]    the D40 query mix
+//! ferret-bench query <catalog-dir> [query...]    standard name-query mix
 //! ferret-bench census <catalog-dir>              Hashed documents: bytes, sizes, extensions
 //! ferret-bench corpus-sample <catalog-dir> <out-dir> <n>   copy a reproducible sample of ~n documents
 //! ferret-bench tokenize <corpus-dir>             tokenizer throughput and term counts
 //! ferret-bench terms <catalog-dir>               full-tree term census: df, hapax, pairs
 //! ferret-bench segment-build <catalog-dir> <out-dir> [--breakdown]  real segments: bytes by section, CPU, RSS
-//! ferret-bench index-build <catalog-dir> <index-dir>  follow, merge to steady state, full merge (S2 M3)
+//! ferret-bench index-build <catalog-dir> <index-dir>  follow, merge to steady state, full merge
 //! ferret-bench index-refresh <index-dir>   512 × 64 KiB, 40 paired follow refreshes
-//! ferret-bench trigram-build <catalog-dir> <out-dir>  offline trigrams at M3 boundaries
-//! ferret-bench trigram-census <catalog-dir>  distinct-key histogram and D69 counts
-//! ferret-bench trigram-memory <catalog-dir> <out-dir> a <tri-MiB> | b  D70 paired buffers
+//! ferret-bench trigram-build <catalog-dir> <out-dir>  offline trigrams at measured boundaries
+//! ferret-bench trigram-census <catalog-dir>  distinct-key and trigram frequency histogram
+//! ferret-bench trigram-memory <catalog-dir> <out-dir> a <tri-MiB> | b  paired-buffer memory measurements
 //! ferret-bench index-churn <index-dir> <rounds>   synthetic churn: merge write amplification
 //! ferret-bench verify-100k [--smoke]  checked reads and follow on 100k files
 //! ferret-bench steady-content-follow [--smoke]  steady follow after real refresh
-//! ferret-bench content-query <catalog-dir> <index-dir> [class...]  text: latency by class, phrase verification (S2 M4b)
-//! ferret-bench regex-volume <catalog-dir> <index-dir> <snapshot-dir>  M5 candidate-byte diagnostic
-//! ferret-bench chunk-census <catalog-dir> <index-dir>   D66 heuristic chunk map census (S3 M6)
+//! ferret-bench content-query <catalog-dir> <index-dir> [class...]  text: latency by class, phrase verification
+//! ferret-bench regex-volume <catalog-dir> <index-dir> <snapshot-dir>  candidate-byte diagnostic
+//! ferret-bench chunk-census <catalog-dir> <index-dir>   heuristic chunk map census (D66)
 //! ferret-bench overlay-fill <catalog-dir> <rows>   mixed name/inode overrides
 //! ferret-bench resident-once <catalog-dir> <query> resident query time and RSS
 //! ferret-bench name-index-once <catalog-dir> open phases and query timings
@@ -46,7 +46,7 @@
 //! heap, finding every match (resuming one byte past each), against
 //! `memchr::memmem` on the same heap. For a folded search memmem has no
 //! folding, so its row runs on a lower-cased copy of the heap, the second
-//! heap D41 option A would need; the copy's cost is not in its time.
+//! heap a folded memmem scan needs; the copy's cost is not in its time.
 //!
 //! `query` times each query from `Catalog::open` to the last row: parse,
 //! plan, section loads, scan, tests and path resolution, with the rows
@@ -86,7 +86,7 @@ mod support;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-/// The D40 mix, chosen against `$HOME`'s names (the synthetic catalogs are
+/// The query mix, chosen against `$HOME`'s names (the synthetic catalogs are
 /// copies of the same tree): `Flamegraph` matches 4 names there and
 /// `flamegraph` 5, `test` about 6,400 and 6,900, `.JPG` 6,000 and `.jpg`
 /// folded 15,600.
@@ -704,8 +704,9 @@ fn log_open_once(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-// M3 uses the product writer and effective reader, with fixture preparation
-// outside query timers. Both names and inode fields change at the stated rate.
+// The benchmark uses the product writer and effective reader, with fixture
+// preparation outside query timers. Both names and inode fields change at the
+// stated rate.
 fn overlay_fill(dir: &Path, rows: &str) -> Result<()> {
     use ferret_catalog::log::{ChangeSet, Record, Writer};
     use ferret_catalog::{InoId, NameId};

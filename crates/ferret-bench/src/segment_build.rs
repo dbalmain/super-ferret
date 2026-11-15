@@ -1,6 +1,6 @@
 //! `ferret-bench segment-build <catalog-dir> <out-dir> [--breakdown]`: builds
 //! real segments from every live `Hashed` document and reports what they
-//! cost, for M2's dictionary decision (docs/S2.md § M2, § Term dictionary).
+//! cost.
 //!
 //! Documents stream in DocId order through `tokenize` and `cap`, the walk
 //! `terms` uses ([`read_documents`]), into an [`Inverter`]. A segment is
@@ -9,15 +9,14 @@
 //! read end to end, outside the timed build, so the figures describe
 //! segments the reader accepts.
 //!
-//! `--breakdown` (M2b, docs/S2.md § M2 "M2b breakdown") additionally splits
+//! `--breakdown` additionally splits
 //! the dictionary's bytes by who they belong to, using the real per-entry
 //! sizes `Writer::push` returns rather than estimates. "Dictionary bytes" in
 //! the breakdown means the entry's bytes in the blocks section only: a
 //! block's first entry's term and offsets live in the resident index
 //! instead, so the breakdown slightly undercounts against
-//! `dictionary_bytes` (blocks + index). At M2's measured scale the index is
-//! about 4% of the dictionary, so this is the brief's "narrowest hook",
-//! traded for not reaching into the index's per-block accounting.
+//! `dictionary_bytes` (blocks + index). The index was measured at about 4% of
+//! the dictionary; this avoids reaching into per-block accounting.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -34,8 +33,7 @@ use crate::census::hashed_documents;
 use crate::terms::read_documents;
 use crate::tokenize::is_hash_like;
 
-/// Input text per segment: S2.md's buffer flush point, an assumption M3
-/// tunes.
+/// Input text per segment before flushing.
 const SEGMENT_TEXT: u64 = 64 << 20;
 
 /// The inverter's memory bound; a 64 MiB segment estimates well under it.
@@ -118,8 +116,7 @@ struct TermBytes {
     non_jsonl: bool,
 }
 
-/// `--breakdown`'s accumulated counts (docs/S2.md § M2 "M2b breakdown",
-/// brief items 1-3).
+/// `--breakdown`'s accumulated counts.
 #[derive(Default)]
 struct Breakdown {
     /// Item 1: singleton entries, hash-like or not.

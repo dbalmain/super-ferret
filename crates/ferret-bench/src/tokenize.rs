@@ -4,11 +4,9 @@
 //!
 //! Throughput is the best of five passes over the corpus held in memory, the
 //! files loaded once beforehand: for all files, for files with no byte ≥ 0x80
-//! (the byte-table path throughout), and for the rest. Old-versus-new is not
-//! reported: the tokenizer this replaced lives only in `ferret-text`'s test
-//! module as the oracle, and is not made public just to be timed.
+//! (the byte-table path throughout), and for the rest.
 //!
-//! The counts feed S2's size estimate (§ Bytes per content byte): bytes per
+//! The counts support index sizing: bytes per
 //! whole-run occurrence (input a), distinct (term, document) pairs per
 //! whole-run occurrence before splitting (b), the postings multiplier from
 //! splitting (c), and distinct terms per content byte (f). Terms are counted

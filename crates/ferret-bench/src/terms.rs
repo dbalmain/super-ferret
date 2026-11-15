@@ -1,13 +1,9 @@
 //! `ferret-bench terms <catalog-dir>`: a full-tree term census over every
-//! live `Hashed` document's real file content, for M2's dictionary-format
-//! decision (docs/S2.md § M1 "Measured", § Term dictionary).
+//! live `Hashed` document's real file content.
 //!
-//! `tokenize` sampled 36.75 MB and gave 1.19e-2 distinct terms per content
-//! byte; at that rate the dictionary would dominate the index. Distinct
-//! terms grow sublinearly with text (Heaps' law), so the sample's rate
-//! overstates the full tree. This command counts the real thing: every
-//! `Hashed` document's file, read whole and tokenized, over the 4.03 GB
-//! tree, without holding a token per occurrence or a set per term.
+//! Distinct terms grow sublinearly with text (Heaps' law), so a sample may
+//! overstate the full-tree rate. This command reads and tokenizes every
+//! `Hashed` document without holding a token per occurrence or a set per term.
 //!
 //! A term's document frequency is counted from "last DocId seen", the same
 //! trick `tokenize.rs` uses for postings pairs: because [`hashed_documents`]
@@ -15,8 +11,7 @@
 //! when it differs from the term's last.
 //!
 //! Three subsets repeat every count: `jsonl` documents, documents with no
-//! extension, and everything else — the three the dictionary-size policy
-//! question (§ M1 "Measured") turns on.
+//! extension, and everything else, to compare dictionary size by category.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;

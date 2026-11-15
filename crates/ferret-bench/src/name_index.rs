@@ -1,4 +1,4 @@
-//! The D54 name index: its construction phases, query timings, and the
+//! The name index: its construction phases, query timings, and the
 //! cost of adopting an update or a compaction.
 
 use std::hint::black_box;
@@ -11,7 +11,7 @@ use ferret_query::Query;
 
 use crate::{Result, memory, open_catalog};
 
-/// D54: the same catalog conversion and name index used by Engine, with each
+/// The same catalog conversion and name index used by Engine, with each
 /// construction phase separate. No CLI logging or extra engine dependency.
 pub(crate) fn once(dir: &Path) -> Result<()> {
     let started = Instant::now();
@@ -204,7 +204,7 @@ pub(crate) fn query(dir: &Path, scope_path: &str, text: &str, plan: &str) -> Res
     Ok(())
 }
 
-/// Name replacements and inode field changes, as in S1+'s overlay fixture.
+/// Name replacements and inode field changes in the overlay fixture.
 /// Publication and per-view cache adoption use real APIs. The fixture has no
 /// live filesystem, so kernel walking and hashing are deliberately excluded.
 pub(crate) fn update(dir: &Path, count: &str) -> Result<()> {

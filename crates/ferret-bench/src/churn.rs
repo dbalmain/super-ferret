@@ -8,7 +8,7 @@ use ferret_catalog::Catalog;
 
 use crate::{Result, memory, ms};
 
-/// D51 A: the whole idle-boundary pause includes packed rewrite, durability,
+/// The whole idle-boundary pause includes packed rewrite, durability,
 /// readback validation, retirement and rebuilding resident epoch caches.
 pub(crate) fn compact_once(dir: &Path) -> Result<()> {
     use std::sync::{

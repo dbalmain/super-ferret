@@ -214,8 +214,8 @@ fn common_keys(trigrams: &[Segment<File>], count: usize) -> crate::Result<Vec<[u
     Ok(keys.into_iter().take(count).map(|(key, _)| key).collect())
 }
 
-/// M5's regex classes (S3.md § Bench plan), seeded from the index's own
-/// dictionaries, compiled by M3's derivation. `refused` is left out: it
+/// Regex classes seeded from the index's own dictionaries and compiled by
+/// the production derivation. `refused` is left out: it
 /// derives `All`, so neither layout narrows it and there is nothing to
 /// screen.
 pub(crate) fn regex_classes(

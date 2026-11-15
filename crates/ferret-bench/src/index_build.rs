@@ -1,4 +1,4 @@
-//! S2 M3's measurements (docs/S2.md § M3): the content index built by
+//! Measures the content index built by
 //! [`IndexWriter::follow`] and compacted by its merge policy, and a
 //! synthetic churn trace.
 //!
@@ -12,9 +12,8 @@
 //!
 //! Documents are read by path with a size check, as `segment-build` and
 //! `terms` read them, not through `ferret_crawl::Documents`' checked opens:
-//! this preserves the original M3 measurement, where the extra syscalls
-//! (one `fstat` per document, one `openat` per directory change) were small
-//! beside the read and tokenize. A size mismatch or failed read is
+//! the checked opens add one `fstat` per document and one `openat` per
+//! directory change. A size mismatch or failed read is
 //! [`Fault::Unreadable`], as a checked open's refusal would be.
 //!
 //! `index-churn <out-dir> <rounds>` runs generated text only: each round
@@ -35,7 +34,7 @@ use ferret_index::{Budget, CatalogView, DocSet, Fault, IndexWriter, Stopped, Vie
 
 use crate::census::hashed_documents;
 
-/// M1c's count of distinct terms in the same catalog, for comparison with
+/// A measured count of distinct terms in the same catalog, for comparison with
 /// the exact count this run takes.
 const M1C_DISTINCT_TERMS: u64 = 18_456_581;
 
@@ -348,7 +347,7 @@ pub(crate) fn run(dir: &Path, out: &Path, options: &[String]) -> crate::Result<(
     Ok(())
 }
 
-/// Repeats S2's real-engine 512 × 64 KiB, 40-refresh trace. Each refresh
+/// Repeats a real-engine 512 × 64 KiB, 40-refresh trace. Each refresh
 /// replaces eight documents and follows their new DocIds into paired storage.
 pub(crate) fn refresh_trace(out: &Path) -> crate::Result<()> {
     const INITIAL: u32 = 512;

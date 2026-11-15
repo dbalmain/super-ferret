@@ -1,6 +1,6 @@
 //! `ferret-bench corpus-sample <catalog-dir> <out-dir> <n>`: a reproducible
 //! sample of about `n` documents of the census population, for the tokenize
-//! bench and later golden corpora.
+//! bench and golden corpora.
 //!
 //! The choice is by hash, not by randomness, so the same catalog always gives
 //! the same sample. The hash is the document's **BLAKE3-128** content hash,

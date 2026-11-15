@@ -1,7 +1,7 @@
-//! S3 M1a offline layouts and census, without regex derivation or manifests.
-//! M3 boundaries use the production term inverter's legacy flush rule in
-//! a separate planning process. D70 feeds both structures from each read,
-//! charges capacities, and merges pairs by combined file bytes.
+//! Offline layouts and census, without regex derivation or manifests.
+//! The measured boundaries use the production term inverter's legacy flush rule
+//! in a separate planning process. The paired modes feed both structures from
+//! each read, charges capacities, and merges pairs by combined file bytes.
 
 use std::cell::Cell;
 use std::cmp::Reverse;
@@ -293,7 +293,7 @@ fn report_state(state: &str, pairs: &[Pair], content: u64) -> crate::Result<Shap
 }
 
 /// Separate process runs keep boundary planning out of the trigram build's
-/// RSS and CPU. D70's A/B runs each have their own process as well.
+/// RSS and CPU. Each paired-mode run has its own process as well.
 #[derive(Clone, Copy)]
 pub(crate) enum Policy {
     M3,
