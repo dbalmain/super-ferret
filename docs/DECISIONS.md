@@ -8803,3 +8803,10 @@ of it building filters rather than writing the third file. That is the
 daemon's shape; `ferret index` spreads the cost over its workers, and a
 steady-state follow pays it only on changed bytes. The recommendation
 stays A; the +60% on a full one-reader follow is the number to weigh.
+
+Update after the M2 review: one shared tokenize pass for terms and pairs
+took the same follow from 6.69 s to 5.50 s against 4.13 s without
+filters, so the overhead is now +1.37 s (+33%, 5.65 ns/byte). The rest is
+pair hashing, sort/dedup and the Bloom build. A bad pair file now reads as
+absent and shows in `ferret healthcheck` and `ferret status`; it never
+forces a reindex.
