@@ -711,14 +711,16 @@ will want D30's lazy inverse instead").
 number may follow as a pointer; it never stands in for the sentence. No
 milestone names, and no history or plans, in source.
 
-**Done:** Source comments under `crates/*/src` state the implemented rules and
-no longer point to milestone documents. Decision numbers remain only as
-pointers beside the rule. `ferret/src/search.rs` was excluded by standing
-instruction. Benchmark output labels, diagnostic and fixture strings, and
-internal milestone-named identifiers were left unchanged; the done-note lists
-them and the grep results. Item 10 still needs to move the milestone documents
-to the companion repository and update any references outside this source
-scope.
+**Done:** Comments under `crates/*/src` and `crates/*/tests` state the
+implemented rules without milestone-document paths. Decision numbers are
+pointers, not substitutes for the rule. `ferret/src/search.rs` remains excluded
+by standing instruction. Benchmark output labels and identifiers, the verify
+`M7` diagnostic and a crawl assertion string remain unchanged. Identifiers
+include `s1_indexed`, `s1_run`, `Policy::M3`, benchmark constants and the
+`m1_*`, `m4_*`–`m9_*` and `t1_*` tests; fixture strings also remain unchanged.
+The integration-test difference label keeps its `D89/D90` text. POSIX timezone rules and grep `-M` options are not
+milestone tags. Item 10 still needs to move the milestone documents to
+the companion repository and update references outside this audited scope.
 
 ### 21. Read the environment in one place
 
@@ -735,6 +737,11 @@ then has one source to be checked against; a test can compare the two lists.
 Lowest value of the six; take it when item 16 touches the same options.
 
 ### Noted, not listed
+
+- Consider reusing `ferret-verify`'s `scan::Finder` for content verification;
+  the earlier source comment proposed this, but it is not a scheduled change.
+- Consider a lazy document-to-name inverse for content following and search;
+  those paths currently build `DocNames` when needed.
 
 - `follow_locked` builds DocNames with a never predicate despite having
   `budget.stopped` in scope; making that build cancellable is separate work.
