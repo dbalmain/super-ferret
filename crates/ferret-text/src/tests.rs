@@ -396,6 +396,51 @@ fn tokenize_matches_the_oracle_on_random_input() {
     }
 }
 
+/// The fused pass must equal the two functions it replaces in follow, on
+/// inputs with and without blob spans, so pair keys still see blob units
+/// that the term stream drops.
+#[test]
+fn terms_and_pair_keys_equal_tokenize_terms_and_pair_keys() {
+    const BLOB: &[u8] = b"x7Kq2PmZ9vLr4TbN8wQs3JdF6hYc1GtE5uRn0aWk";
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let mut scratch = Scratch::default();
+    let mut blobs = 0;
+    for case in 0..6000 {
+        let mut input = match case % 3 {
+            0 => random_bytes(&mut rng),
+            1 => random_identifier(&mut rng),
+            _ => random_unicode(&mut rng),
+        };
+        if case % 2 == 0 {
+            let at = rng.below(input.len() + 1);
+            let tail = input.split_off(at);
+            input.extend_from_slice(if case % 4 == 0 { b"key_" } else { b" " });
+            input.extend_from_slice(BLOB);
+            input.push(b' ');
+            input.extend_from_slice(&tail);
+        }
+        let owned = |token: Token<'_>| Owned {
+            bytes: token.bytes.to_vec(),
+            run: token.run,
+            kind: token.kind,
+        };
+        let (mut terms, mut keys) = (Vec::new(), Vec::new());
+        crate::terms_and_pair_keys(
+            &input,
+            &mut scratch,
+            |token| terms.push(owned(token)),
+            |key| keys.push(key),
+        );
+        let (mut want_terms, mut want_keys) = (Vec::new(), Vec::new());
+        crate::tokenize_terms(&input, &mut scratch, |token| want_terms.push(owned(token)));
+        crate::pair_keys(&input, &mut scratch, |key| want_keys.push(key));
+        assert_eq!(terms, want_terms, "{input:?}");
+        assert_eq!(keys, want_keys, "{input:?}");
+        blobs += usize::from(crate::has_base64_run(&input));
+    }
+    assert!(blobs >= 2900, "{blobs} inputs held a blob span");
+}
+
 // ── cap ──
 
 #[test]

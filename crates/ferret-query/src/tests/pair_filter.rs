@@ -4,7 +4,7 @@
 
 use ferret_index::pair::PairFilter;
 use ferret_index::{Certainty, Cursor, DocSet, Probe};
-use ferret_text::{Scratch, has_base64_run, pair_keys, phrase_keys, units};
+use ferret_text::{Scratch, has_base64_run, phrase_keys, terms_and_pair_keys, units};
 use ferret_verify::{Text, TextMatcher};
 
 #[derive(Clone, Copy)]
@@ -181,7 +181,8 @@ fn generate(case: Case, seed: usize) -> Sample {
 
 fn filter(doc: &[u8]) -> (PairFilter, Vec<u64>) {
     let mut keys = Vec::new();
-    pair_keys(doc, &mut Scratch::default(), |key| keys.push(key));
+    // Follow's own fused pass, which also feeds the term index.
+    terms_and_pair_keys(doc, &mut Scratch::default(), |_| {}, |key| keys.push(key));
     keys.sort_unstable();
     keys.dedup();
     let exact = keys.clone();

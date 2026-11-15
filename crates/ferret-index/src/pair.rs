@@ -30,8 +30,23 @@ impl PairFilter {
         filter
     }
 
-    /// Builds from indexed bytes. Above the M0-derived distinct-pair bound,
+    /// Builds from indexed bytes in the same tokenize pass that gives `term`
+    /// the term index's tokens. Above the M0-derived distinct-pair bound,
     /// the document has no filter and must remain a candidate.
+    pub(crate) fn with_terms(
+        bytes: &[u8],
+        scratch: &mut ferret_text::Scratch,
+        keys: &mut Vec<u64>,
+        term: impl FnMut(ferret_text::Token<'_>),
+    ) -> Option<Self> {
+        keys.clear();
+        ferret_text::terms_and_pair_keys(bytes, scratch, term, |key| keys.push(key));
+        Self::bounded(keys)
+    }
+
+    /// [`Self::with_terms`] through [`ferret_text::pair_keys`] alone: the
+    /// reference the stored filters are compared against.
+    #[cfg(test)]
     pub(crate) fn extract(
         bytes: &[u8],
         scratch: &mut ferret_text::Scratch,
@@ -39,6 +54,10 @@ impl PairFilter {
     ) -> Option<Self> {
         keys.clear();
         ferret_text::pair_keys(bytes, scratch, |key| keys.push(key));
+        Self::bounded(keys)
+    }
+
+    fn bounded(keys: &mut Vec<u64>) -> Option<Self> {
         keys.sort_unstable();
         keys.dedup();
         (keys.len() <= storage::MAX_PAIRS).then(|| Self::distinct(keys))

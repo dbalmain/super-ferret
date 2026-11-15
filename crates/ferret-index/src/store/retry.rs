@@ -229,6 +229,9 @@ struct Recovery {
     pairs: Vec<WrittenPair>,
     filters: Vec<(u32, Option<PairFilter>)>,
     filter_bytes: usize,
+    /// Tokenizer buffers and pair keys reused across recovered documents.
+    scratch: ferret_text::Scratch,
+    keys: Vec<u64>,
     start: usize,
     next_number: u64,
 }
@@ -241,6 +244,8 @@ impl Recovery {
             pairs: Vec::new(),
             filters: Vec::new(),
             filter_bytes: 0,
+            scratch: ferret_text::Scratch::default(),
+            keys: Vec::new(),
             start: 0,
             next_number,
         }
@@ -265,8 +270,10 @@ impl Recovery {
             self.flush(writer, budget)?;
         }
         let mut error = None;
-        ferret_text::tokenize_terms(bytes, &mut ferret_text::Scratch::default(), |token| {
-            if let Err(fault) = self.terms.add(doc, ferret_text::cap(token.bytes)) {
+        let terms = &mut self.terms;
+        // One tokenize pass serves the term index and the pair filter.
+        let filter = PairFilter::with_terms(bytes, &mut self.scratch, &mut self.keys, |token| {
+            if let Err(fault) = terms.add(doc, ferret_text::cap(token.bytes)) {
                 error = Some(fault);
             }
         });
@@ -274,8 +281,6 @@ impl Recovery {
             return Err(error.into());
         }
         writer.trigrams.add(doc, bytes)?;
-        let filter =
-            PairFilter::extract(bytes, &mut ferret_text::Scratch::default(), &mut Vec::new());
         self.filter_bytes +=
             filter.as_ref().map_or(0, PairFilter::len) + size_of::<(u32, Option<PairFilter>)>();
         self.filters.push((doc, filter));

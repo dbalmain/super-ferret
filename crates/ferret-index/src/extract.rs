@@ -6,8 +6,9 @@
 use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex, mpsc};
 
-use ferret_text::{Scratch, cap, tokenize_terms};
+use ferret_text::{Scratch, cap};
 
+use crate::pair::PairFilter;
 use crate::segment::{KeySet, TermTable, term_hash};
 use crate::store::{Fault, Reader};
 
@@ -38,7 +39,7 @@ const REMEMBERED: usize = 1 << 13;
 pub(crate) struct Extracted {
     pub len: u64,
     pub keys: Vec<u32>,
-    pub pairs: Option<crate::pair::PairFilter>,
+    pub pairs: Option<PairFilter>,
     pair_keys: Vec<u64>,
     text: Vec<u8>,
     ends: Vec<usize>,
@@ -49,7 +50,7 @@ impl Extracted {
     /// Bytes allocated for this extraction.
     fn bytes(&self) -> usize {
         self.pair_keys.capacity() * size_of::<u64>()
-            + self.pairs.as_ref().map_or(0, crate::pair::PairFilter::len)
+            + self.pairs.as_ref().map_or(0, PairFilter::len)
             + self.keys.capacity() * size_of::<u32>()
             + self.text.capacity()
             + self.ends.capacity() * size_of::<usize>()
@@ -99,8 +100,6 @@ impl Extractor {
         self.bytes.clear();
         read(doc, &mut self.bytes)?;
         out.len = self.bytes.len() as u64;
-        out.pairs =
-            crate::pair::PairFilter::extract(&self.bytes, &mut self.scratch, &mut out.pair_keys);
         self.keys.distinct(&self.bytes, &mut out.keys);
         out.text.clear();
         out.ends.clear();
@@ -109,26 +108,34 @@ impl Extractor {
             self.last.clear();
         }
         let last = &mut self.last;
-        tokenize_terms(&self.bytes, &mut self.scratch, |token| {
-            let term = cap(token.bytes);
-            let hash = term_hash(term);
-            let fresh = match last.get_mut(hash, term) {
-                Some(seen) if *seen == doc => false,
-                Some(seen) => {
-                    *seen = doc;
-                    true
+        let (text, ends, hashes) = (&mut out.text, &mut out.ends, &mut out.hashes);
+        // One tokenize pass serves the term index and the pair filter.
+        let pairs = PairFilter::with_terms(
+            &self.bytes,
+            &mut self.scratch,
+            &mut out.pair_keys,
+            |token| {
+                let term = cap(token.bytes);
+                let hash = term_hash(term);
+                let fresh = match last.get_mut(hash, term) {
+                    Some(seen) if *seen == doc => false,
+                    Some(seen) => {
+                        *seen = doc;
+                        true
+                    }
+                    None => {
+                        last.insert(hash, term, doc);
+                        true
+                    }
+                };
+                if fresh {
+                    text.extend_from_slice(term);
+                    ends.push(text.len());
+                    hashes.push(hash);
                 }
-                None => {
-                    last.insert(hash, term, doc);
-                    true
-                }
-            };
-            if fresh {
-                out.text.extend_from_slice(term);
-                out.ends.push(out.text.len());
-                out.hashes.push(hash);
-            }
-        });
+            },
+        );
+        out.pairs = pairs;
         Ok(())
     }
 }

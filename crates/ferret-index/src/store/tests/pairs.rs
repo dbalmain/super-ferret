@@ -335,8 +335,11 @@ fn failed_pair_write_is_retried_without_reusing_an_old_filter() {
 }
 
 #[test]
-fn missing_and_other_version_pair_files_are_absent_but_swapped_files_are_refused() {
-    for mode in 0..4 {
+/// Option B of the open-time question: missing, obsolete, swapped (range or
+/// same-range digest) and checksum-corrupt pair files are all absent, and
+/// none resets the content index. Their neighbours keep their filters.
+fn missing_obsolete_swapped_and_corrupt_pair_files_are_absent_without_a_reset() {
+    for mode in 0..5 {
         let dir = Dir::new(&format!("pairs-version-{mode}"));
         let corpus = Corpus::new(54, 40);
         let catalog = Catalog::new(40, &[]);
@@ -355,6 +358,12 @@ fn missing_and_other_version_pair_files_are_absent_but_swapped_files_are_refused
             }
             2 => {
                 fs::copy(dir.0.join(entries[1].pair_file_name()), &path).unwrap();
+            }
+            4 => {
+                // The last byte is in Sums, which open verifies.
+                let mut bytes = fs::read(&path).unwrap();
+                *bytes.last_mut().unwrap() ^= 1;
+                fs::write(&path, bytes).unwrap();
             }
             _ => {
                 let other = Dir::new("pairs-same-range-swap");
@@ -375,16 +384,74 @@ fn missing_and_other_version_pair_files_are_absent_but_swapped_files_are_refused
                 fs::copy(other_path, &path).unwrap();
             }
         }
-        if mode >= 2 {
-            assert!(View::open(&dir.0, &catalog.view()).is_err());
-        } else {
-            let view = View::open(&dir.0, &catalog.view()).unwrap().unwrap();
-            for doc in entries[0].first..=entries[0].last {
-                assert!(view.pair_filter(doc).unwrap().is_none());
-            }
-            required(&view, &corpus, entries[1].first..=entries[1].last);
+        let view = View::open(&dir.0, &catalog.view()).unwrap().unwrap();
+        for doc in entries[0].first..=entries[0].last {
+            assert!(view.pair_filter(doc).unwrap().is_none(), "mode {mode}");
         }
+        required(&view, &corpus, entries[1].first..=entries[1].last);
+        let writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+        assert!(!writer.reset_at_open(), "mode {mode}");
+        assert_eq!(writer.view().manifest.segments, entries, "mode {mode}");
     }
+}
+
+/// Flips the first filter byte of `entry`'s pair file: open reads only the
+/// resident sections, so the damage is met by the first filter read. The
+/// result is the first DocId with a non-empty filter, which owns that byte
+/// (empty filters read no chunk).
+fn corrupt_first_chunk(dir: &Dir, entry: &SegmentEntry, corpus: &Corpus) -> u32 {
+    let path = dir.0.join(entry.pair_file_name());
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[crate::segment::HEAD] ^= 1;
+    fs::write(&path, bytes).unwrap();
+    (entry.first..=entry.last)
+        .find(|&doc| !expected(&corpus.text(doc)).is_empty())
+        .unwrap()
+}
+
+/// A corrupt filter chunk makes its documents absent in merge and retry
+/// output instead of aborting them, which would fail on every attempt.
+#[test]
+fn merge_and_retry_complete_over_a_corrupt_chunk_with_its_documents_absent() {
+    let dir = Dir::new("pairs-corrupt-merge");
+    let corpus = Corpus::new(61, 40);
+    let catalog = Catalog::new(40, &[]);
+    let writer = four_segments(&dir, &corpus);
+    let entry = writer.view().manifest.segments[0];
+    drop(writer);
+    let damaged = corrupt_first_chunk(&dir, &entry, &corpus);
+    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    assert!(!writer.reset_at_open());
+    assert_eq!(writer.view().pair_filter(damaged).unwrap(), None);
+    writer
+        .merge_all(&catalog.view(), &Budget::unbounded())
+        .unwrap();
+    assert_eq!(writer.view().manifest.segments.len(), 1);
+    assert_eq!(writer.view().pair_filter(damaged).unwrap(), None);
+    correct_or_absent(&writer.view(), &corpus);
+    required(&writer.view(), &corpus, 10..40);
+
+    let dir = Dir::new("pairs-corrupt-retry");
+    let corpus = Corpus::new(62, 9);
+    let mut catalog = Catalog::new(9, &[]);
+    catalog.unreadable.insert(5);
+    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
+    let entry = writer.view().manifest.segments[0];
+    drop(writer);
+    let damaged = corrupt_first_chunk(&dir, &entry, &corpus);
+    assert_ne!(damaged, 5);
+    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    writer
+        .retry_unreadable(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
+            bytes.extend_from_slice(&corpus.text(doc));
+            Ok(())
+        })
+        .unwrap();
+    assert!(writer.view().manifest.unreadable.is_empty());
+    assert_eq!(writer.view().pair_filter(damaged).unwrap(), None);
+    correct_or_absent(&writer.view(), &corpus);
+    required(&writer.view(), &corpus, [5]);
 }
 
 #[test]

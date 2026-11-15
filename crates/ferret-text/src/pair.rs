@@ -1,6 +1,9 @@
 //! Versioned pair keys shared by census, filter builders and query probes.
 
-use crate::{Scratch, cap, units};
+use crate::blob::tokenize_marking_terms;
+#[cfg(doc)]
+use crate::tokenize_terms;
+use crate::{Scratch, Token, cap, tokenize};
 
 /// Change with the unit stream, lowercase, cap, hash or ordered pair mix.
 /// Stored filters of any other version must be treated as absent.
@@ -50,13 +53,49 @@ pub fn phrase_keys<'a>(tokens: impl IntoIterator<Item = &'a [u8]>) -> impl Itera
         .filter_map(move |token| next_pair(&mut previous, token))
 }
 
+/// Adjacent-unit keys over a token stream, keeping only the previous unit's
+/// hash. The unit test is [`Token::is_unit`], the verifier's own.
+#[derive(Default)]
+struct Pairs {
+    previous: Option<u64>,
+}
+
+impl Pairs {
+    fn push(&mut self, token: &Token<'_>) -> Option<u64> {
+        if !token.is_unit() {
+            return None;
+        }
+        next_pair(&mut self.previous, token.bytes)
+    }
+}
+
 /// Keys of adjacent units, keeping only the previous unit's hash. Does not
 /// suppress blob spans, cap the verifier's tokens, or allocate per unit.
 pub fn pair_keys(bytes: &[u8], scratch: &mut Scratch, mut emit: impl FnMut(u64)) {
-    let mut previous = None;
-    units(bytes, scratch, |unit| {
-        if let Some(key) = next_pair(&mut previous, unit.bytes) {
+    let mut pairs = Pairs::default();
+    tokenize(bytes, scratch, |token| {
+        if let Some(key) = pairs.push(&token) {
             emit(key);
+        }
+    });
+}
+
+/// [`tokenize_terms`] and [`pair_keys`] from one tokenize pass: `term`
+/// receives exactly the term index's tokens and `pair` exactly the pair
+/// keys, each in the order its own function emits them.
+pub fn terms_and_pair_keys(
+    bytes: &[u8],
+    scratch: &mut Scratch,
+    mut term: impl FnMut(Token<'_>),
+    mut pair: impl FnMut(u64),
+) {
+    let mut pairs = Pairs::default();
+    tokenize_marking_terms(bytes, scratch, |token, in_terms| {
+        if let Some(key) = pairs.push(&token) {
+            pair(key);
+        }
+        if in_terms {
+            term(token);
         }
     });
 }

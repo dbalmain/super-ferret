@@ -128,8 +128,9 @@ several runs            Filter(Maybe(And(units)), pairs)
 
 ## Storage
 
-**A third file per segment pair**, `<n>.pair` beside `<n>.seg` and `<n>.tri`, in
-the existing segment container (head, section table, chunk checksums).
+**A third file per segment pair**, `seg-<first>-<last>-<n>.pair` beside the
+same-named `.seg` and `.tri`, in the existing segment container (head,
+section table, chunk checksums).
 
 | Section   | Content                                                                                                                                                                         |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -166,6 +167,9 @@ may lose a lucky hit on its new bytes, which is acceptable for a stale index.
 - **Follow.** `extract.rs` workers already hold the whole document (**checked**:
   `read(doc, &mut self.bytes)`). Each computes the pair keys, sorts and dedups
   them, builds the filter, and hands the bytes to the writer with the terms.
+  Terms and pair keys come from one tokenize pass
+  (`ferret_text::terms_and_pair_keys`): the term stream drops blob tokens,
+  the pair stream takes every unit (`Token::is_unit`).
   Count the key vector in `Extracted::bytes` so the `HELD` bound still holds.
   The writer appends in DocId order, so the file is the same bytes with any
   number of readers, as segments are today.
@@ -192,6 +196,18 @@ including a small filter crossing a chunk boundary. Larger filters read
 the chunks containing their probe bits, stopping at the first missing bit.
 A word-only positional read cannot verify the chunk checksum; this corrects
 the original reading proposal. No `unsafe` and no memory map, as elsewhere.
+
+**A bad pair file degrades to absent** (review of M2, option B). A file
+that fails any check at open (head, section checksum, offsets length) or
+does not match its manifest entry (length, head digest, range) is absent
+for its whole segment. A chunk that fails its checksum, or offsets that
+decode outside the payload, make that document absent at query time and in
+merge and retry output. Each is reported once per process on stderr; I/O
+errors still fail. Why: an absent filter only admits a candidate (Rule 3),
+so the cost is precision, while refusing would rebuild the whole content
+index at open and block merge and retry of the run on every attempt.
+The cost: a pair file that does not match its manifest no longer signals a
+mixed or tampered directory.
 
 D66 measured probing at under 0.6 ms a query with filters in memory. Here each
 candidate costs one or more positional reads, so the number to watch is

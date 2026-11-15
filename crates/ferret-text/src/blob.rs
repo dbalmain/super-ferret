@@ -21,12 +21,26 @@ pub const BASE64_MIN: usize = 20;
 /// otherwise unchanged. A whole run that reaches into a blob is dropped
 /// while its parts outside the blob are kept (`key_<blob>` keeps `key`).
 pub fn tokenize_terms(bytes: &[u8], scratch: &mut Scratch, mut emit: impl FnMut(Token<'_>)) {
+    tokenize_marking_terms(bytes, scratch, |token, term| {
+        if term {
+            emit(token);
+        }
+    });
+}
+
+/// [`tokenize`], marking each token with whether [`tokenize_terms`] keeps
+/// it, so one pass can serve the term index and a consumer of every token.
+pub(crate) fn tokenize_marking_terms(
+    bytes: &[u8],
+    scratch: &mut Scratch,
+    mut emit: impl FnMut(Token<'_>, bool),
+) {
     let mut spans = std::mem::take(&mut scratch.spans);
     spans.clear();
     base64_runs(bytes, |run| spans.push(run));
     if spans.is_empty() {
         scratch.spans = spans;
-        return tokenize(bytes, scratch, emit);
+        return tokenize(bytes, scratch, |token| emit(token, true));
     }
     let mut at = 0;
     // Token starts never decrease (a whole run, then its parts left to right,
@@ -39,9 +53,8 @@ pub fn tokenize_terms(bytes: &[u8], scratch: &mut Scratch, mut emit: impl FnMut(
         {
             at += 1;
         }
-        if spans.get(at).is_none_or(|span| span.start >= token.run.end) {
-            emit(token);
-        }
+        let term = spans.get(at).is_none_or(|span| span.start >= token.run.end);
+        emit(token, term);
     });
     scratch.spans = spans;
 }

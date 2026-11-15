@@ -73,14 +73,18 @@ fn small_crossing_and_large_filters_probe_checked_chunks_and_round_trip() {
     assert_eq!(pair.contains(12, 19).unwrap(), None);
     assert_eq!(pair.contains(13, 19).unwrap(), Some(false));
     // Every on-disk filter byte is integrity protected, including a chunk
-    // spanning two documents. Damage is an error, never a false No.
+    // spanning two documents. Damage is detected, never a false No, and
+    // the public reads make the damaged document absent.
     let mut bytes = pair.source.bytes;
     bytes[HEAD + 4096] ^= 1;
     let pair = PairFile::open(bytes).unwrap().unwrap();
     assert!(matches!(
-        pair.contains(11, 19),
+        pair.checked_contains(11, 19),
         Err(ReadError::Corrupt(Section::Blocks))
     ));
+    assert_eq!(pair.contains(11, 19).unwrap(), None);
+    assert_eq!(pair.filter(11).unwrap(), None);
+    assert_eq!(pair.filter(10).unwrap(), filters[0]);
 }
 
 fn expected_empty() -> PairFilter {
@@ -118,4 +122,57 @@ fn an_out_of_universe_range_is_refused_before_allocating() {
     ));
     assert_eq!(file.metadata().unwrap().len(), 0);
     fs::remove_file(path).unwrap();
+}
+
+/// Offsets that pass every checksum but decode past the payload (only a
+/// writer bug or a re-signed file can make them) are a layout error. This
+/// state panicked with a subtraction overflow before reads were checked.
+#[test]
+fn offsets_past_the_payload_are_a_layout_error_not_a_panic() {
+    let universe = 1_000_000;
+    let mut offsets = vec![1u8];
+    elias_fano::encode(universe, &[500_000, 500_010], &mut offsets);
+    let payload = vec![0xa5u8; 10];
+    let mut bytes = vec![0; HEAD];
+    bytes.extend_from_slice(&payload);
+    let pair = PairFile {
+        source: bytes,
+        first: 0,
+        last: 0,
+        digest: [0; 16],
+        offsets,
+        sums: checksum(&payload).to_vec(),
+        filters: (HEAD as u64, payload.len() as u64),
+        universe,
+    };
+    assert!(matches!(pair.checked_filter(0), Err(ReadError::Layout)));
+    assert!(matches!(
+        pair.checked_contains(0, 7),
+        Err(ReadError::Layout)
+    ));
+    assert_eq!(pair.filter(0).unwrap(), None);
+    assert_eq!(pair.contains(0, 7).unwrap(), None);
+}
+
+/// The open-time length check must agree with intpack's encoder, which it
+/// restates; a drift in either refuses every valid file.
+#[test]
+fn ef_len_matches_the_encoder() {
+    for (universe, n) in [
+        (2, 2),
+        (100, 3),
+        (5_000, 17),
+        (1 << 20, 2_000),
+        (u32::MAX, 70_000),
+    ] {
+        let values: Vec<u32> = (0..n as u32).map(|i| i * (universe / n as u32)).collect();
+        let mut out = Vec::new();
+        elias_fano::encode(universe, &values, &mut out);
+        assert_eq!(
+            ef_len(universe, n, out[0]),
+            Some(out.len()),
+            "{universe} {n}"
+        );
+        assert_eq!(ef_len(universe, n, out[0] + 1), None);
+    }
 }

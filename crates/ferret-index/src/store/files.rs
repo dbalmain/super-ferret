@@ -3,6 +3,7 @@
 //! manifest names.
 
 use super::*;
+use crate::pair::storage::{degrade, report_degraded};
 use crate::regular;
 
 /// Writes and syncs one output of a pair to its temporary name.
@@ -197,7 +198,11 @@ thread_local! {
     pub(super) static OPEN_SPAWNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Missing and obsolete filters are absent; a swapped file is never trusted.
+/// Missing, obsolete and failing filters are absent. A file that fails its
+/// own checks or does not match its manifest entry (length, head digest,
+/// range: a swapped file) is never trusted, but it costs only candidate
+/// precision, so it is reported once rather than failing the open, which
+/// would rebuild the whole content index. I/O errors still fail.
 fn open_filter(dir: &Path, entry: &SegmentEntry) -> Result<Option<Arc<PairFile<File>>>, Error> {
     let file = match regular::open(&dir.join(entry.pair_file_name())) {
         Ok(file) => file,
@@ -205,14 +210,15 @@ fn open_filter(dir: &Path, entry: &SegmentEntry) -> Result<Option<Arc<PairFile<F
         Err(error) => return Err(error.into()),
     };
     let len = file.metadata()?.len();
-    let Some(pair) = PairFile::open(file)? else {
+    let Some(pair) = degrade(PairFile::open(file))? else {
         return Ok(None);
     };
     if len != entry.pair_bytes
         || pair.digest() != entry.pair_digest
         || pair.range() != (entry.first, entry.last)
     {
-        return Err(ReadError::Head.into());
+        report_degraded(&"it does not match its manifest entry");
+        return Ok(None);
     }
     Ok(Some(Arc::new(pair)))
 }

@@ -33,8 +33,9 @@ pub(crate) struct PairFile<R> {
 }
 
 impl<R: ReadAt> PairFile<R> {
-    /// Checks the container and resident sections. A different key version
-    /// is absent. Corruption is an error, never a negative probe.
+    /// Checks the container and resident sections, including the offsets'
+    /// encoded length, so later reads index only within them. A different
+    /// key version is absent. Corruption is an error, never a negative probe.
     pub fn open(source: R) -> Result<Option<Self>, ReadError> {
         let head = Head::read(&source, source.size()?, CODEC)?;
         let table = head.table(source.size()?)?;
@@ -46,8 +47,10 @@ impl<R: ReadAt> PairFile<R> {
         let n = u64::from(head.info.last) - u64::from(head.info.first) + 1;
         let universe = u32::try_from(table[0].1.checked_add(n + 1).ok_or(ReadError::Layout)?)
             .map_err(|_| ReadError::Layout)?;
+        let presence = (n as usize).div_ceil(8);
         if table[1].1 != 0
-            || offsets.len() <= (n as usize).div_ceil(8)
+            || offsets.len() <= presence
+            || Some(offsets.len() - presence) != ef_len(universe, n as usize + 1, offsets[presence])
             || sums.len() as u64 != table[0].1.div_ceil(CHUNK as u64) * 16
         {
             return Err(ReadError::Layout);
@@ -81,19 +84,30 @@ impl<R: ReadAt> PairFile<R> {
         &self.source
     }
 
-    fn location(&self, doc: u32) -> Option<(u64, usize)> {
+    /// Where the document's filter lies in Filters. Offsets that decode
+    /// outside the payload or backwards are a layout error, never a panic.
+    fn location(&self, doc: u32) -> Result<Option<(u64, usize)>, ReadError> {
         if !(self.first..=self.last).contains(&doc) {
-            return None;
+            return Ok(None);
         }
         let i = (doc - self.first) as usize;
         if self.offsets[i / 8] & (1 << (i % 8)) == 0 {
-            return None;
+            return Ok(None);
         }
         let n = (self.last - self.first) as usize + 1;
         let view = elias_fano::View::new(self.universe, n + 1, &self.offsets[n.div_ceil(8)..]);
-        let start = view.get(i) - i as u32;
-        let end = view.get(i + 1) - (i + 1) as u32;
-        Some((u64::from(start), (end - start) as usize))
+        let unrank = |at: usize| {
+            u32::try_from(at)
+                .ok()
+                .and_then(|rank| view.get(at).checked_sub(rank))
+                .map(u64::from)
+        };
+        match (unrank(i), unrank(i + 1)) {
+            (Some(start), Some(end)) if start <= end && end <= self.filters.1 => {
+                Ok(Some((start, (end - start) as usize)))
+            }
+            _ => Err(ReadError::Layout),
+        }
     }
 
     fn chunk(&self, at: u64) -> Result<Vec<u8>, ReadError> {
@@ -108,8 +122,14 @@ impl<R: ReadAt> PairFile<R> {
     }
 
     /// The document's filter, for merge/retry; absent differs from empty.
+    /// A corrupt chunk or offset makes it absent (see [`degrade`]).
     pub fn filter(&self, doc: u32) -> Result<Option<PairFilter>, ReadError> {
-        let Some((start, len)) = self.location(doc) else {
+        degrade(self.checked_filter(doc))
+    }
+
+    /// [`Self::filter`], with corruption as an error.
+    pub(crate) fn checked_filter(&self, doc: u32) -> Result<Option<PairFilter>, ReadError> {
+        let Some((start, len)) = self.location(doc)? else {
             return Ok(None);
         };
         let mut bytes = Vec::with_capacity(len);
@@ -125,16 +145,22 @@ impl<R: ReadAt> PairFile<R> {
     }
 
     /// `None` means absent (Maybe); present empty rejects every pair.
-    /// Probe chunks are checked before their bits are consulted.
+    /// Probe chunks are checked before their bits are consulted, and a
+    /// corrupt one makes the document absent (see [`degrade`]).
     pub fn contains(&self, doc: u32, key: u64) -> Result<Option<bool>, ReadError> {
-        let Some((start, len)) = self.location(doc) else {
+        degrade(self.checked_contains(doc, key))
+    }
+
+    /// [`Self::contains`], with corruption as an error.
+    pub(crate) fn checked_contains(&self, doc: u32, key: u64) -> Result<Option<bool>, ReadError> {
+        let Some((start, len)) = self.location(doc)? else {
             return Ok(None);
         };
         if len == 0 {
             return Ok(Some(false));
         }
         if len <= CHUNK {
-            return Ok(self.filter(doc)?.map(|filter| filter.contains(key)));
+            return Ok(self.checked_filter(doc)?.map(|filter| filter.contains(key)));
         }
         let mut cached = (u64::MAX, Vec::new());
         for bit in positions(key, len) {
@@ -149,6 +175,45 @@ impl<R: ReadAt> PairFile<R> {
         }
         Ok(Some(true))
     }
+}
+
+/// A filter that fails its checks is absent: an absent filter only admits
+/// a candidate (Rule 3), while refusing it would block merge and retry of
+/// its run on every attempt. Reported once per process; I/O and
+/// cancellation still fail the caller.
+pub(crate) fn degrade<T>(read: Result<Option<T>, ReadError>) -> Result<Option<T>, ReadError> {
+    match read {
+        Err(ReadError::Io(_) | ReadError::Cancelled) => read,
+        Err(error) => {
+            report_degraded(&error);
+            Ok(None)
+        }
+        ok => ok,
+    }
+}
+
+/// One stderr line per process for a pair file or filter treated as absent.
+pub(crate) fn report_degraded(error: &dyn std::fmt::Display) {
+    static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!(
+            "ferret: a phrase pair filter failed its checks ({error}); treating it as absent"
+        );
+    }
+}
+
+/// Bytes intpack's Elias-Fano `encode` writes for `n` values below
+/// `universe` with low width `l`: the width byte, lows, highs, then the
+/// select samples. `None` for a width other than the encoder's own.
+fn ef_len(universe: u32, n: usize, l: u8) -> Option<usize> {
+    let quotient = u64::from(universe) / n as u64;
+    if u32::from(l) != (u64::BITS - quotient.leading_zeros()).saturating_sub(1) {
+        return None;
+    }
+    let highs = n + (u64::from(universe) >> l) as usize;
+    Some(
+        1 + (n * usize::from(l)).div_ceil(8) + highs.div_ceil(8) + elias_fano::aux_len(universe, n),
+    )
 }
 
 /// Streams filters in DocId order; only offsets, checksums and one document

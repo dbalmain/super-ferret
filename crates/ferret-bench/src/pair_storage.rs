@@ -94,6 +94,10 @@ pub(crate) fn run(dir: &Path, output: &Path) -> crate::Result<()> {
     Ok(())
 }
 
+/// Bloom 8 filter bytes M0 forecast (PAIRFILTER.md § M0 census), recorded
+/// for comparison rather than measured here.
+const M0_FORECAST: u64 = 11_849_344;
+
 // RETENTION FUNCTION
 fn retention(writer: &mut IndexWriter, catalog: &CatalogView<'_>) -> crate::Result<()> {
     let view = writer.view();
@@ -120,10 +124,10 @@ fn retention(writer: &mut IndexWriter, catalog: &CatalogView<'_>) -> crate::Resu
     println!("present_filters: {present}");
     println!("filter_payload_bytes: {payload}");
     println!("pair_metadata_bytes: {}", stored - payload);
-    println!("m0_forecast_bytes: 11849344");
+    println!("m0_forecast_bytes: {M0_FORECAST} (constant from the M0 census note)");
     println!(
         "stored_minus_m0_forecast_bytes: {}",
-        i128::from(stored) - 11849344
+        i128::from(stored) - i128::from(M0_FORECAST)
     );
     // First remove segment-count differences. Then one single-input purge
     // isolates retention costs in Filters, Offsets and chunk checksums.
