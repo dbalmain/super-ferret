@@ -52,9 +52,10 @@ mod tests;
 /// Lowers the calling Linux index thread alone. Intake must be spawned before
 /// lowering its parent; query and socket threads retain their normal priority.
 ///
-/// `nice` is the host's validated priority, 0–19; zero leaves the thread at
-/// its caller's priority.
+/// `nice` is 0–19; values outside that range use 19. Zero leaves the thread
+/// at its caller's priority.
 pub fn lower_index_priority(nice: i32) -> std::io::Result<()> {
+    let nice = if (0..=19).contains(&nice) { nice } else { 19 };
     // Not left to lower_thread_to: an inherited nice can be negative.
     if nice == 0 {
         return Ok(());

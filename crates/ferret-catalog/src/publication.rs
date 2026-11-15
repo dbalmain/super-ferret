@@ -38,7 +38,7 @@ pub(crate) fn hit(point: Point) -> io::Result<()> {
     }
     #[cfg(debug_assertions)]
     if crate::fault_environment()
-        .0
+        .publication
         .is_some_and(|name| name.to_str() == Some(&format!("{point:?}")))
     {
         return Err(io::Error::other(format!("injected failure at {point:?}")));

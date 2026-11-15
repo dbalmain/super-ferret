@@ -85,6 +85,11 @@ fn environment_inventory_matches_runtime_readers() {
     // table row could silently change the documented inputs.
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let host = fs::read_to_string(workspace.join("crates/ferret/src/environment.rs")).unwrap();
+    assert_eq!(
+        host.matches("env::var").count(),
+        function(&host, "read").matches("env::var").count(),
+        "all host reads must stay in read"
+    );
     let mut actual: BTreeSet<String> = quoted_names(function(&host, "read"))
         .into_iter()
         .map(str::to_owned)
@@ -117,6 +122,14 @@ fn environment_inventory_matches_runtime_readers() {
                 .map(str::to_owned),
         );
     }
+    assert_eq!(
+        source.matches("env::var").count(),
+        ["directory", "load"]
+            .into_iter()
+            .map(|name| { function(&source, name).matches("env::var").count() })
+            .sum::<usize>(),
+        "all zone reads must stay in directory/load"
+    );
     allowed.push(zone);
 
     let mut paths = Vec::new();

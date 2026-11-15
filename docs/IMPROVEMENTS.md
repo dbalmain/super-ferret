@@ -742,7 +742,7 @@ has none. `search.rs` was untouched and contains no environment read.
 lists against ENV.md's runtime tables and rejects reads outside those
 readers. The ordinary gate passed: 2,183 passed, 0 failed, 11 ignored (one added
 inventory guard). The extended gate passed all 10 tests. All four gates were
-green with zero compiler warnings; details are in `.ai/done-i21.md`.
+green with zero compiler warnings.
 
 ### Noted, not listed
 
