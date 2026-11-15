@@ -170,6 +170,29 @@ impl<R: ReadAt> PairFile<R> {
         self.degrade(self.checked_contains(doc, key))
     }
 
+    /// Whether the document's filter holds every key: `None` when absent
+    /// (Maybe, Rule 3), `Some(false)` to drop the candidate. A filter within
+    /// one chunk is read once; a larger one reads only its probe chunks.
+    pub fn admits(&self, doc: u32, keys: &[u64]) -> Result<Option<bool>, ReadError> {
+        self.degrade(self.checked_admits(doc, keys))
+    }
+
+    fn checked_admits(&self, doc: u32, keys: &[u64]) -> Result<Option<bool>, ReadError> {
+        let Some((_, len)) = self.location(doc)? else {
+            return Ok(None);
+        };
+        if len <= CHUNK {
+            let filter = self.checked_filter(doc)?;
+            return Ok(filter.map(|f| keys.iter().all(|&key| f.contains(key))));
+        }
+        for &key in keys {
+            if self.checked_contains(doc, key)? == Some(false) {
+                return Ok(Some(false));
+            }
+        }
+        Ok(Some(true))
+    }
+
     /// Whether a read of this file has failed its checks.
     pub(crate) fn degraded(&self) -> bool {
         self.degraded.load(Ordering::Relaxed)

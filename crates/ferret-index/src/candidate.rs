@@ -11,8 +11,9 @@
 //! A new structure is a `Source` variant, a `Candidates` variant and their
 //! arms; the planner does not change.
 
-use crate::cursor::{Certainty, Cursor, Or, Probe};
+use crate::cursor::{Certainty, Cursor, Or, PairProbe, Probe};
 use crate::live::DocSet;
+use crate::pair::PairKeys;
 use crate::postings;
 use crate::segment::ReadError;
 use crate::store::View;
@@ -25,6 +26,9 @@ pub enum Atom<'q> {
     Term(&'q [u8]),
     /// Three raw bytes, answered by trigram postings.
     Trigram([u8; 3]),
+    /// A phrase's adjacent-unit pair keys (`ferret_text::phrase_keys`),
+    /// answered by per-document pair filters, which can only rule out.
+    Pairs(&'q [u64]),
 }
 
 /// What a source's answer for an atom costs, for ordering.
@@ -46,6 +50,9 @@ pub enum Source<'v> {
     Postings(&'v View),
     /// ASCII-folded raw-byte trigram postings over the paired files.
     Trigrams(&'v View),
+    /// Per-document pair filters over the same segments: probed, never
+    /// enumerated.
+    Pairs(&'v View),
 }
 
 impl Source<'_> {
@@ -95,7 +102,17 @@ impl Source<'_> {
                     bytes: 0,
                 }))
             }
-            (Self::Postings(_), Atom::Trigram(_)) | (Self::Trigrams(_), Atom::Term(_)) => Ok(None),
+            (Self::Pairs(view), Atom::Pairs(_)) => Ok(Some(Estimate {
+                docs: view
+                    .manifest()
+                    .segments
+                    .iter()
+                    .map(|s| u64::from(s.docs))
+                    .sum(),
+                enumerable: false,
+                bytes: 0,
+            })),
+            _ => Ok(None),
         }
     }
 
@@ -120,7 +137,10 @@ impl Source<'_> {
             (Self::Trigrams(view), Atom::Trigram(key)) => Ok(Some(Candidates::Postings(
                 postings::Term::read(view.trigrams().iter().map(|s| &**s), key, stopped)?,
             ))),
-            (Self::Postings(_), Atom::Trigram(_)) | (Self::Trigrams(_), Atom::Term(_)) => Ok(None),
+            (Self::Pairs(view), Atom::Pairs(keys)) => {
+                Ok(Some(Candidates::Pairs(PairKeys::new(view, keys))))
+            }
+            _ => Ok(None),
         }
     }
 }
@@ -129,6 +149,7 @@ impl Source<'_> {
 #[derive(Debug)]
 pub enum Candidates {
     Postings(postings::Term),
+    Pairs(PairKeys),
 }
 
 impl Candidates {
@@ -139,20 +160,28 @@ impl Candidates {
                 enumerable: true,
                 bytes: term.bytes(),
             },
+            // It enumerates nothing; it is only probed.
+            Self::Pairs(_) => Estimate {
+                docs: 0,
+                enumerable: false,
+                bytes: 0,
+            },
         }
     }
 
-    /// Ascending DocIds. Only for an enumerable estimate.
-    pub fn cursor(&self) -> Cursor<'_> {
+    /// Ascending DocIds; `None` for an answer that is not enumerable.
+    pub fn cursor(&self) -> Option<Cursor<'_>> {
         match self {
-            Self::Postings(term) => Cursor::Postings(Box::new(term.cursor())),
+            Self::Postings(term) => Some(Cursor::Postings(Box::new(term.cursor()))),
+            Self::Pairs(_) => None,
         }
     }
 
     /// Membership by id, for an answer that is not the driver.
     pub fn probe(&self) -> Probe<'_> {
         match self {
-            Self::Postings(_) => Probe::Cursor(self.cursor()),
+            Self::Postings(term) => Probe::Cursor(Cursor::Postings(Box::new(term.cursor()))),
+            Self::Pairs(keys) => Probe::Pairs(PairProbe::new(keys)),
         }
     }
 }
@@ -197,9 +226,13 @@ impl<'a> Pinned<'a> {
 
     /// Every structure the view holds; without a view there are no sources.
     pub fn sources(&self) -> impl Iterator<Item = Source<'a>> + use<'a> {
-        self.view
-            .into_iter()
-            .flat_map(|view| [Source::Postings(view), Source::Trigrams(view)])
+        self.view.into_iter().flat_map(|view| {
+            [
+                Source::Postings(view),
+                Source::Trigrams(view),
+                Source::Pairs(view),
+            ]
+        })
     }
 
     pub fn live(&self) -> &'a DocSet {

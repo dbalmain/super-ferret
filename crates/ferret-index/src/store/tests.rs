@@ -1205,7 +1205,7 @@ fn trigram_sources_estimate_read_and_share_coverage() {
     let view = writer.view();
     let live = DocSet::new(42, 0..42);
     let pinned = Pinned::new(Some(&view), &live);
-    assert_eq!(pinned.sources().count(), 2);
+    assert_eq!(pinned.sources().count(), 3);
     assert_eq!(
         pinned.uncovered().range(0, 42).collect::<Vec<_>>(),
         [40, 41]
@@ -1233,7 +1233,7 @@ fn trigram_sources_estimate_read_and_share_coverage() {
         assert_eq!(estimate.docs, expected.len() as u64);
         let candidates = source.read(&atom, &|| false).unwrap().unwrap();
         assert_eq!(candidates.estimate().docs, estimate.docs);
-        let mut cursor = candidates.cursor();
+        let mut cursor = candidates.cursor().unwrap();
         let mut actual = Vec::new();
         let mut target = 0;
         while let Some((doc, _)) = cursor.next_geq(target) {

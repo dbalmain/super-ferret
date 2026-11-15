@@ -504,6 +504,10 @@ fn content_candidates(
         };
         target = next;
     }
+    // A probe that failed admitted its candidates; the query still fails.
+    if let Some(error) = top.take_error() {
+        return Err(RunError::Index(error));
+    }
     checked(stopped)?;
     ids.sort_unstable();
     checked(stopped)?;
@@ -544,6 +548,9 @@ fn probe(
                 Some((found, certainty)) if found == doc => Some(certainty),
                 _ => None,
             };
+        }
+        if let Some(error) = cursor.take_error() {
+            return Err(RunError::Index(error));
         }
     }
     Ok(table)

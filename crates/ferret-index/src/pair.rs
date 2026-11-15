@@ -1,8 +1,44 @@
 //! Bloom 8 over distinct adjacent-unit keys, with immutable storage beside
-//! postings. Callers distinguish absent from empty; planner wiring is M3.
+//! postings. Callers distinguish absent from empty; a query reaches them
+//! through [`crate::Source::Pairs`] as a [`PairKeys`] probe.
 
 pub(crate) mod storage;
+use std::fs::File;
+use std::sync::Arc;
+
 pub(crate) use storage::PairFile;
+
+use crate::segment::ReadError;
+use crate::store::View;
+
+/// A phrase's pair keys over one view's pair files: answers whether a
+/// document's filter rules the phrase out. Never enumerable.
+#[derive(Debug)]
+pub struct PairKeys {
+    /// Each segment's last DocId and its pair file, `None` when absent.
+    files: Vec<(u32, Option<Arc<PairFile<File>>>)>,
+    keys: Vec<u64>,
+}
+
+impl PairKeys {
+    pub(crate) fn new(view: &View, keys: &[u64]) -> Self {
+        let lasts = view.manifest().segments.iter().map(|s| s.last);
+        Self {
+            files: lasts.zip(view.pairs.iter().cloned()).collect(),
+            keys: keys.to_vec(),
+        }
+    }
+
+    /// `Some(false)` when the document's filter lacks a key; `None` when it
+    /// has no filter (outside every segment, or absent: Rule 3).
+    pub fn admits(&self, doc: u32) -> Result<Option<bool>, ReadError> {
+        let at = self.files.partition_point(|&(last, _)| last < doc);
+        match self.files.get(at).and_then(|(_, file)| file.as_ref()) {
+            Some(file) => file.admits(doc, &self.keys),
+            None => Ok(None),
+        }
+    }
+}
 
 /// Six probes and exactly one byte per distinct pair key (D66).
 #[derive(Clone, Debug, PartialEq, Eq)]

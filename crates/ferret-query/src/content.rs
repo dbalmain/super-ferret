@@ -11,6 +11,17 @@
 //! holds a base64-like run the trigram screen of its units                Maybe
 //! ```
 //!
+//! Where the index has pair filters (`Source::Pairs`), the units arm is
+//! probed against them, and only that arm (docs/PAIRFILTER.md):
+//!
+//! ```text
+//! one run with parts      Or(term(whole), Filter(Maybe(And(parts…)), pairs))
+//! several runs            Filter(Maybe(And(units…)), pairs)
+//! ```
+//!
+//! A document holding the whole token need not hold its parts' pair, so
+//! the whole-token arm stays outside; an absent filter keeps a candidate.
+//!
 //! The last row handles the token policy (D65): the term
 //! index leaves out every token of a base64-like run, so an argument holding
 //! one ([`answered_by_trigrams`], the indexer's own detector run on the
@@ -28,7 +39,7 @@
 
 use crate::GrepAtom;
 use ferret_index::{Atom, Candidates, Certainty, Cursor, Pinned, Probe, ReadError};
-use ferret_text::{cap, exact_under_cap, has_base64_run};
+use ferret_text::{cap, exact_under_cap, has_base64_run, phrase_keys};
 
 use ferret_verify::{Grep, Text, TextMatcher};
 
@@ -41,6 +52,9 @@ pub struct TextAtom {
     whole: Option<Option<Candidates>>,
     /// The distinct units' answers, when there are several.
     units: Vec<Option<Candidates>>,
+    /// The pair filters' answer for the units' adjacent pairs, probed
+    /// against the units arm; `None` without the arm or a pair source.
+    pairs: Option<Candidates>,
     /// The trigram screen, which replaces the terms when
     /// [`answered_by_trigrams`].
     screen: Option<GrepAtom>,
@@ -71,6 +85,7 @@ impl TextAtom {
                 text,
                 whole: None,
                 units: Vec::new(),
+                pairs: None,
                 screen: Some(screen),
             });
         }
@@ -93,10 +108,23 @@ impl TextAtom {
         } else {
             distinct.into_iter().map(lookup).collect::<Result<_, _>>()?
         };
+        let mut pairs = None;
+        if !units.is_empty() {
+            // The verifier's own lowercase units, keyed as the indexer keys
+            // a document's: one shared cap, hash and pairing.
+            let keys: Vec<u64> = phrase_keys(text.units()).collect();
+            for source in pinned.sources() {
+                if let Some(found) = source.read(&Atom::Pairs(&keys), stopped)? {
+                    pairs = Some(found);
+                    break;
+                }
+            }
+        }
         Ok(Self {
             text,
             whole,
             units,
+            pairs,
             screen: None,
         })
     }
@@ -200,8 +228,9 @@ impl TextAtom {
             return screen.cursor(pinned, stopped);
         }
         // A term no source answers could hold anywhere.
-        let term = |found: &'a Option<Candidates>| match found {
-            Some(candidates) => candidates.cursor(),
+        let term = |found: &'a Option<Candidates>| match found.as_ref().and_then(Candidates::cursor)
+        {
+            Some(cursor) => cursor,
             None => Cursor::bits(pinned.live(), Certainty::Maybe),
         };
         let exact = |whole: &[u8]| !self.text.is_case_sensitive() && exact_under_cap(whole);
@@ -215,13 +244,14 @@ impl TextAtom {
         };
         let units = (!self.units.is_empty())
             .then(|| Cursor::maybe(Cursor::and(self.units.iter().map(term).collect())));
-        let tree = phrase_cursor(whole, units, None, pinned.live().bound(), stopped)?;
+        let pairs = self.pairs.as_ref().map(Candidates::probe);
+        let tree = phrase_cursor(whole, units, pairs, pinned.live().bound(), stopped)?;
         Ok(pinned.atom(tree))
     }
 }
 
-/// The phrase planner's whole-token alternative stays outside its pair probe.
-/// M3 supplies the pair probe here; uncovered candidates join through
+/// The phrase planner's whole-token alternative stays outside its pair probe,
+/// which filters only the units arm. Uncovered candidates join through
 /// `Pinned::atom` after this composition, so they cannot be rejected by it.
 pub(crate) fn phrase_cursor<'a>(
     whole: Option<Cursor<'a>>,

@@ -20,6 +20,7 @@
 use std::borrow::Cow;
 
 use crate::live::DocSet;
+use crate::pair::PairKeys;
 use crate::postings;
 use crate::segment::ReadError;
 
@@ -261,6 +262,23 @@ impl<'a> Cursor<'a> {
             Self::Empty => 0,
         }
     }
+
+    /// The first read error a probe in the tree held back, taken. A pair
+    /// probe whose read fails admits its candidate rather than ending the
+    /// walk, so a caller that never asks loses precision, never results;
+    /// one that asks when its walk ends fails the query instead.
+    pub fn take_error(&mut self) -> Option<ReadError> {
+        match self {
+            Self::And(children) => children.iter_mut().find_map(Cursor::take_error),
+            Self::Or(or) => or.children.iter_mut().find_map(Cursor::take_error),
+            Self::AndNot(pair) | Self::Filter(pair) => {
+                let (cursor, probe) = &mut **pair;
+                cursor.take_error().or_else(|| probe.take_error())
+            }
+            Self::Maybe(child) => child.take_error(),
+            Self::Postings(_) | Self::Bits(_) | Self::Empty => None,
+        }
+    }
 }
 
 /// Leapfrog: the first child drives, every other must land on its
@@ -314,6 +332,9 @@ fn materialise<'a>(
                 break;
             };
             target = next;
+        }
+        if let Some(error) = child.take_error() {
+            return Err(error);
         }
     }
     let owned = |docs: Vec<u32>, certainty| {
@@ -421,6 +442,34 @@ impl<'a> Or<'a> {
 pub enum Probe<'a> {
     /// A cursor, probed by `next_geq`.
     Cursor(Cursor<'a>),
+    /// A phrase's pair filters: No where a document's filter lacks one of
+    /// the phrase's pairs, Maybe otherwise, an absent filter included
+    /// (PAIRFILTER.md Rule 3). It never says Yes: only the verifier can.
+    Pairs(PairProbe<'a>),
+}
+
+/// [`Probe::Pairs`]'s state: the keys, and the first read error, after
+/// which every candidate is admitted unread until it is taken.
+pub struct PairProbe<'a> {
+    keys: &'a PairKeys,
+    failed: Option<ReadError>,
+}
+
+impl<'a> PairProbe<'a> {
+    pub fn new(keys: &'a PairKeys) -> Self {
+        Self { keys, failed: None }
+    }
+
+    fn test(&mut self, doc: u32) -> Option<Certainty> {
+        if self.failed.is_none() {
+            match self.keys.admits(doc) {
+                Ok(Some(false)) => return None,
+                Ok(_) => {}
+                Err(error) => self.failed = Some(error),
+            }
+        }
+        Some(Certainty::Maybe)
+    }
 }
 
 impl Probe<'_> {
@@ -434,6 +483,14 @@ impl Probe<'_> {
                 (found, certainty) if found == doc => Some(certainty),
                 _ => None,
             },
+            Self::Pairs(pairs) => pairs.test(doc),
+        }
+    }
+
+    fn take_error(&mut self) -> Option<ReadError> {
+        match self {
+            Self::Cursor(cursor) => cursor.take_error(),
+            Self::Pairs(pairs) => pairs.failed.take(),
         }
     }
 }

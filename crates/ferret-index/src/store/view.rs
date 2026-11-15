@@ -10,7 +10,7 @@ pub struct View {
     pub(super) manifest: Manifest,
     pub(super) segments: Vec<Arc<Segment<File>>>,
     pub(super) trigrams: Vec<Arc<Segment<File>>>,
-    pub(super) pairs: Vec<Option<Arc<PairFile<File>>>>,
+    pub(crate) pairs: Vec<Option<Arc<PairFile<File>>>>,
     /// Segments whose pair file failed its checks at open, so is absent.
     pub(super) bad_pairs: Vec<u64>,
     /// Transient retry selection; no partial output is retained. Append-only

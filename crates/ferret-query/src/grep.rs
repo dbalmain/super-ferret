@@ -205,8 +205,9 @@ fn compile<'a>(
             .iter()
             .find(|(k, _)| k == key)
             .and_then(|(_, c)| c.as_ref())
+            .and_then(Candidates::cursor)
         {
-            Some(c) => Cursor::maybe(c.cursor()),
+            Some(c) => Cursor::maybe(c),
             None => Cursor::bits(pinned.live(), Certainty::Maybe),
         },
         Trigrams::And(parts) => Cursor::and(
