@@ -473,6 +473,16 @@ the dictionary's load cost if it were a section (D38 B loads sections
 lazily; D54's bench in `~/w/name-index-bench` has the build cost). If a
 one-shot name query gets slower, stop and report.
 
+**Measured (2026-11-15, `7288639f`): stopped after Phase 1.** A real-file
+prototype improved repeated names at 10.166M rows and a saved Nix-dump
+fixture at 12.626M. At 10.166M mostly distinct names, literal find rose from
+213 ms (205-221) to 403 ms (398-409), and peak RSS from 219 to 379 MiB.
+Even dictionary walking without postings rose to 282 ms and 342 MiB.
+This exceeds the query's own spread and the large-scale memory bar. No
+product change or format bump was made. Options and the next measurement
+are [D149](DECISIONS.md); commands, samples and size accounting are in
+[the report](research/i13/report.md) and [kit](research/i13/README.md).
+
 ### 14. One checkpoint serializer
 
 `build/write.rs` (from walk batches) and `compact.rs` (from a view with its
@@ -766,7 +776,7 @@ Say so in the done-note if you find something larger than the items above:
 ## How to work
 
 - One item per branch and worktree; commit at each green boundary; never push.
-  Gates and the extended gate are in CLAUDE.md. Baseline at `76c9a6fc`: **2,221
+  Gates and the extended gate are in CLAUDE.md. Baseline at `7288639f`: **2,182
   passed / 0 failed / 11 ignored**; extended **10 passed**.
 - Report lines removed per item with
   `git diff --shortstat <base>..<tip> -- '*.rs'`, product and tests separately.

@@ -8677,3 +8677,83 @@ back to 06:30Z. These are the same reference-wall-clock anomaly.
 local input. **Would change it:** Dave explicitly prioritising exact GNU
 compatibility here, or a revised pinned oracle eliminating the anomaly.
 No option has been implemented; the failing differential remains visible.
+
+## D149 — Whether one name representation may regress at high cardinality
+
+**Status: open; item 13 stopped after measurement (2026-11-15).**
+
+**Question:** Should checkpoint names unconditionally become the existing
+interned dictionary, row keys and postings when the one-shot cost depends
+strongly on how often basenames repeat?
+
+Release measurements at `7288639f`, Ryzen 9 9955HX, warm files, serial
+runs with isolated XDG homes. Each query has one warmup and seven samples
+(15 on the realistic source tree). The prototype reads real packed fields
+from a checksummed file, preserves lazy unrelated sections, and uses the
+existing resident find planner. Regex falls back to walking. Sorted output
+counts and digests agree across all three modes. Full samples and commands
+are in [the item 13 report](research/i13/report.md) and
+[the reproduction kit](research/i13/README.md).
+
+- **Copied repo and worktrees:** 7,486 rows, 496 distinct names. Literal
+  median 2.362 to 1.433 ms; glob 2.344 to 1.326 ms. No query regression
+  exceeds its baseline spread.
+- **Repeated source basenames:** 10,166,000 rows, 26,390 distinct names.
+  Literal 165.252 to 107.216 ms; glob 207.465 to 107.189 ms. Literal peak
+  RSS falls from 153,784 to 52,268 KiB. Raw into_resident takes 197.515 ms
+  (193.145-202.926); daemon state ready takes 854.800 ms
+  (839.699-858.221).
+- **D40 driver, three saved Nix-dump copies:** 12,625,560 rows, 356,921
+  distinct names. Literal 572.609 to 436.271 ms; glob 640.183 to
+  437.414 ms. Literal peak RSS falls from 308,276 to 162,104 KiB. Raw
+  into_resident takes 308.740 ms (305.828-320.507); daemon ready takes
+  3,631.532 ms (3,608.557-3,671.631). These are new measurements; D54's
+  historical build figures were read only as reference.
+- **Distinct-name sensitivity check:** 10,166,000 rows, 10,140,001 distinct
+  names. Literal rises from 213.165 ms (205.461-221.372) to 403.232 ms
+  (398.004-409.244): +190.067 ms against a 15.911 ms baseline spread.
+  Glob rises from 275.249 to 717.016 ms. Literal peak RSS rises from
+  223,948 to 388,144 KiB, **73%**. Even dictionary walking without the
+  planner regresses: literal 281.529 ms (269.135-286.961), 350,608 KiB.
+
+The final case is a generated sensitivity check, not a claim that normal
+catalogs have that cardinality. The near-10M and above-10M cases fit memory
+and time. The recovered D40 generator was removed by D144; no live home or
+Nix-store indexing was performed. The prototype skips full semantic name
+validation, so its measured read cost is optimistic. The high-cardinality
+regression therefore cannot be assigned to additional validation work.
+
+Actual persisted-name files are 31,175,337 B for repeated names,
+68,284,977 B for Nix, and 335,576,834 B for distinct names. Replacing the
+raw heap and offset column gives checkpoint payload accounting of
+169,271,809 to 66,430,136 B, 477,324,238 to 326,371,795 B, and 241,343,809
+to 370,838,145 B respectively. These totals use real encoded file lengths;
+they exclude unbuilt final-format header/table changes. The prototype
+retains the old checkpoint to supply its other sections.
+
+**A — Keep the raw checkpoint and resident build for now.** Keeps two
+accessor paths and the measured 198/309 ms repeated/Nix name build. It
+preserves the 213 ms, 219 MiB distinct-name one-shot literal and respects
+item 13's explicit stop rule. No format bump or product change.
+
+**B — Persist the current interned fields unconditionally.** Removes the
+resident build, improves repeated/Nix one-shot names and saves 103/151 MB
+of checkpoint payload there. On distinct names it costs 403 ms and
+379 MiB for that literal, and adds 129 MB of payload. It fails both stop
+conditions, even with optimistic validation. Not recommended.
+
+**C — Measure a cardinality-aware encoding within one name abstraction.**
+Consider front-coded dictionary blocks, singleton-posting elision and lazy
+postings before choosing a format. It must preserve a single name accessor
+contract, rather than expose another raw/resident branch to every caller.
+It could retain B's repeated/Nix gains while avoiding its distinct-name
+cost, but that benefit is unmeasured. It adds codec design, integrity tests
+and load experiments before any product deletion; the 500-900-line estimate
+for persisting the existing fields does not cover that work.
+
+**Recommendation:** A now; C is the next experiment if one representation
+remains a priority. The Phase 1 stop rule forbids B in this change.
+**Fact that would change it:** a real-file C prototype whose one-shot
+queries stay within each query's own spread on these distributions, whose
+large reader RSS does not materially rise, and whose 10M build peak stays
+within the current builder's measured peak. No option was implemented.
