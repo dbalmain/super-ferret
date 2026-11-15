@@ -301,7 +301,7 @@ mod tests {
         assert!(!regex.captures_at(&mut captures, b"x\xff", 2));
     }
 
-    // M2: scalar-consuming matches and byte-wise empty advancement coexist.
+    // Scalar-consuming matches and byte-wise empty advancement coexist.
     #[test]
     fn empty_spans_visit_every_byte_and_the_terminal_position() {
         for pattern in ["", "(?u:)", "(?-u:)"] {

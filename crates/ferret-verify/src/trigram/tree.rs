@@ -102,7 +102,7 @@ impl Trigrams {
     /// The tree weakened to at most `budget` keys (counted with
     /// repeats, so distinct keys are fewer still) by replacing subtrees with
     /// `All`, which only admits more documents. An `And` keeps what fits:
-    /// its bare keys first, the largest first (M5 orders by df instead),
+    /// its bare keys first, the largest first,
     /// then its other children, smallest first, each fitted to what is left.
     /// An `Or` must keep every alternative, so each is fitted to an equal
     /// share; a share of zero makes that alternative, and so the `Or`, `All`.

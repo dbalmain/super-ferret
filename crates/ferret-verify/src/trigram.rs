@@ -1,5 +1,4 @@
-//! A content regex's trigram query: what every match must contain (S3 § Regex
-//! to trigram query).
+//! A content regex's trigram query: what every match must contain.
 //!
 //! [`GrepFlags`] is the one place a content regex's flags are set, so the
 //! verifier's [`Regex`] and the derivation's parse cannot disagree.
@@ -56,7 +55,7 @@ impl Default for GrepFlags {
 }
 
 /// Every syntax setting, set explicitly on both builders. The values that
-/// are not D67's choices are the `regex` crate's defaults, restated so a
+/// match the `regex` crate's defaults are restated so a
 /// change of default upstream cannot split the two parses.
 struct Settings {
     unicode: bool,

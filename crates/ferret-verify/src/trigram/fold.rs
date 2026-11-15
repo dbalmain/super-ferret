@@ -11,9 +11,8 @@ use crate::trigram::tree::Facts;
 
 // ── limits ──
 
-/// The simplification's caps (S3 § Simplification). `exact` and `set` are
-/// Cox's `maxExact` and `maxSet`; `class` and `keys` are starting points M3
-/// measures.
+/// The simplification's caps bound expansion. `exact` and `set` correspond
+/// to Cox's `maxExact` and `maxSet`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Limits {
     /// A class with more members than this, after folding, is unknown.
@@ -39,7 +38,7 @@ pub(super) const LIMITS: Limits = Limits {
     edge_len: 2,
 };
 
-/// How often each cap discarded information: the measurement M3 reports.
+/// How often each cap discarded information.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Trims {
     pub(super) class: u32,

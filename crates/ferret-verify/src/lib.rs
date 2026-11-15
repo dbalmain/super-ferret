@@ -2,14 +2,13 @@
 //! whatever proposed it.
 //!
 //! - [`scan`]: [`Finder`], the substring scanner with ASCII case folding that
-//!   filename search runs over the name heap (D41), and that verifying a file's
-//!   content will reuse.
+//!   filename search runs over the name heap (D41).
 //! - [`matcher`]: [`Matcher`], the narrow interface to the regex engine (D17),
 //!   and [`Regex`].
 //! - [`text`]: [`Text`], a `text:ARG` content atom, and [`TextMatcher`], the
-//!   part-sequence phrase matcher over a document's tokens (S2).
+//!   part-sequence phrase matcher over a document's tokens.
 //! - [`trigram`]: [`GrepFlags`], which compiles a content regex into its
-//!   verifier and the [`Trigrams`] query every match satisfies (S3).
+//!   verifier and the [`Trigrams`] query every match satisfies.
 //! - `dialect`: [`FindRegex`], GNU find syntax over whole-path bytes, with
 //!   bounded backreference matching and fallible budget reporting.
 //! - [`toolchain`]: the ledger for the scanner's AVX2 arm (D11).

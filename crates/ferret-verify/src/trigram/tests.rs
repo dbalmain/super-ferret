@@ -88,9 +88,6 @@ fn the_course_cases_derive_their_exact_queries() {
         ),
         ("a*", Trigrams::All),
         ("ab*", Trigrams::All),
-        // The course pins `ab?ce`; S3.md's `ab?cef` misreads its fixture
-        // table, where the next column (the hit file `f`) follows the
-        // pattern. The `?` rule is the one under test either way.
         (
             "ab?ce",
             Trigrams::or([key(b"ace"), and_keys(&[b"abc", b"bce"])]),
@@ -846,7 +843,7 @@ fn every_match_satisfies_the_derived_query_long() {
     println!("{tally:?}");
 }
 
-// ── coverage over the regex classes (M3's measurement) ──
+// ── coverage over the regex classes ──
 
 /// An identifier-like word: camelCase syllables, sometimes a digit or `_`.
 fn word(rng: &mut Rng, parts: usize) -> String {
@@ -872,8 +869,7 @@ fn word(rng: &mut Rng, parts: usize) -> String {
     out
 }
 
-/// M5's regex classes (S3 § Bench plan), with synthetic words in place of
-/// dictionary terms.
+/// Regex classes with synthetic words in place of dictionary terms.
 fn class_pattern(class: &str, rng: &mut Rng) -> String {
     let parts = 1 + rng.below(3);
     match class {
@@ -932,7 +928,7 @@ fn coverage(class: &str, case_insensitive: bool) -> Coverage {
 }
 
 /// Prints the coverage table (`--nocapture`), and holds each class to the
-/// shape S3 expects of it: literals and alternations always narrow, the
+/// expected shape: literals and alternations always narrow, the
 /// refused class never does. The other classes narrow unless a part is
 /// under three bytes (`er\w+id`).
 #[test]

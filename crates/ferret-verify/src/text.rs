@@ -1,5 +1,5 @@
 //! [`Text`]: what a `text:ARG` content atom means, and [`TextMatcher`]:
-//! whether a document's bytes hold it (docs/S2.md § What `text:ARG` means).
+//! whether a document's bytes hold it (docs/DESIGN.md).
 //!
 //! The argument goes through the same tokenizer as documents. Its **units**
 //! are, per run, the run's parts, or the whole run when it has none. A
@@ -97,8 +97,7 @@ static UNSAFE: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// Whether `doc` holds a character whose lowercase (as `ferret-text`
 /// computes it) adds an ASCII byte: the İ/Kelvin check that forces
 /// [`TextMatcher::find`] to tokenize `doc` whole for a case-insensitive
-/// argument. Exposed so S3 M6's chunk census drives the real check instead
-/// of restating it (docs/S3.md § Experiment: D66 C, reduced to a census).
+/// argument. Exposed so the chunk census uses the same check.
 pub fn forces_whole(doc: &[u8]) -> bool {
     UNSAFE.as_ref().is_none_or(|unsafe_| unsafe_.is_match(doc))
 }
