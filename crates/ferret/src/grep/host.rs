@@ -336,7 +336,7 @@ impl<W: Write> Host<'_, W> {
             }
             return Ok(());
         }
-        // M4 R1: counts stay numeric after a binary sentinel, as in rg.
+        // Counts stay numeric after a binary sentinel, as in rg.
         if matches!(self.plan.output, Output::Count | Output::CountMatches) {
             if result.count > 0 || (self.plan.include_zero && result.searched) {
                 if self.filename {

@@ -274,7 +274,7 @@ fn spilled_file_record_excludes_a_short_record_between_destination_writes() {
 fn a_batch_child_does_not_hold_back_another_workers_output() {
     // Two executor workers share the real CLI writer. A final execdir
     // batch waits for the other worker's committed output before exiting;
-    // capturing under the writer lock used to make that wait time out.
+    // Capturing must not hold the writer lock while the batch waits.
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 

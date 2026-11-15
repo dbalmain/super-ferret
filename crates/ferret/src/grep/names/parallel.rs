@@ -158,7 +158,7 @@ impl Walk<'_> {
                 });
                 match result {
                     Ok(()) => {}
-                    // D94: a closed pipe stops the listing quietly.
+                    // A closed pipe stops the listing quietly.
                     Err(error) => match stdout_error(&error) {
                         None => written.closed = true,
                         message => written.failed = message,

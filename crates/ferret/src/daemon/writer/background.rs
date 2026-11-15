@@ -303,8 +303,8 @@ impl<'h> Background<'h> {
     }
 }
 
-/// Roots whose effective catalog still holds a retained directory (D26's
-/// S1+ checked retention), which polling retries until a refresh repairs them.
+/// Roots whose effective catalog still holds a retained directory, which
+/// polling retries until a refresh repairs them (D26).
 /// The catalog is the authority: a report names only the faults in the scopes
 /// it observed, so it can neither add nor clear another root's protection, and
 /// the markers survive a daemon restart. One pass over the directories, taken

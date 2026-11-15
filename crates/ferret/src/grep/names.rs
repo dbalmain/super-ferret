@@ -545,7 +545,7 @@ fn emit(
     .map_or_else(
         |error| {
             cancelled.store(true, Ordering::Release);
-            // D94: a closed pipe stops the listing quietly, as in rg.
+            // A closed pipe stops the listing quietly, as in rg.
             stdout_error(&error).map_or(Ok(true), Err)
         },
         |()| Ok(false),

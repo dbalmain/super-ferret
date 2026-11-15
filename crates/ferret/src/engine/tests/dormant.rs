@@ -81,7 +81,7 @@ fn indexed(engine: &Engine, doc: u32) {
     assert!(tri.probe().test(doc).is_some());
 }
 
-/// D60: a death and purge between the two reads must not pair the older
+/// A death and purge between the two reads must not pair the older
 /// live catalog with the newer purged index. Index-first pins retain the
 /// original descriptors, while the later catalog sees the death.
 #[test]
@@ -554,7 +554,7 @@ fn unusable_index_open_and_empty_index_restart_clear_permissions_before_revival(
         assert_eq!(engine.pin().catalog().dormant_docs().count(), 1);
         drop(engine);
         // Corrupt a referenced file so open, rather than just fits(), must
-        // replace the index. This is the previously missing startup outcome.
+        // replace the index.
         let dir = tree.0.join("index/index");
         let segment = fs::read_dir(&dir)
             .unwrap()
@@ -753,7 +753,7 @@ fn benign_writes_during_query_open_preserve_default_bound_execution() {
     }
 }
 
-/// D60: index-first ordering does not replace compatibility checks. A
+/// Index-first ordering does not replace compatibility checks. A
 /// catalog reset between the reads must discard the old incarnation's pin.
 #[test]
 fn index_first_open_rejects_a_replaced_catalog_incarnation() {

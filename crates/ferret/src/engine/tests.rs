@@ -730,9 +730,8 @@ fn an_older_content_publication_cannot_replace_a_newer_sequence() {
     assert!(Arc::ptr_eq(&engine.pin().content.unwrap(), &newer));
 }
 
-/// The merge formerly owned Engine.writer for its entire streaming pass.
-/// Hold it in the real pacer, then require a refresh, a skipped follow and
-/// direct verification to finish before releasing it.
+/// A held merge must leave the writer available for refresh, skipped follow
+/// and direct verification before the pacer releases it.
 #[test]
 fn refresh_and_direct_verification_proceed_beside_a_held_merge() {
     let tree = Tree::with_files(100);
@@ -1136,7 +1135,7 @@ fn backstop_retry_never_waits_for_content_and_empty_sets_skip_writer() {
 
 #[test]
 fn a_content_search_rejects_directory_scope() {
-    // A scope used to be ignored here, exposing rows outside that directory.
+    // A scoped content search must not expose rows outside the directory.
     let tree = Tree::with_files(4);
     let engine = tree.engine();
     let pin = engine.pin();

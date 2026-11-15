@@ -227,7 +227,7 @@ impl QuerySession {
     }
 }
 
-/// Grep's candidates, decoded only as far as the walk needs them (S5).
+/// Grep's candidates, decoded only as far as the walk needs them.
 /// [`GrepCandidates::probe`] decodes those among the documents a walk will
 /// ask about, seeking past the rest; asking about any other document
 /// decodes every candidate once, so membership never depends on the probe.

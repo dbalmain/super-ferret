@@ -77,7 +77,7 @@ impl<'a> Execution<'a> {
         // rg diagnoses failed explicit operands before searching, even when an
         // earlier operand supplies a quiet match.
         let inputs = host.report_failed(inputs, runtime)?;
-        // D99: with no path operand, a walk whose filters selected no file is
+        // with no path operand, a walk whose filters selected no file is
         // diagnosed at exit.
         let mut searched = false;
         if self.search_inputs(&mut host, inputs, &prepared, &mut searched)? && !plan.json {
@@ -173,7 +173,7 @@ impl<'a> Execution<'a> {
             .transpose()
             .map_err(|error| runtime.failure(&error.to_string()))?;
         // The catalog documents the walks below can reach: candidates are
-        // decoded for these alone (S5). Listing a name costs about what
+        // decoded for these alone. Listing a name costs about what
         // decoding a candidate does, so past half the candidates' bound,
         // decoding them all is the cheaper answer.
         let mut reachable = candidates.as_ref().zip(pin).map(|(candidates, pin)| {
@@ -338,7 +338,7 @@ impl<'a> Execution<'a> {
         let serial = match walked {
             None => Some(threads),
             Some(Ok(groups::Walk::Done)) => None,
-            // D108 B: the calling thread searches the operands alone.
+            // the calling thread searches the operands alone.
             Some(Ok(groups::Walk::Refused(cause))) => {
                 if let Err(error) = host.report_shortfall(&ferret_query::Shortfall {
                     running: 1,

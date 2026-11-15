@@ -1,5 +1,5 @@
 //! `ferret stats`: the catalog's counts and section sizes, and a census of
-//! what it holds (ROADMAP S1): entries by type, depth and name length,
+//! what it holds: entries by type, depth and name length,
 //! content states, file sizes, extensions, hard links and duplicate
 //! content. Reads every section, so it costs what the file costs to read.
 //! A running daemon answers from its selected pin and is not started by

@@ -418,7 +418,7 @@ fn stdout_fault(error: &io::Error, failure: impl FnOnce(&str) -> Exit) -> Exit {
     stdout_error(error).map_or(Exit::Ok, |message| failure(&message))
 }
 
-/// D94: a reader that closes the pipe ends grep quietly with success, so a
+/// A reader that closes the pipe ends grep quietly with success, so a
 /// closed pipe has no message; any other write fault does.
 fn stdout_error(error: &io::Error) -> Option<String> {
     (error.kind() != io::ErrorKind::BrokenPipe).then(|| format!("writing stdout: {error}"))
@@ -516,7 +516,7 @@ fn local_threads(live: Option<&live::Anchors>) -> usize {
     )
 }
 
-/// D111 routes a request through ferretd only when every operand is a
+/// A request goes through ferretd only when every operand is a
 /// directory that names the same directory there. A file operand's identity
 /// belongs to this process (an inherited `/proc/self/fd/N`, say), and ferretd
 /// would resolve its spelling again in its own, so mixed requests stay here.

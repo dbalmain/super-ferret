@@ -223,7 +223,7 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
 /// otherwise: after a `/nix/store` rewalk, RSS stayed about 0.5 GB above the
 /// live heap for as long as the daemon ran (D116).
 fn release_freed_memory() {
-    // D11: on geekom's /nix/store (5.4M entries, past the watch cap) the
+    // On geekom's /nix/store (5.4M entries, past the watch cap) the
     // idle daemon held 715 MB anonymous without this and 637 MB with it,
     // flat for 20 minutes after the startup rewalk (2026-10-23).
     // SAFETY: malloc_trim takes no pointers and locks each arena itself; it

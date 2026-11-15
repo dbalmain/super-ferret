@@ -54,7 +54,7 @@ fn host<W: Write>(plan: &Plan, writer: W) -> Host<'_, W> {
     }
 }
 
-// D111: a spilled fallback parent must reopen under the client cwd,
+// A spilled fallback parent must reopen under the client cwd,
 // while output keeps the original operand spelling.
 #[test]
 fn a_closed_listed_parent_reopens_under_the_client_cwd() {
@@ -472,7 +472,7 @@ fn live_source_diagnostics_wait_for_the_published_group() {
     .unwrap();
 }
 
-// D102: a real context write fault wins over a later reader error and
+// A real context write fault wins over a later reader error and
 // remains file-local. Isolate RLIMIT_FSIZE in a child process.
 #[test]
 fn late_spill_failure_remains_a_capture_fault() {
@@ -575,7 +575,7 @@ fn plan(args: &[&str]) -> Plan {
     *plan
 }
 
-// M2: a copy may reuse catalogue bytes only after its own full-key stat.
+// A copy may reuse catalogue bytes only after its own full-key stat.
 // Current bytes never become a document-wide answer for another alias.
 #[test]
 fn duplicate_records_require_fresh_stats_and_current_results_stay_local() {
@@ -787,7 +787,7 @@ fn replacement_cache_retains_source_boundaries_and_expanded_highlights() {
     assert_eq!(stats.get(), 1);
 }
 
-// M2: a later quiet hit must stop a read already in progress, before the
+// A later quiet hit must stop a read already in progress, before the
 // ordered emitter can reach that hit. This runs the real group host.
 #[test]
 fn quiet_hit_cancels_an_earlier_in_progress_reader() {

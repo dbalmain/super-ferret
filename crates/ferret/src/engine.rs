@@ -1,8 +1,8 @@
 //! One resident catalog, shared by immutable query pins and the optional
 //! writer. Output and live-tree actions run outside the publication locks.
 //!
-//! A writer engine may also own the content index (docs/S2.md § Manifest
-//! and commit): [`Engine::attach_content`] opens it under the catalog's
+//! A writer engine may also own the content index: [`Engine::attach_content`]
+//! opens it under the catalog's
 //! writer lock, and a [`QuerySession`] then pins the index view published
 //! with its catalog view. A query-only engine opens that index read-only
 //! through [`Engine::open_with_content`], pinning content before the catalog:
@@ -52,8 +52,7 @@ pub struct Engine {
     retired: Mutex<Vec<(u64, Weak<OnceLock<NameIndex>>)>>,
 }
 
-/// The content index's directory inside the catalog's (docs/S2.md §
-/// Segment file).
+/// The content index's directory inside the catalog's.
 pub const CONTENT_DIR: &str = "index";
 
 /// A generation pinned for the whole query, including output callbacks.
@@ -82,9 +81,8 @@ struct Threads {
     count: OnceLock<usize>,
 }
 
-/// Structures derived from one catalog view for content queries (docs/S2.md
-/// § Liveness; D30 C, built when a query first needs them, or adopted from
-/// the previous view).
+/// Structures derived from one catalog view for content queries, built when a
+/// query first needs them or adopted from the previous view (D30 C).
 #[derive(Default)]
 struct Derived {
     live: OnceLock<DocSet>,
@@ -147,7 +145,7 @@ impl Engine {
     }
 
     /// Opens content descriptors before the catalog, then checks their
-    /// compatibility with that later catalog. Under D60 A′ an id purged
+    /// compatibility with that later catalog. An id purged
     /// before this pin cannot revive; new ids are uncovered. Benign catalog
     /// publications therefore do not discard coverage. No writer lock,
     /// generation retry or second catalog load is needed.
@@ -768,7 +766,7 @@ impl Engine {
     }
 }
 
-/// The live documents of one catalog view (docs/S2.md § Liveness).
+/// The live documents of one catalog view.
 pub fn live_documents(view: &Catalog) -> DocSet {
     DocSet::new(view.next_doc().0, view.docs().map(|(doc, _)| doc.0))
 }
@@ -869,7 +867,7 @@ impl std::error::Error for Error {
 }
 
 /// The most threads [`search_threads`] uses when the index stores no count
-/// (made before D77 C, or its cores could not be counted). Measured on 16
+/// (for example when its cores could not be counted). Measured on 16
 /// cores with 32 threads, a warm scan is fastest at 16 threads on every
 /// class, and 32 uses 60% more CPU for 10–20 ms more wall; a cold scan is
 /// 2–12% faster at 32 (docs/SCAN.md § Threads, D77).

@@ -1,5 +1,5 @@
-//! The socket request reader: parses one S1B JSON-protocol request line
-//! (`docs/S1B.md` § Batch protocol) into a [`Request`].
+//! The socket request reader parses one JSON-protocol request line into a
+//! [`Request`].
 //!
 //! Hand-written per D58 B: the wire format is JSON lines (D57 A), but the
 //! `ferret` crate parses only its own small request schema, never a general
@@ -8,25 +8,22 @@
 //! [`crate::json::Object::byte_strings`]'s per-item encoding: a UTF-8 string,
 //! or `{"base64":"..."}` with the exact bytes.
 //!
-//! This reader takes untrusted input (other tools may eventually talk to the
-//! daemon over this same codec), so [`parse_request`] never panics and never
-//! allocates without a bound tied to the input it has already validated.
+//! This reader takes untrusted input, so [`parse_request`] never panics and
+//! never allocates without a bound tied to the input it has already validated.
 //!
 //! The socket host and its clients share this codec.
 
-/// Maximum length of one input line, in bytes, encoded form (S1B's JSON
-/// protocol limit).
+/// Maximum encoded length of one input line, in bytes.
 pub const MAX_LINE_BYTES: usize = 1 << 20; // 1 MiB
 
-/// Maximum number of elements in a request's `args` array (S1B's JSON
-/// protocol limit).
+/// Maximum number of elements in a request's `args` array.
 pub const MAX_ARGV_ELEMENTS: usize = 16_384;
 
 /// Maximum JSON nesting depth (objects and arrays both count) accepted while
 /// parsing a request. The request schema itself needs depth 3: the request
 /// object, its `args` array, and a `{"base64":"..."}` wrapper for one
 /// non-UTF-8 element. This bound allows a little more headroom — for an
-/// optional nested field S1B adds later — without being large enough to let
+/// optional nested fields — without being large enough to let
 /// adversarial input force deep recursion; depth is checked before each
 /// descent, so the cost of rejecting over-deep input is O(depth), not O(input
 /// size).
@@ -160,7 +157,7 @@ impl Op {
 
 /// Why [`parse_request`] rejected a line. `id` is set whenever the `id`
 /// field was readable before the error, so the host can tag its error
-/// response; otherwise the S1B rule is a null id.
+/// response; otherwise the response carries a null id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RequestError {
     pub id: Option<String>,

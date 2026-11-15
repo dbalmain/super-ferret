@@ -637,7 +637,7 @@ fn decimal_matches_display_at_every_width() {
     }
 }
 
-// D111 B: drive the shared local/socket execution on cold pins and after a
+// Drive the shared local/socket execution on cold pins and after a
 // new checkpoint. Two selected hard-link names must both print; a link outside
 // the operand or roots must not add a row. Equal-content copies share a DocId
 // without sharing an inode, so nlink alone is not a complete cache hint.
