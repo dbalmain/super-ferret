@@ -66,14 +66,14 @@ pub(crate) fn run(dir: &Path, work: &Path) -> crate::Result<()> {
         pair_storage::merge(&mut writer, &view)?;
     }
     fs::create_dir(&plain_dir)?;
-    let mut pair_bytes = 0u64;
+    let (mut pair_bytes, mut index_bytes) = (0u64, 0u64);
     for file in fs::read_dir(&pairs_dir)? {
         let path = file?.path();
         let name = path.file_name().ok_or("index file without a name")?;
         if path.extension().is_some_and(|s| s == "pair") {
             pair_bytes += fs::metadata(&path)?.len();
         } else if name != "lock" {
-            fs::copy(&path, plain_dir.join(name))?;
+            index_bytes += fs::copy(&path, plain_dir.join(name))?;
         }
     }
 
@@ -102,7 +102,8 @@ pub(crate) fn run(dir: &Path, work: &Path) -> crate::Result<()> {
     println!("live_documents: {}", live.len());
     println!("segments: {}", view.segments().len());
     println!("uncovered: {}", filtered_pinned.uncovered().len());
-    println!("index_bytes_plain: {}", plain.bytes());
+    // On disk: the manifest's sizes count the pair file in both arms.
+    println!("index_bytes_without_pairs: {index_bytes}");
     println!("pair_file_bytes: {pair_bytes}");
     println!("degraded_pairs_filtered: {}", view.degraded_pairs());
     println!("degraded_pairs_plain: {}", plain.degraded_pairs());

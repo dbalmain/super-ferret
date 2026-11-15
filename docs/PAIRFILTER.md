@@ -6,8 +6,8 @@ Written 2026-11-14 against main at `1284e8b9`. This is the design for
 document over its adjacent-unit pairs, probed before a phrase candidate is read
 and verified.
 
-M0 census, M1 in-memory correctness, M2 storage and M3 query-plan
-integration are implemented. Phrase latency measurement remains M4.
+M0 census, M1 in-memory correctness, M2 storage, M3 query-plan
+integration and M4's phrase latency measurement are done.
 
 Facts marked **checked** were read from the code at
 that commit. Sizes and timings are D66's, measured in the private
@@ -293,6 +293,58 @@ live filters (M0's retained-entry count; the lowest DocIds): the pair
 files shrank by 556,728 bytes, payload plus 7,638 bytes of chunk sums,
 4.4% of the stored total. At the mean filter size, 545 entries would be
 about 481 KB.
+
+### M4 phrase latency (2026-11-16)
+
+`ferret-bench pair-query <catalog-dir> <fresh-work-dir>` against a
+copy of the live state (37,089,286 bytes, against D66's 392 MB merged
+index). It follows the copied catalog into a fresh index with pairs
+(13,724 documents, 243,999,207 bytes), merges it to one segment, then
+copies that index without its `.pair` file. Both arms open the same
+segment; the plain one reads every filter as absent (Rule 3).
+
+The workload is 200 phrases from `pick_phrases`: two adjacent units
+of a sampled live document, D66 workload A's seed and generator.
+D66's workload C, 200 phrases mined from agent transcripts, is not on
+disk. Every query is content-driven. Each runs in both arms, the order
+alternating, on one verifying thread (`Readers::One`):
+
+- **index evicted**: every file of the arm's index dropped with
+  `posix_fadvise` `DONTNEED`, documents warm;
+- **all evicted**: also every document the plain arm reads, found by a
+  discovery pass that reads nothing (read-only opens, no root, no
+  `drop_caches`);
+- **warm**: the median of three runs after those.
+
+Rows were identical in both arms for every query. Second of two runs;
+the first agreed within a few per cent on every p90 except plain
+index-evicted (667 ms against 720 ms).
+
+| p90, ms (median)    |        Plain |   With pairs |
+| ------------------- | -----------: | -----------: |
+| warm                |  156 (62.2)  |  40.3 (5.5)  |
+| index evicted       |  720 (141)   |  86.6 (21.0) |
+| all evicted         |  937 (237)   |   206 (33.0) |
+
+| Per query, median / p90 / sum | Plain              | With pairs        |
+| ----------------------------- | ------------------ | ----------------- |
+| documents (candidates)        | 448 / 2,519 / 189,691 | 49 / 573 / 47,139 |
+| verified (documents read)     | 448 / 2,519 / 189,691 | 49 / 573 / 47,139 |
+| MiB read                      | 35.1 / 98.6 / 8,613 | 2.8 / 24.8 / 2,030 |
+
+The probe dropped 142,552 of 189,691 candidates (75%), per query median
+327 and p90 2,214. No query admitted more documents than its plain arm.
+
+**Index bytes.** The pair file is 12,812,168 bytes against 27,920,390
+for the rest of the merged index: +45.9%. D66 forecast +60% on
+msa2's `$HOME`. The M2 figure (38.7%) was against a seven-segment
+index with its own sizes.
+
+**Counters.** `ContentReport` has no probed or dropped field: adding
+one breaks the `ContentReport` literal in `crates/ferret/src/search.rs`,
+which only Dave edits. The arms give both instead: plain documents are
+the probe's candidates, and their difference from the filtered arm's
+is what it dropped. Exact for a content-driven plan, as all 200 are.
 
 ## Tests
 
