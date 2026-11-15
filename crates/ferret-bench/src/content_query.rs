@@ -49,7 +49,7 @@ use ferret_text::{Kind, Scratch, tokenize, units as tokenize_units};
 use ferret_verify::Text;
 
 /// Queries per class.
-const PER_CLASS: usize = 50;
+pub(crate) const PER_CLASS: usize = 50;
 /// Documents sampled for phrase pairs, per pair wanted.
 const PHRASE_TRIES: usize = 20;
 
@@ -179,7 +179,7 @@ pub(crate) fn run(dir: &Path, index_dir: &Path, only: &[String]) -> crate::Resul
         pinned,
         docs: &docs,
     });
-    let phrases = pick_phrases(&catalog, &live)?;
+    let phrases = pick_phrases(&catalog, &live, PER_CLASS)?;
     let evict = || -> crate::Result<()> {
         for segment in view.segments().iter().chain(view.trigrams()) {
             rustix::fs::fadvise(segment.source(), 0, None, rustix::fs::Advice::DontNeed)?;
@@ -642,13 +642,17 @@ pub(crate) fn live_doc_names(catalog: &Catalog, live: &DocSet) -> Vec<(u32, Name
 
 /// Phrase arguments: two adjacent units of a randomly chosen live
 /// document, each a term query on its own.
-pub(crate) fn pick_phrases(catalog: &Catalog, live: &DocSet) -> crate::Result<Vec<Vec<u8>>> {
+pub(crate) fn pick_phrases(
+    catalog: &Catalog,
+    live: &DocSet,
+    count: usize,
+) -> crate::Result<Vec<Vec<u8>>> {
     let mut rng = Rng(0x5eed_0002);
     let docs = live_doc_names(catalog, live);
     let (mut path, mut bytes, mut scratch) = (Vec::new(), Vec::new(), Scratch::default());
     let mut phrases = Vec::new();
     let mut tries = 0;
-    while phrases.len() < PER_CLASS && tries < PER_CLASS * PHRASE_TRIES && !docs.is_empty() {
+    while phrases.len() < count && tries < count * PHRASE_TRIES && !docs.is_empty() {
         tries += 1;
         let (_, name) = docs[rng.below(docs.len() as u64) as usize];
         if !read_name(catalog, name, &mut path, &mut bytes) {

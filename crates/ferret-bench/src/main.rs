@@ -22,6 +22,7 @@
 //! ferret-bench regex-volume <catalog-dir> <index-dir> <snapshot-dir>  candidate-byte diagnostic
 //! ferret-bench pair-storage <catalog-dir> <fresh-output-dir>  M2 follow/retention aggregates
 //! ferret-bench pair-census <catalog-dir> <index-dir> | --synthetic  Rule 1 pair sizes and build cost
+//! ferret-bench pair-query <catalog-dir> <fresh-work-dir>  phrase latency with and without pair filters (M4)
 //! ferret-bench chunk-census <catalog-dir> <index-dir>   heuristic chunk map census (D66)
 //! ferret-bench overlay-fill <catalog-dir> <rows>   mixed name/inode overrides
 //! ferret-bench resident-once <catalog-dir> <query> resident query time and RSS
@@ -76,6 +77,7 @@ mod corpus;
 mod index_build;
 mod name_index;
 mod pair_census;
+mod pair_query;
 mod pair_storage;
 mod paired;
 mod regex_volume;
@@ -178,6 +180,7 @@ fn main() -> ExitCode {
             ("pair-storage", [dir, out]) => pair_storage::run(Path::new(dir), Path::new(out)),
             ("pair-census", [dir, index]) => pair_census::run(Path::new(dir), Path::new(index)),
             ("pair-census", [mode]) if mode == "--synthetic" => pair_census::synthetic(),
+            ("pair-query", [dir, work]) => pair_query::run(Path::new(dir), Path::new(work)),
             ("chunk-census", [dir, index]) => chunk_census::run(Path::new(dir), Path::new(index)),
             ("log-fill", [dir, transactions, rows]) => log_fill(Path::new(dir), transactions, rows),
             ("log-append-once", [dir, rows]) => log_append_once(Path::new(dir), rows),
@@ -240,6 +243,7 @@ fn usage() -> ExitCode {
          ferret-bench content-query <catalog-dir> <index-dir> [--terms control-full] [--compare control-state] [--corpus snapshot-dir] [--covered] [class...]\n       \
          ferret-bench pair-storage <catalog-dir> <fresh-output-dir>\n       \
          ferret-bench pair-census <catalog-dir> <index-dir> | --synthetic\n       \
+         ferret-bench pair-query <catalog-dir> <fresh-work-dir>\n       \
          ferret-bench chunk-census <catalog-dir> <index-dir>\n       \
          ferret-bench recrawl-once <catalog-dir> <changed-files> <crawl-producer>\n       \
          ferret-bench open <catalog-dir>\n       \

@@ -77,7 +77,7 @@ pub(crate) fn run(dir: &Path, index_dir: &Path) -> crate::Result<()> {
     println!("heuristic estimate: every figure below is a census, not a bound (S3.md)");
     println!("live_documents: {}", live.len());
 
-    let phrases = content_query::pick_phrases(&catalog, &live)?;
+    let phrases = content_query::pick_phrases(&catalog, &live, content_query::PER_CLASS)?;
 
     let mut actual_bytes: Vec<f64> = Vec::new();
     let mut actual_large_bytes: Vec<f64> = Vec::new();

@@ -10,14 +10,37 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::Instant;
 
+use ferret_catalog::Catalog;
 use ferret_index::{Budget, CatalogView, DocSet, Fault, IndexWriter, Stopped};
 
 pub(crate) fn run(dir: &Path, output: &Path) -> crate::Result<()> {
+    let catalog = crate::open_catalog(dir)?.into_resident()?;
+    let (mut writer, live) = follow(&catalog, output)?;
+    let view = CatalogView {
+        incarnation: catalog.generation().incarnation,
+        live: &live,
+    };
+    let mut pair_bytes = 0u64;
+    for file in fs::read_dir(output)? {
+        let file = file?;
+        if file.path().extension().is_some_and(|s| s == "pair") {
+            pair_bytes += file.metadata()?.len();
+        }
+    }
+    println!("stored_pair_file_bytes: {pair_bytes}");
+    // RETENTION: the timing-only pre-M2 control omits this call/function.
+    retention(&mut writer, &view)?;
+    Ok(())
+}
+
+/// Follows every hashed document of `catalog` into the fresh directory
+/// `output`, reading each against its catalog hash, and prints the follow
+/// aggregates. Returns the writer and the live set it covered.
+pub(crate) fn follow(catalog: &Catalog, output: &Path) -> crate::Result<(IndexWriter, DocSet)> {
     if output.exists() {
         return Err("measurement output must be a fresh directory".into());
     }
-    let catalog = crate::open_catalog(dir)?.into_resident()?;
-    let docs = crate::census::hashed_documents(&catalog)?;
+    let docs = crate::census::hashed_documents(catalog)?;
     let names: BTreeMap<_, _> = docs
         .iter()
         .map(|doc| (doc.doc.0, (doc.name, doc.hash)))
@@ -81,17 +104,7 @@ pub(crate) fn run(dir: &Path, output: &Path) -> crate::Result<()> {
         "segment_groups: {}",
         writer.view().manifest().segments.len()
     );
-    let mut pair_bytes = 0u64;
-    for file in fs::read_dir(output)? {
-        let file = file?;
-        if file.path().extension().is_some_and(|s| s == "pair") {
-            pair_bytes += file.metadata()?.len();
-        }
-    }
-    println!("stored_pair_file_bytes: {pair_bytes}");
-    // RETENTION: the timing-only pre-M2 control omits this call/function.
-    retention(&mut writer, &view)?;
-    Ok(())
+    Ok((writer, live))
 }
 
 /// Bloom 8 filter bytes M0 forecast (PAIRFILTER.md § M0 census), recorded
@@ -171,7 +184,7 @@ fn retention(writer: &mut IndexWriter, catalog: &CatalogView<'_>) -> crate::Resu
     Ok(())
 }
 
-fn merge(writer: &mut IndexWriter, catalog: &CatalogView<'_>) -> crate::Result<()> {
+pub(crate) fn merge(writer: &mut IndexWriter, catalog: &CatalogView<'_>) -> crate::Result<()> {
     let budget = Budget::unbounded();
     if let Some(plan) = writer.prepare_merge(catalog, &budget, true)? {
         writer.merge_selected(catalog, &budget, plan)?;
