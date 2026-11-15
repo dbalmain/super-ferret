@@ -107,3 +107,15 @@ fn offsets_and_checksums_corruption_is_rejected_on_open() {
         assert!(PairFile::open(damaged).is_err());
     }
 }
+
+#[test]
+fn an_out_of_universe_range_is_refused_before_allocating() {
+    let path = std::env::temp_dir().join(format!("ferret-pair-universe-{}", std::process::id()));
+    let file = crate::regular::replace(&path).unwrap();
+    assert!(matches!(
+        write(&file, (0, u32::MAX), |_| Ok(None), &|_| Ok(())),
+        Err(ReadError::Layout)
+    ));
+    assert_eq!(file.metadata().unwrap().len(), 0);
+    fs::remove_file(path).unwrap();
+}

@@ -944,23 +944,24 @@ fn pair_merge_purges_both_files_and_old_pins_remain_readable() {
 }
 
 #[test]
-fn legacy_v2_and_changed_trigram_version_rebuild_both_structures() {
-    for legacy in [true, false] {
-        let dir = Dir::new(if legacy { "pair-v2" } else { "pair-version" });
+fn legacy_manifests_and_changed_trigram_version_rebuild_all_structures() {
+    for version in [2u32, 3, 4] {
+        let dir = Dir::new(&format!("pair-version-{version}"));
         let corpus = Corpus::new(904, 40);
         let catalog = Catalog::new(40, &[]);
         let writer = four_segments(&dir, &corpus);
         let mut manifest = writer.view().manifest().clone();
         drop(writer);
-        if legacy {
-            // A genuine v2 layout: 80-byte head and 64-byte term entries,
-            // without the v3 extractor field or per-entry trigram facts.
+        if version < 4 {
+            // Genuine prior layouts: v2 has an 80-byte head and 64-byte
+            // entries; v3 adds the extractor field and trigram facts.
+            let (head, entry_bytes) = if version == 2 { (80, 64) } else { (88, 104) };
             let current = manifest.encode();
             let end = 88 + manifest.segments.len() * 128;
-            let mut bytes = current[..80].to_vec();
-            bytes[8..12].copy_from_slice(&2u32.to_le_bytes());
-            for entry in current[88..end].chunks_exact(104) {
-                bytes.extend_from_slice(&entry[..64]);
+            let mut bytes = current[..head].to_vec();
+            bytes[8..12].copy_from_slice(&version.to_le_bytes());
+            for entry in current[88..end].chunks_exact(128) {
+                bytes.extend_from_slice(&entry[..entry_bytes]);
             }
             bytes.extend_from_slice(&current[end..current.len() - 16]);
             let digest = blake3::hash(&bytes);

@@ -228,6 +228,7 @@ struct Recovery {
     terms: Inverter,
     pairs: Vec<WrittenPair>,
     filters: Vec<(u32, Option<PairFilter>)>,
+    filter_bytes: usize,
     start: usize,
     next_number: u64,
 }
@@ -239,6 +240,7 @@ impl Recovery {
             terms: Inverter::new(buffer),
             pairs: Vec::new(),
             filters: Vec::new(),
+            filter_bytes: 0,
             start: 0,
             next_number,
         }
@@ -256,13 +258,7 @@ impl Recovery {
             && (PairBuffer::full(
                 &self.terms,
                 &writer.trigrams,
-                self.filters
-                    .iter()
-                    .map(|(_, p)| {
-                        p.as_ref().map_or(0, PairFilter::len)
-                            + size_of::<(u32, Option<PairFilter>)>()
-                    })
-                    .sum(),
+                self.filter_bytes,
                 budget.buffer,
             ) || !PairBuffer::fits(writer.trigrams.len(), distinct))
         {
@@ -278,10 +274,11 @@ impl Recovery {
             return Err(error.into());
         }
         writer.trigrams.add(doc, bytes)?;
-        self.filters.push((
-            doc,
-            PairFilter::extract(bytes, &mut ferret_text::Scratch::default(), &mut Vec::new()),
-        ));
+        let filter =
+            PairFilter::extract(bytes, &mut ferret_text::Scratch::default(), &mut Vec::new());
+        self.filter_bytes +=
+            filter.as_ref().map_or(0, PairFilter::len) + size_of::<(u32, Option<PairFilter>)>();
+        self.filters.push((doc, filter));
         self.docs.push(doc);
         Ok(())
     }
@@ -301,6 +298,7 @@ impl Recovery {
             budget.pace,
             (terms, trigrams, std::mem::take(&mut self.filters)),
         )?);
+        self.filter_bytes = 0;
         self.next_number += 1;
         self.start = self.docs.len();
         Ok(())

@@ -69,8 +69,12 @@ impl View {
         let entries = self.merge_selection(live)?;
         let bytes = entries.iter().map(SegmentEntry::total_bytes).sum::<u64>();
         let docs = entries.iter().map(|s| u64::from(s.docs)).sum::<u64>();
+        // Dense offsets include absent entries in the output range. Sparse
+        // liveness must not hide their temporary and resident metadata cost.
+        let range = u64::from(entries.last()?.last) - u64::from(entries.first()?.first) + 1;
         Some((
             docs.saturating_mul(2 * 3 * 8)
+                .saturating_add(range.saturating_mul(16))
                 .saturating_add(64 << 20)
                 .saturating_add(bytes / 8),
             bytes.saturating_mul(3).saturating_add(16 << 20),

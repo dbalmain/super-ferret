@@ -55,7 +55,8 @@ use files::{available_threads, open_pairs, remove_unnamed, write_output};
 use paced::input_trace;
 pub use view::View;
 
-/// Follow flush charge for terms plus 16 bytes per buffered trigram pair.
+/// Follow flush charge for terms, pair filters and their document slots,
+/// plus 16 bytes per buffered trigram pair.
 /// The fixed trigram allocation is separate from this charge (D70).
 pub const BUFFER: usize = 64 << 20;
 

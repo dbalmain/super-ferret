@@ -21,7 +21,7 @@ pub(crate) const MAX_PAIRS: usize = 1 << 18;
 
 /// A resident directory and checksums over immutable, positional filter reads.
 #[derive(Debug)]
-pub struct PairFile<R> {
+pub(crate) struct PairFile<R> {
     source: R,
     first: u32,
     last: u32,
@@ -44,7 +44,8 @@ impl<R: ReadAt> PairFile<R> {
         let offsets = read_whole(&source, &table, Section::Index)?;
         let sums = read_whole(&source, &table, Section::Sums)?;
         let n = u64::from(head.info.last) - u64::from(head.info.first) + 1;
-        let universe = u32::try_from(table[0].1 + n + 1).map_err(|_| ReadError::Layout)?;
+        let universe = u32::try_from(table[0].1.checked_add(n + 1).ok_or(ReadError::Layout)?)
+            .map_err(|_| ReadError::Layout)?;
         if table[1].1 != 0
             || offsets.len() <= (n as usize).div_ceil(8)
             || sums.len() as u64 != table[0].1.div_ceil(CHUNK as u64) * 16
@@ -160,6 +161,7 @@ pub(crate) fn write(
     pace: &dyn Fn(usize) -> io::Result<()>,
 ) -> Result<Sizes, ReadError> {
     let n = (last - first) as usize + 1;
+    u32::try_from(n + 1).map_err(|_| ReadError::Layout)?;
     let mut offsets = Vec::with_capacity(n + 1);
     let mut present = vec![0u8; n.div_ceil(8)];
     let mut sums = Vec::new();

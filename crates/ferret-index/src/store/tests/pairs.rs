@@ -16,6 +16,21 @@ const PUBLICATION: [Point; 10] = [
     Point::ManifestDirectorySynced,
 ];
 
+/// An unrelated I/O failure must not count as exercising a crash point.
+fn crashed_at<T>(result: Result<T, Error>, point: Point) {
+    let error = result.err().unwrap();
+    let Error::Io(error) = error else {
+        panic!("{point:?}: {error}");
+    };
+    assert_eq!(
+        error
+            .get_ref()
+            .and_then(|e| e.downcast_ref::<InjectedStop>())
+            .map(|stop| stop.0),
+        Some(point)
+    );
+}
+
 fn expected(bytes: &[u8]) -> PairFilter {
     PairFilter::extract(bytes, &mut ferret_text::Scratch::default(), &mut Vec::new()).unwrap()
 }
@@ -74,9 +89,9 @@ fn changed_content_between_follows_never_reuses_old_pair_filter() {
         follow_all(&mut writer, &old, &corpus, &Budget::unbounded()).unwrap();
         let pin = writer.view();
         stop_at(point);
-        assert!(
-            follow_all(&mut writer, &current, &corpus, &Budget::unbounded()).is_err(),
-            "{point:?}"
+        crashed_at(
+            follow_all(&mut writer, &current, &corpus, &Budget::unbounded()),
+            point,
         );
         drop(writer);
         let mut writer = IndexWriter::open(&dir.0, &current.view()).unwrap();
@@ -134,11 +149,9 @@ fn merge_crash_points_keep_correct_filters_or_absence() {
         let mut writer = four_segments(&dir, &corpus);
         let catalog = Catalog::new(40, &[3, 9, 19, 31]);
         stop_at(point);
-        assert!(
-            writer
-                .merge_all(&catalog.view(), &Budget::unbounded())
-                .is_err(),
-            "{point:?}"
+        crashed_at(
+            writer.merge_all(&catalog.view(), &Budget::unbounded()),
+            point,
         );
         drop(writer);
         let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
@@ -152,54 +165,75 @@ fn merge_crash_points_keep_correct_filters_or_absence() {
     }
 }
 
-/// An owning segment is rewritten by recovery; its recovered entry must
-/// replace absence while its retained dead/dormant entries keep their bytes.
+/// Both temporary-batch and final-replacement crashes must reach their exact
+/// injected point. An owning segment is rewritten by recovery; its recovered
+/// entry must replace absence while its retained dead/dormant entries keep
+/// their bytes.
 #[test]
 fn retry_rewrites_owner_with_recovered_and_retained_pair_filters() {
-    for point in PUBLICATION
-        .into_iter()
-        .chain([Point::Retired, Point::MergeMidway])
-    {
-        let dir = Dir::new(&format!("pairs-retry-{point:?}"));
-        let corpus = Corpus::new(71, 9);
-        let mut catalog = Catalog::new(9, &[]);
-        catalog.unreadable.extend([2, 5]);
-        let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
-        follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
-        let pin = writer.view();
-        let live = Catalog::new(9, &[0, 8]);
-        stop_at(point);
-        assert!(
+    for replacement in [false, true] {
+        for point in PUBLICATION
+            .into_iter()
+            .chain([Point::Retired, Point::MergeMidway])
+        {
+            let dir = Dir::new(&format!("pairs-retry-{replacement}-{point:?}"));
+            let corpus = Corpus::new(71, 9);
+            let mut catalog = Catalog::new(9, &[]);
+            catalog.unreadable.extend([2, 5]);
+            let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+            follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
+            let pin = writer.view();
+            let live = Catalog::new(9, &[0, 8]);
+            let armed = AtomicBool::new(false);
+            let stop = STOP.with_borrow(Arc::clone);
+            let replacement_number = pin.manifest.next_number + 1;
+            let pace = |_| {
+                if replacement
+                    && dir.0.join(format!("tmp-{replacement_number}.seg")).exists()
+                    && !armed.swap(true, Ordering::SeqCst)
+                {
+                    *stop.lock().unwrap() = Some(point);
+                }
+                Ok(())
+            };
+            let budget = Budget {
+                pace: &pace,
+                ..Budget::unbounded()
+            };
+            if !replacement {
+                stop_at(point);
+            }
+            crashed_at(
+                writer.retry_unreadable(&live.view(), &budget, &mut |doc, bytes| {
+                    bytes.extend_from_slice(&corpus.text(doc));
+                    Ok(())
+                }),
+                point,
+            );
+            assert!(!replacement || armed.load(Ordering::SeqCst));
+            drop(writer);
+            let mut writer = IndexWriter::open(&dir.0, &live.view()).unwrap();
+            correct_or_absent(&writer.view(), &corpus);
+            for doc in [2, 5] {
+                if writer.view().manifest.unreadable.contains(&doc) {
+                    assert!(writer.view().pair_filter(doc).unwrap().is_none());
+                } else {
+                    required(&writer.view(), &corpus, [doc]);
+                }
+                assert!(pin.pair_filter(doc).unwrap().is_none());
+            }
             writer
                 .retry_unreadable(&live.view(), &Budget::unbounded(), &mut |doc, bytes| {
                     bytes.extend_from_slice(&corpus.text(doc));
                     Ok(())
                 })
-                .is_err(),
-            "{point:?}"
-        );
-        drop(writer);
-        let mut writer = IndexWriter::open(&dir.0, &live.view()).unwrap();
-        correct_or_absent(&writer.view(), &corpus);
-        for doc in [2, 5] {
-            if writer.view().manifest.unreadable.contains(&doc) {
-                assert!(writer.view().pair_filter(doc).unwrap().is_none());
-            } else {
-                required(&writer.view(), &corpus, [doc]);
-            }
-            assert!(pin.pair_filter(doc).unwrap().is_none());
+                .unwrap();
+            required(&writer.view(), &corpus, 0..9);
+            // Dormant revival is read-free: the dead ids retained by restore
+            // can become live again with their unchanged content identity.
+            required(&writer.view(), &corpus, [0, 8]);
+            assert_eq!(dir.files(), named(&writer.view()));
         }
-        writer
-            .retry_unreadable(&live.view(), &Budget::unbounded(), &mut |doc, bytes| {
-                bytes.extend_from_slice(&corpus.text(doc));
-                Ok(())
-            })
-            .unwrap();
-        required(&writer.view(), &corpus, 0..9);
-        // Dormant revival is read-free: the dead ids retained by restore
-        // can become live again with their unchanged content identity.
-        required(&writer.view(), &corpus, [0, 8]);
-        assert_eq!(dir.files(), named(&writer.view()));
     }
 }
 
@@ -302,7 +336,7 @@ fn failed_pair_write_is_retried_without_reusing_an_old_filter() {
 
 #[test]
 fn missing_and_other_version_pair_files_are_absent_but_swapped_files_are_refused() {
-    for mode in 0..3 {
+    for mode in 0..4 {
         let dir = Dir::new(&format!("pairs-version-{mode}"));
         let corpus = Corpus::new(54, 40);
         let catalog = Catalog::new(40, &[]);
@@ -319,11 +353,29 @@ fn missing_and_other_version_pair_files_are_absent_but_swapped_files_are_refused
                 bytes[crate::segment::HEAD - 16..crate::segment::HEAD].copy_from_slice(&sum);
                 fs::write(&path, bytes).unwrap();
             }
-            _ => {
+            2 => {
                 fs::copy(dir.0.join(entries[1].pair_file_name()), &path).unwrap();
             }
+            _ => {
+                let other = Dir::new("pairs-same-range-swap");
+                let shifted = Corpus {
+                    words: corpus
+                        .words
+                        .iter()
+                        .map(|words| words.iter().map(|w| (w + 1) % WORDS.len()).collect())
+                        .collect(),
+                };
+                let other_writer = four_segments(&other, &shifted);
+                let other_entry = other_writer.view().manifest.segments[0];
+                let other_path = other.0.join(other_entry.pair_file_name());
+                assert_eq!(
+                    fs::metadata(&other_path).unwrap().len(),
+                    fs::metadata(&path).unwrap().len()
+                );
+                fs::copy(other_path, &path).unwrap();
+            }
         }
-        if mode == 2 {
+        if mode >= 2 {
             assert!(View::open(&dir.0, &catalog.view()).is_err());
         } else {
             let view = View::open(&dir.0, &catalog.view()).unwrap().unwrap();
@@ -400,5 +452,29 @@ fn over_bound_filter_is_absent_and_merge_carries_neighbor_filters() {
             writer.view().pair_filter(doc).unwrap(),
             Some(expected(b"amber basalt"))
         );
+    }
+}
+
+#[test]
+fn retry_with_missing_owner_filter_recovers_new_entry_and_keeps_others_absent() {
+    let dir = Dir::new("pairs-retry-missing");
+    let corpus = Corpus::new(102, 3);
+    let mut catalog = Catalog::new(3, &[]);
+    catalog.unreadable.insert(1);
+    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
+    let entry = writer.view().manifest.segments[0];
+    drop(writer);
+    fs::remove_file(dir.0.join(entry.pair_file_name())).unwrap();
+    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    writer
+        .retry_unreadable(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
+            bytes.extend_from_slice(&corpus.text(doc));
+            Ok(())
+        })
+        .unwrap();
+    required(&writer.view(), &corpus, [1]);
+    for doc in [0, 2] {
+        assert_eq!(writer.view().pair_filter(doc).unwrap(), None);
     }
 }

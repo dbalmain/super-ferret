@@ -260,7 +260,8 @@ filter absent                 ⇒ keep
 arms. `TextAtom::cursor` calls it today without a pair probe; M3 must attach
 its probe there. The whole-token alternative remains outside the filter.
 `PairFilter::allows` implements absent-filter admission. The tests exercise
-this planner composition and the real filter; storage histories are tested in M2; filtered-query histories remain M3.
+this planner composition and the real filter; storage histories are tested
+in M2; filtered-query histories remain M3.
 
 The generator's named cases are `long_left`, `long_right`, `unicode_cap`,
 `sigma_text`, `sigma_case`, `dotted_kelvin`, `kelvin_cross`, `sigma_cross`,

@@ -2,7 +2,7 @@
 //! postings. Callers distinguish absent from empty; planner wiring is M3.
 
 pub(crate) mod storage;
-pub use storage::PairFile;
+pub(crate) use storage::PairFile;
 
 /// Six probes and exactly one byte per distinct pair key (D66).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +15,10 @@ impl PairFilter {
     pub fn new(keys: &mut Vec<u64>) -> Self {
         keys.sort_unstable();
         keys.dedup();
+        Self::distinct(keys)
+    }
+
+    fn distinct(keys: &[u64]) -> Self {
         let mut filter = Self {
             bytes: vec![0; keys.len()],
         };
@@ -37,7 +41,7 @@ impl PairFilter {
         ferret_text::pair_keys(bytes, scratch, |key| keys.push(key));
         keys.sort_unstable();
         keys.dedup();
-        (keys.len() <= storage::MAX_PAIRS).then(|| Self::new(keys))
+        (keys.len() <= storage::MAX_PAIRS).then(|| Self::distinct(keys))
     }
 
     /// Bytes at eight bits per distinct key, excluding any storage overhead.
