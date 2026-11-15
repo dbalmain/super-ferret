@@ -4,6 +4,7 @@
 mod content;
 mod grammar;
 mod overlay;
+mod pair_filter;
 mod pattern;
 mod run;
 mod verify;

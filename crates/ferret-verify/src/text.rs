@@ -267,8 +267,8 @@ impl Text {
         self.whole.as_ref().map(|u| u.token.as_slice())
     }
 
-    /// The units, lowercased, in order. A document holding the atom emits
-    /// every one of them.
+    /// The units, lowercased, in order. The adjacent-unit arm requires them
+    /// contiguously; a single-run whole-token match need not emit them.
     pub fn units(&self) -> impl ExactSizeIterator<Item = &[u8]> {
         self.units.iter().map(|u| u.token.as_slice())
     }

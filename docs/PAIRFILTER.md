@@ -196,6 +196,20 @@ Blob-heavy documents may add many distinct pairs.
   absent, which is sound by Rule 3. Choose the bound from M0's distribution, not
   in advance.
 
+### M0 census (2026-11-15)
+
+Against a copy of the live state (36,208,099 bytes, much smaller than D66's
+392 MB index), 13,598 documents held 239,462,675 bytes. None were unreadable
+or changed since the catalog snapshot. Bloom 8 needs 11,849,344 bytes,
+37.04% of the 31,991,836-byte content index: below the 60% comparison.
+Build cost, including tokenization, key sorting/dedup and Bloom construction,
+excluding document I/O: 9.95 ns/byte. Distinct pairs per document:
+p50 305, p90 1,608, p99 9,319, maximum 129,953.
+
+The shared `verify-100k` generator produced 100,000 documents and 2,679,000
+bytes: 500,000 filter bytes, five distinct pairs per document, 12.38 ns/byte.
+These are census measurements, not phrase-query latency measurements.
+
 ## Tests
 
 The property is the test. In `ferret-verify` or `ferret-query`, with a generator
