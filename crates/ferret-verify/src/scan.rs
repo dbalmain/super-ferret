@@ -218,7 +218,7 @@ fn swar(finder: &Finder, hay: &[u8], from: usize) -> Option<usize> {
 }
 
 #[cfg(target_arch = "x86_64")]
-// D11: AVX2 intrinsics need `unsafe` for their unaligned loads and for
+// AVX2 intrinsics need `unsafe` for their unaligned loads and for
 // calling a `target_feature` function. Every load is inside the haystack by
 // the loop bound in `scan`, and `scan` runs only after runtime detection.
 // Justified by the bench row in the toolchain ledger.

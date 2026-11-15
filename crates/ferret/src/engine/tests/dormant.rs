@@ -1,4 +1,4 @@
-//! D60 interleavings drive the host gates, actual crawler and index writer.
+//! Revival interleavings drive the host gates, actual crawler and index writer.
 use super::*;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::Duration;
@@ -701,7 +701,7 @@ fn failed_reattach_or_reset_disables_the_old_writer_before_any_revival() {
     }
 }
 
-/// D60 round 1: unrelated catalog writes must not turn covered queries into
+/// Unrelated catalog writes must not turn covered queries into
 /// scans or default-bound refusals, even while a large catalog opens.
 #[test]
 fn benign_writes_during_query_open_preserve_default_bound_execution() {
@@ -784,7 +784,7 @@ fn index_first_open_rejects_a_replaced_catalog_incarnation() {
     }
 }
 
-/// D137 must retain D60's revoke-before-pin protocol for every run in a wave.
+/// Every run in a wave must revoke revival permissions before pinning liveness.
 /// Refresh can revive outside a wave, but a returning hash in any selected run
 /// gets a fresh, uncovered id while the wave is streaming.
 #[test]

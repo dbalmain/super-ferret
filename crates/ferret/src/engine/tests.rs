@@ -771,7 +771,7 @@ fn refresh_and_direct_verification_proceed_beside_a_held_merge() {
         held.recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
         let refresh = scope.spawn(|| {
-            // D142 round 2: even an empty backstop retry must not wait
+            // Even an empty backstop retry must not wait
             // behind this real streaming merge before refreshing the catalog.
             let limiter = Arc::new(ferret_catalog::bulk::Limiter::new(
                 0,
@@ -1076,7 +1076,7 @@ fn grep_candidates_outside_the_probe_decode_every_candidate() {
 
 mod dormant;
 
-// D142 round 2: empty retries take neither mutex; nonempty background retries
+// Empty retries take neither mutex; nonempty background retries
 // skip occupied content and release writer for the next refresh/command.
 #[test]
 fn backstop_retry_never_waits_for_content_and_empty_sets_skip_writer() {

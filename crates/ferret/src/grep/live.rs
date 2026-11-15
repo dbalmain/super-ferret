@@ -389,7 +389,7 @@ fn load_kind(
         }
         // Rg silently does without an ignore input it cannot read (an
         // unreadable `.ignore`, `.git` or exclude, a gitfile naming no
-        // gitdir) and applies what did load; D13's --live keeps it fatal.
+        // gitdir) and applies what did load; ferret live mode keeps it fatal.
         ferret_crawl::Event::Io {
             path: relative,
             error,

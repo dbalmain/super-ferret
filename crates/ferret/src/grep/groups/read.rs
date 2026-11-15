@@ -79,7 +79,7 @@ fn read_content(
         return each(input, size);
     }
     // Rg recursion probes its first scan window even in quiet/name modes.
-    // D13 --live retains the indexing sniffer instead.
+    // Ferret live mode retains the indexing sniffer instead.
     let rg = rg || plan.traversal.unrestricted;
     let probe = if rg { CHUNK } else { ferret_policy::SNIFF_LEN };
     // A buffer reused across files, taken rather than borrowed so the

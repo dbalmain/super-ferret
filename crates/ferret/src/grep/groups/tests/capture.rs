@@ -1,4 +1,4 @@
-//! D109 regressions through the real scheduler, renderer and publisher.
+//! Capture regressions through the real scheduler, renderer and publisher.
 
 use std::sync::Condvar;
 use std::sync::mpsc::Receiver;

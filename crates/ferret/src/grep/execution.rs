@@ -46,8 +46,8 @@ impl<'a> Execution<'a> {
             .iter()
             .any(|input| matches!(input, Input::Directory(_)));
         let prepared = self.prepare(&inputs)?;
-        // D99 asks whether the walk selected any file; pruning can skip
-        // the only ones. Kept to ask again without it.
+        // The output mode asks whether the walk selected any file; pruning can
+        // skip the only ones. Kept to ask again without it.
         let operands: Option<Vec<PathBuf>> = (prepared.holders.is_some() && plan.paths.is_empty())
             .then(|| {
                 inputs

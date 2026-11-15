@@ -34,7 +34,7 @@ pub(super) struct Visibility<'a> {
     pub revealed: Option<&'a ferret_catalog::Catalog>,
     pub cwd: &'a Path,
     pub max_depth: Option<usize>,
-    /// Content search: D13's size and binary rules apply to files.
+    /// Content search applies the size and binary rules to files.
     pub content: bool,
 }
 
