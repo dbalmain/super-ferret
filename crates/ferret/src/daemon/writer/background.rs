@@ -36,8 +36,13 @@ impl<'h> Background<'h> {
         watch: &'h Option<Arc<Watch>>,
         context: crate::cli::Context,
     ) -> Self {
-        let hourly = duration("FERRET_BACKSTOP_MS", 60 * 60 * 1000).max(Duration::from_millis(1));
-        let polling = duration("FERRET_POLL_MS", 5 * 60 * 1000).max(Duration::from_millis(1));
+        let hourly = duration(
+            crate::environment::get().backstop_ms.clone(),
+            60 * 60 * 1000,
+        )
+        .max(Duration::from_millis(1));
+        let polling = duration(crate::environment::get().poll_ms.clone(), 5 * 60 * 1000)
+            .max(Duration::from_millis(1));
         let initial = watch.is_none();
         lock(&host.writer_status).fallback_backstop = initial;
         Self {
@@ -47,6 +52,7 @@ impl<'h> Background<'h> {
             watch,
             context,
             options: IndexOptions {
+                nice: crate::environment::get().nice(),
                 watch: watch.clone(),
                 bulk: Some(scheduler.clone()),
                 ..IndexOptions::default()
@@ -168,7 +174,12 @@ impl<'h> Background<'h> {
         let polled = std::mem::take(&mut self.poll_issued);
         let _operation = Operation::start(self.host, "refresh");
         #[cfg(debug_assertions)]
-        std::thread::sleep(duration("FERRET_WATCH_TEST_REFRESH_DELAY_MS", 0));
+        std::thread::sleep(duration(
+            crate::environment::get()
+                .watch_test_refresh_delay_ms
+                .clone(),
+            0,
+        ));
         global_inputs(self.watch.as_ref(), self.engine, &self.context);
         let (result, reason) = self.run_refresh(burst.as_ref());
         let elapsed = started.elapsed();

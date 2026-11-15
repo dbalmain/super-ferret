@@ -328,6 +328,7 @@ fn run(context: &Context, command: &str, change: RootChange<'_>, refresh: Refres
         return exit;
     }
     let options = IndexOptions {
+        nice: crate::environment::get().nice(),
         global: Some(global),
         ..IndexOptions::default()
     };

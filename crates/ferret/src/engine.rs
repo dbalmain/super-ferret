@@ -909,7 +909,11 @@ impl Threads {
     fn get(&self) -> usize {
         *self.count.get_or_init(|| {
             static WARNED: AtomicBool = AtomicBool::new(false);
-            let env = env_threads(std::env::var("FERRET_SEARCH_THREADS").ok().as_deref());
+            let env = env_threads(
+                crate::environment::text(crate::environment::get().search_threads.clone())
+                    .ok()
+                    .as_deref(),
+            );
             let stored = match env {
                 Some(_) => None,
                 None => match crate::settings::Settings::read(&self.index) {

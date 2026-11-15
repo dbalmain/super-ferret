@@ -50,7 +50,9 @@ impl Endpoint {
         Self::open_mode(index, false)
     }
     fn open_mode(index: &Path, create: bool) -> io::Result<Self> {
-        let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        let runtime = crate::environment::get()
+            .xdg_runtime_dir
+            .clone()
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .ok_or_else(denied)?;

@@ -79,7 +79,11 @@ const STALE_AFTER: Duration = Duration::from_secs(60);
 /// mtime is the publication time. `FERRET_STALE_NOTICE=0` silences it. Always
 /// returns `None`: the caller answers in-process either way.
 fn stale_notice(index: &Path, now: SystemTime) -> Option<Exit> {
-    if std::env::var_os("FERRET_STALE_NOTICE").is_some_and(|value| value == "0") {
+    if crate::environment::get()
+        .stale_notice
+        .clone()
+        .is_some_and(|value| value == "0")
+    {
         return None;
     }
     let published = fs::metadata(index.join("current")).ok()?.modified().ok()?;
@@ -175,7 +179,9 @@ pub(crate) fn daemon_stats_text(context: &Context) -> Exit {
 }
 
 fn spawn(endpoint: &Endpoint, index: &Path) -> io::Result<()> {
-    let binary = std::env::var_os("FERRET_DAEMON_BIN")
+    let binary = crate::environment::get()
+        .daemon_bin
+        .clone()
         .map(PathBuf::from)
         .unwrap_or(std::env::current_exe()?.with_file_name("ferretd"));
     let log = endpoint.private_file("log")?;
@@ -202,7 +208,7 @@ fn spawn(endpoint: &Endpoint, index: &Path) -> io::Result<()> {
 /// does not spawn. A spawn error is ignored so a finished index still
 /// reports its own outcome.
 pub(crate) fn spawn_resident(index: &Path) {
-    if std::env::var_os("FERRET_NO_DAEMON").is_some() {
+    if crate::environment::get().no_daemon.clone().is_some() {
         return;
     }
     let Ok(index) = fs::canonicalize(index) else {
@@ -397,7 +403,7 @@ fn query(
 ) -> Option<Exit> {
     let started = Instant::now();
     let grep_tty = options.grep.as_ref().is_some_and(|grep| grep.tty);
-    if std::env::var_os("FERRET_NO_DAEMON").is_some() {
+    if crate::environment::get().no_daemon.clone().is_some() {
         return None;
     }
     let index = fs::canonicalize(index).ok()?;

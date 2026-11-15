@@ -36,6 +36,7 @@ pub(crate) struct Hasher<'a> {
     /// Background workers lower themselves. An unpaced explicit command leaves
     /// this false so the worker keeps the nice of the thread that spawned it.
     pub(super) lower_priority: bool,
+    pub(super) nice: i32,
 }
 
 /// What a worker leaves behind.
@@ -83,6 +84,7 @@ impl<'a> Hasher<'a> {
             watch: None,
             priority_error: None,
             lower_priority: true,
+            nice: 19,
         }
     }
 
@@ -376,7 +378,7 @@ impl EventVisitor for Hasher<'_> {
     }
     fn worker_started(&mut self) {
         if self.lower_priority {
-            self.priority_error = crate::lower_index_priority().err();
+            self.priority_error = crate::lower_index_priority(self.nice).err();
         }
         #[cfg(debug_assertions)]
         if !self.lower_priority {

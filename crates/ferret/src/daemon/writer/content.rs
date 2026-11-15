@@ -143,7 +143,7 @@ fn start_merge(
             .name("ferret-merge".into())
             .spawn(move || {
                 let _operation = operation;
-                ferret_crawl::lower_index_priority()?;
+                ferret_crawl::lower_index_priority(crate::environment::get().nice())?;
                 merge(&host, &engine, &pin, &scheduler, &|| {
                     cancelled.load(Ordering::Acquire)
                 })
@@ -212,7 +212,11 @@ fn merge(
 /// Commands, battery, drain and teardown release it through the real predicate.
 #[cfg(debug_assertions)]
 fn content_checkpoint(host: &Host, phase: &str, checks: u64, interrupted: &dyn Fn() -> bool) {
-    let Some(gate) = std::env::var_os("FERRET_CONTENT_TEST_GATE").map(PathBuf::from) else {
+    let Some(gate) = crate::environment::get()
+        .content_test_gate
+        .clone()
+        .map(PathBuf::from)
+    else {
         return;
     };
     let held = gate.join(phase);

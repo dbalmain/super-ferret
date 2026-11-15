@@ -66,7 +66,8 @@ fn connect_owner(
         .ok()
         .flatten()
         .map(|generation| crate::find_json::hex(&generation.incarnation));
-    let until = Instant::now() + duration("FERRET_DAEMON_STARTUP_MS", 10_000);
+    let until =
+        Instant::now() + duration(crate::environment::get().daemon_startup_ms.clone(), 10_000);
     let handshake = Handshake {
         endpoint,
         context: endpoint::context()?,

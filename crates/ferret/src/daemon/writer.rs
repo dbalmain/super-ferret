@@ -248,11 +248,18 @@ fn load(
 ) -> io::Result<(Arc<Engine>, Option<Arc<Watch>>)> {
     let loading = Operation::start(host, "loading");
     #[cfg(debug_assertions)]
-    std::thread::sleep(duration("FERRET_DAEMON_LOAD_DELAY_MS", 0));
+    std::thread::sleep(duration(
+        crate::environment::get().daemon_load_delay_ms.clone(),
+        0,
+    ));
     // First-use tests must observe loading before releasing it, regardless
     // of how long their local query takes to run under CPU contention.
     #[cfg(debug_assertions)]
-    if let Some(gate) = std::env::var_os("FERRET_DAEMON_TEST_LOAD_GATE").map(PathBuf::from) {
+    if let Some(gate) = crate::environment::get()
+        .daemon_test_load_gate
+        .clone()
+        .map(PathBuf::from)
+    {
         while gate.exists() && !host.stop.load(Ordering::Acquire) && !lock(&host.lifecycle).draining
         {
             std::thread::sleep(Duration::from_millis(10));
@@ -297,7 +304,7 @@ fn serve(
     // lowers itself to nice 19 for background refresh and follow, and blocks
     // here until the command finishes, which keeps a watch refresh queued.
     let lane = CommandLane::spawn(host, &engine, &scheduler, &watch)?;
-    ferret_crawl::lower_index_priority()?;
+    ferret_crawl::lower_index_priority(crate::environment::get().nice())?;
     let mut background = Background::new(host, &engine, &scheduler, &watch, context);
     loop {
         if host.stop.load(Ordering::Acquire) {
@@ -336,7 +343,10 @@ fn serve(
     // until it returns. A test can hold that window open (D110).
     #[cfg(debug_assertions)]
     if host.stop.load(Ordering::Acquire) {
-        let delay = duration("FERRET_DAEMON_TEST_STOP_DELAY_MS", 0);
+        let delay = duration(
+            crate::environment::get().daemon_test_stop_delay_ms.clone(),
+            0,
+        );
         if !delay.is_zero() {
             std::thread::sleep(delay);
         }
@@ -348,13 +358,14 @@ fn serve(
 fn open_watch() -> Option<Arc<Watch>> {
     Limits::read().ok().and_then(|limits| {
         let mut config = Config::from_limits(&limits);
-        if let Ok(cap) = std::env::var("FERRET_WATCH_CAP")
+        if let Ok(cap) = crate::environment::text(crate::environment::get().watch_cap.clone())
             && let Ok(cap) = cap.parse()
         {
             config.watch_cap = cap;
         }
         #[cfg(debug_assertions)]
-        if let Ok(cap) = std::env::var("FERRET_WATCH_TEST_SCOPES")
+        if let Ok(cap) =
+            crate::environment::text(crate::environment::get().watch_test_scopes.clone())
             && let Ok(cap) = cap.parse()
         {
             config.scopes = cap;

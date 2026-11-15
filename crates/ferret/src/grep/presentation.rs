@@ -15,8 +15,11 @@ pub(super) fn resolve(presentation: &mut Presentation) -> bool {
     presentation.heading = Some(presentation.heading.unwrap_or(tty));
     if presentation.color == Color::Auto {
         presentation.color = if tty
-            && std::env::var_os("NO_COLOR").is_none()
-            && std::env::var_os("TERM").is_none_or(|term| term != "dumb")
+            && crate::environment::get().no_color.clone().is_none()
+            && crate::environment::get()
+                .term
+                .clone()
+                .is_none_or(|term| term != "dumb")
         {
             Color::Always
         } else {

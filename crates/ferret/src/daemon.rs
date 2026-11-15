@@ -105,9 +105,9 @@ pub fn main() -> ExitCode {
         }
     }
 }
-fn duration(name: &str, default: u64) -> Duration {
+fn duration(value: Option<OsString>, default: u64) -> Duration {
     Duration::from_millis(
-        std::env::var(name)
+        crate::environment::text(value)
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(default),
@@ -144,7 +144,7 @@ fn take_test_accept_error() -> Option<io::Error> {
     // holds an errno name, then removes it. Release builds have no hook.
     #[cfg(debug_assertions)]
     {
-        let path = std::env::var_os("FERRET_DAEMON_TEST_ACCEPT_ERROR")?;
+        let path = crate::environment::get().daemon_test_accept_error.clone()?;
         let text = fs::read_to_string(&path).ok()?;
         let code = test_accept_errno(text.trim())?;
         let _ = fs::remove_file(&path);
@@ -256,7 +256,7 @@ fn arguments(args: impl Iterator<Item = OsString>) -> io::Result<(Option<PathBuf
         crate::xdg::Dirs::from_env().ok().map(|dirs| dirs.data)
     });
     // Zero: stay up and keep the index fresh between bursts of use (D116).
-    let mut idle = duration("FERRET_DAEMON_IDLE_MS", 0);
+    let mut idle = duration(crate::environment::get().daemon_idle_ms.clone(), 0);
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -280,7 +280,8 @@ fn arguments(args: impl Iterator<Item = OsString>) -> io::Result<(Option<PathBuf
 /// Takes the endpoint's lifetime lock, or finds the host that holds it.
 /// `false` when another host already answers on the socket.
 fn win_singleton(endpoint: &Endpoint, endpoint_lock: &fs::File) -> io::Result<bool> {
-    let until = Instant::now() + duration("FERRET_DAEMON_STARTUP_MS", 10_000);
+    let until =
+        Instant::now() + duration(crate::environment::get().daemon_startup_ms.clone(), 10_000);
     loop {
         match endpoint_lock.try_lock() {
             Ok(()) => break,
@@ -425,21 +426,25 @@ fn cancel(host: &Host, cancelled: &AtomicBool) {
 }
 fn test_build() -> String {
     #[cfg(debug_assertions)]
-    if let Ok(build) = std::env::var("FERRET_DAEMON_TEST_BUILD") {
+    if let Ok(build) = crate::environment::text(crate::environment::get().daemon_test_build.clone())
+    {
         return build;
     }
     BUILD.to_owned()
 }
 fn advertised_context() -> io::Result<String> {
     #[cfg(debug_assertions)]
-    if let Ok(context) = std::env::var("FERRET_DAEMON_TEST_CONTEXT") {
+    if let Ok(context) =
+        crate::environment::text(crate::environment::get().daemon_test_context.clone())
+    {
         return Ok(context);
     }
     endpoint::context()
 }
 fn advertised_format() -> u64 {
     #[cfg(debug_assertions)]
-    if let Ok(format) = std::env::var("FERRET_DAEMON_TEST_FORMAT")
+    if let Ok(format) =
+        crate::environment::text(crate::environment::get().daemon_test_format.clone())
         && let Ok(format) = format.parse()
     {
         return format;
@@ -560,7 +565,11 @@ fn pin(host: &Host) -> io::Result<QuerySession> {
 /// through, so the test can drive a second request past the parked one.
 #[cfg(debug_assertions)]
 fn identity_checkpoint() {
-    let Some(gate) = std::env::var_os("FERRET_DAEMON_TEST_PIN_GATE").map(PathBuf::from) else {
+    let Some(gate) = crate::environment::get()
+        .daemon_test_pin_gate
+        .clone()
+        .map(PathBuf::from)
+    else {
         return;
     };
     let held = gate.join("held");

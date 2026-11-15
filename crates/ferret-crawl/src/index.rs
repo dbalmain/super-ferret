@@ -69,6 +69,8 @@ pub struct IndexOptions {
     pub config: Config,
     /// Walk workers per root; zero means one.
     pub workers: usize,
+    /// Background worker nice, 0–19; zero retains the inherited priority.
+    pub nice: i32,
     /// The sniffer's version. A change refreshes every root (D37).
     pub sniffer: u32,
     /// Optional daemon intake, armed before directory listing.
@@ -83,6 +85,7 @@ impl Default for IndexOptions {
             global: None,
             config: Config::default(),
             workers: crate::default_workers(),
+            nice: 19,
             sniffer: ferret_policy::SNIFFER_VERSION,
             watch: None,
             bulk: None,

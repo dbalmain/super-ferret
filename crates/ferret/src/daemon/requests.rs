@@ -100,7 +100,12 @@ fn read_requests(
     // Widens the window in which the handler can still answer a queued
     // line before the socket shuts down.
     #[cfg(debug_assertions)]
-    std::thread::sleep(duration("FERRET_DAEMON_TEST_READER_EXIT_DELAY_MS", 0));
+    std::thread::sleep(duration(
+        crate::environment::get()
+            .daemon_test_reader_exit_delay_ms
+            .clone(),
+        0,
+    ));
     // Wake a blocked writer on hangup/cancel; a partial frame is a broken
     // transport and cannot be followed by a fabricated successful end.
     let _ = reader.get_ref().shutdown(std::net::Shutdown::Both);
@@ -252,7 +257,7 @@ fn stats_report(host: &Host, request: &Request, session: &QuerySession) -> Optio
     // Lets a test hold the writer and know this request has reached the
     // budget read before it checks that other requests still run.
     #[cfg(debug_assertions)]
-    if let Some(reached) = std::env::var_os("FERRET_DAEMON_TEST_STATS_REACHED") {
+    if let Some(reached) = crate::environment::get().daemon_test_stats_reached.clone() {
         let _ = fs::write(reached, b"reached");
     }
     let usage = engine.log_budget()?;

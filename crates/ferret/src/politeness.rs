@@ -45,9 +45,13 @@ impl Default for Linux {
 impl Linux {
     pub fn from_env() -> Self {
         Self {
-            proc: std::env::var_os("FERRET_SIGNAL_PROC")
+            proc: crate::environment::get()
+                .signal_proc
+                .clone()
                 .map_or_else(|| "/proc".into(), PathBuf::from),
-            power: std::env::var_os("FERRET_SIGNAL_POWER")
+            power: crate::environment::get()
+                .signal_power
+                .clone()
                 .map_or_else(|| "/sys/class/power_supply".into(), PathBuf::from),
             probe: None,
         }
@@ -78,10 +82,7 @@ fn battery(path: &Path) -> Option<bool> {
 }
 fn session_idle() -> Idle {
     // DISPLAY absence alone cannot prove there is no interactive tty session.
-    if ["DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"]
-        .iter()
-        .any(|key| std::env::var_os(key).is_some())
-    {
+    if crate::environment::get().desktop_session {
         return Idle::Unknown;
     }
     let Ok(sessions) = fs::read_dir("/run/systemd/sessions") else {

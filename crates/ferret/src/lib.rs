@@ -43,6 +43,7 @@ mod config;
 mod config_file;
 pub mod daemon;
 pub mod engine;
+mod environment;
 pub mod find;
 mod find_json;
 pub mod grep;

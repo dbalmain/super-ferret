@@ -29,23 +29,29 @@ impl Default for Controller {
 impl Controller {
     pub fn from_env() -> Self {
         let mut config = Self::default();
-        let value = |name: &str, default| {
-            std::env::var(name)
+        let env = crate::environment::get();
+        let value = |name: Option<std::ffi::OsString>, default| {
+            crate::environment::text(name)
                 .ok()
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(default)
         };
         config.concurrency =
-            value("FERRET_INDEX_WORKERS", config.concurrency as u64).max(1) as usize;
-        config.full_memory = value("FERRET_FULL_MEMORY_BYTES", config.full_memory);
-        config.checkpoint_memory =
-            value("FERRET_CHECKPOINT_MEMORY_BYTES", config.checkpoint_memory);
-        config.disk = value("FERRET_CHECKPOINT_DISK_BYTES", config.disk);
-        config.memory_floor = value("FERRET_MEMORY_FLOOR_BYTES", config.memory_floor);
-        config.additional_memory =
-            value("FERRET_ADDITIONAL_MEMORY_BYTES", config.additional_memory);
-        config.rate = value("FERRET_BULK_BYTES_PER_SECOND", config.rate);
-        config.battery_pause = value("FERRET_BATTERY_PAUSE", u64::from(config.battery_pause)) != 0;
+            value(env.index_workers.clone(), config.concurrency as u64).max(1) as usize;
+        config.full_memory = value(env.full_memory_bytes.clone(), config.full_memory);
+        config.checkpoint_memory = value(
+            env.checkpoint_memory_bytes.clone(),
+            config.checkpoint_memory,
+        );
+        config.disk = value(env.checkpoint_disk_bytes.clone(), config.disk);
+        config.memory_floor = value(env.memory_floor_bytes.clone(), config.memory_floor);
+        config.additional_memory = value(
+            env.additional_memory_bytes.clone(),
+            config.additional_memory,
+        );
+        config.rate = value(env.bulk_bytes_per_second.clone(), config.rate);
+        config.battery_pause =
+            value(env.battery_pause.clone(), u64::from(config.battery_pause)) != 0;
         config
     }
 }

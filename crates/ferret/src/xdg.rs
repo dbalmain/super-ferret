@@ -7,8 +7,8 @@
 //! are not read: like git's global ignore file, ferret's files are per user.
 //!
 //! Pure over an environment lookup, so tests never touch the process
-//! environment. [`Dirs::from_env`] and [`Dirs::config_from_env`] are this
-//! module's callers of `std::env`.
+//! environment. [`Dirs::from_env`] and [`Dirs::config_from_env`] use the
+//! host's cached environment snapshot.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -55,7 +55,7 @@ impl std::error::Error for Error {}
 impl Dirs {
     /// Resolves from the process environment.
     pub fn from_env() -> Result<Self, Error> {
-        Self::resolve(|name| std::env::var_os(name))
+        Self::resolve(|name| crate::environment::get().xdg(name))
     }
 
     /// Resolves from `var`, which returns an environment variable's value.
@@ -71,7 +71,11 @@ impl Dirs {
     /// Resolves only the configuration directory. Find's config setting must
     /// work even when an unused data/state/cache base cannot be resolved.
     pub fn config_from_env() -> Result<PathBuf, Error> {
-        base(&|name| std::env::var_os(name), "XDG_CONFIG_HOME", ".config")
+        base(
+            &|name| crate::environment::get().xdg(name),
+            "XDG_CONFIG_HOME",
+            ".config",
+        )
     }
 
     /// The user's global ignore file, which setup seeds with the defaults.
@@ -86,7 +90,7 @@ pub fn index_dir(
     explicit: Option<&Path>,
     data: impl FnOnce() -> Option<PathBuf>,
 ) -> Option<PathBuf> {
-    index_path(explicit, || std::env::var_os("FERRET_INDEX"), data)
+    index_path(explicit, || crate::environment::get().index.clone(), data)
 }
 
 /// Index precedence: `explicit`, then a nonempty `env`, then `data`. Each

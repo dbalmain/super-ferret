@@ -80,7 +80,12 @@ pub(super) fn run_command(
     // The test delay stays on this thread, before the crawl, so a
     // queued command is already `writer_running`.
     #[cfg(debug_assertions)]
-    std::thread::sleep(duration("FERRET_WRITER_TEST_COMMAND_DELAY_MS", 0));
+    std::thread::sleep(duration(
+        crate::environment::get()
+            .writer_test_command_delay_ms
+            .clone(),
+        0,
+    ));
     let (done, outcome) = mpsc::sync_channel(1);
     lane.jobs
         .as_ref()

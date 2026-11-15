@@ -430,13 +430,17 @@ fn git_global_excludes() -> Option<Vec<u8>> {
 
 /// Same rg-compatible input selection, retaining read faults for diagnostics.
 pub(crate) fn inspect_global_excludes(mut fault: impl FnMut(&Path, &io::Error)) -> Option<Vec<u8>> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let config = std::env::var_os("XDG_CONFIG_HOME")
+    let home = crate::environment::get().home.clone().map(PathBuf::from);
+    let config = crate::environment::get()
+        .xdg_config_home
+        .clone()
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
         .or_else(|| home.as_ref().map(|home| home.join(".config")));
     let sources = [
-        std::env::var_os("GIT_CONFIG_GLOBAL")
+        crate::environment::get()
+            .git_config_global
+            .clone()
             .filter(|p| !p.is_empty())
             .map(PathBuf::from),
         home.as_ref().map(|home| home.join(".gitconfig")),

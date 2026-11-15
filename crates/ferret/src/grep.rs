@@ -331,7 +331,7 @@ fn covered_inputs(live: Option<&live::Anchors>) -> bool {
 }
 
 fn test_injections() -> bool {
-    std::env::vars_os().any(|(key, _)| key.as_bytes().starts_with(b"FERRET_TEST_"))
+    crate::environment::get().test_injections
 }
 
 fn context_error(args: &[OsString], global_json: bool, consumed: bool) -> Option<Exit> {
@@ -340,7 +340,11 @@ fn context_error(args: &[OsString], global_json: bool, consumed: bool) -> Option
             "global --json framing is not supported for grep; use ferret grep --json",
         ));
     }
-    if std::env::var_os("RIPGREP_CONFIG_PATH").is_some_and(|s| !s.is_empty()) {
+    if crate::environment::get()
+        .ripgrep_config_path
+        .clone()
+        .is_some_and(|s| !s.is_empty())
+    {
         return Some(unsupported(
             args,
             "RIPGREP_CONFIG_PATH is set; pass flags explicitly",
@@ -381,7 +385,10 @@ impl Refusal {
 /// rg could not read again. rg has no `--rg`, so each argument the parser
 /// takes as that flag is dropped.
 fn unsupported(args: &[OsString], message: &str, consumed: bool) -> Exit {
-    if let Some(rg) = std::env::var_os("FERRET_GREP_FALLBACK").filter(|rg| !rg.is_empty())
+    if let Some(rg) = crate::environment::get()
+        .grep_fallback
+        .clone()
+        .filter(|rg| !rg.is_empty())
         && !consumed
     {
         let own = line_grep::own_flags(args);
@@ -507,7 +514,11 @@ fn local_threads(live: Option<&live::Anchors>) -> usize {
         || {
             let available = std::thread::available_parallelism().map_or(1, |n| n.get());
             engine::search_threads(
-                engine::env_threads(std::env::var("FERRET_SEARCH_THREADS").ok().as_deref()),
+                engine::env_threads(
+                    crate::environment::text(crate::environment::get().search_threads.clone())
+                        .ok()
+                        .as_deref(),
+                ),
                 None,
                 available,
             )
@@ -578,12 +589,14 @@ mod seam {
             if count != 0 {
                 #[cfg(debug_assertions)]
                 if !self.appended
-                    && let Some(path) = std::env::var_os("FERRET_TEST_GREP_APPEND_PATH")
+                    && let Some(path) = crate::environment::get().test_grep_append_path.clone()
                 {
                     use std::io::Write;
                     let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
                     file.write_all(
-                        std::env::var_os("FERRET_TEST_GREP_APPEND_BYTES")
+                        crate::environment::get()
+                            .test_grep_append_bytes
+                            .clone()
                             .as_deref()
                             .unwrap_or_default()
                             .as_encoded_bytes(),
