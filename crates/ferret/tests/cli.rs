@@ -1553,12 +1553,23 @@ fn catalog_find_matches_live_across_the_differential_expressions_as_sorted_recor
             );
         }
     }
-    for expression in [
-        vec!["-type", "f", "-exec", "echo", "{}", "+"],
-        vec!["-type", "f", "-execdir", "echo", "{}", "+"],
-        vec!["-printf", "%H|%P|%p|%y|%s|%n\\n"],
+    // Every stored field a plan can read: a field missing from the plan's
+    // catalog fields fails a debug assertion in the catalog run.
+    for (options, expression) in [
+        (vec![], vec!["-type", "f", "-exec", "echo", "{}", "+"]),
+        (vec![], vec!["-type", "f", "-execdir", "echo", "{}", "+"]),
+        (vec![], vec!["-printf", "%H|%P|%p|%y|%s|%n\\n"]),
+        (
+            vec![],
+            vec!["-printf", "%i|%D|%F|%m|%M|%U|%G|%u|%g|%C@|%c|%T@\\n"],
+        ),
+        (vec![], vec!["-ls"]),
+        (vec!["-L"], vec!["-print"]),
+        (vec![], vec!["-xdev", "-print"]),
     ] {
-        let mut args = vec![os("find"), os(".")];
+        let mut args = vec![os("find")];
+        args.extend(options.iter().map(os));
+        args.push(os("."));
         args.extend(expression.iter().map(os));
         let catalog = env.command(&args).current_dir(env.tree()).output().unwrap();
         args.insert(1, os("-I"));

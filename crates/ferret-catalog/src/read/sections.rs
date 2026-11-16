@@ -35,7 +35,17 @@ impl Catalog {
     pub(super) fn section(&self, section: Section) -> &[u8] {
         match self.source.as_ref() {
             Source::Whole(bytes) => self.layout.section(bytes, section),
-            Source::Sections { sections, .. } => &sections[section as usize],
+            Source::Sections {
+                sections, loaded, ..
+            } => {
+                // A projection that reads a section it did not load would
+                // see it empty; name the section rather than misread it.
+                debug_assert!(
+                    loaded & 1 << section as usize != 0,
+                    "catalog section {section:?} read but not loaded"
+                );
+                &sections[section as usize]
+            }
         }
     }
 }

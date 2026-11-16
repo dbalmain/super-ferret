@@ -123,9 +123,6 @@ impl Tree {
     pub fn generation(&self) -> Generation {
         self.catalog.generation()
     }
-    pub fn next_inode(&self) -> InoId {
-        self.catalog.next_inode()
-    }
     /// See [`Catalog::roots`].
     pub fn roots(&self) -> impl Iterator<Item = (InoId, &[u8])> + '_ {
         self.catalog.roots()
@@ -136,15 +133,6 @@ impl Tree {
     }
     pub fn lookup(&self, dir: InoId, name: &[u8]) -> Option<NameId> {
         self.catalog.lookup(dir, name)
-    }
-    pub fn name(&self, id: NameId) -> Name<'_> {
-        self.catalog.name(id)
-    }
-    pub fn path(&self, name: NameId, out: &mut Vec<u8>) {
-        self.catalog.path(name, out);
-    }
-    pub fn dir_path(&self, dir: InoId, out: &mut Vec<u8>) {
-        self.catalog.dir_path(dir, out);
     }
     pub fn entries(&self, dir: InoId) -> impl Iterator<Item = Entry<'_>> {
         self.catalog.entries(dir)

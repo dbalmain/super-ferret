@@ -16,9 +16,8 @@ fn a_closed_pipe_ends_only_its_own_invocation() {
     assert!(!Output::stdout().closed());
 }
 
-/// A local plan never builds the resident names a name index is built from.
-/// A plain listing checks every section, as search does (D46); an action
-/// plan opens only the sections it reads.
+/// A local plan never builds the resident names a name index is built from,
+/// and its tree holds only the stored fields the plan reads.
 #[test]
 fn local_plans_open_the_catalog_without_resident_names() {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -51,7 +50,7 @@ fn local_plans_open_the_catalog_without_resident_names() {
         (&["-name", "one"], false),
         (&["-size", "+0"], true),
     ] {
-        let Ok(FindSource::Sections(tree)) = open_catalog(&plan(args), &index) else {
+        let Ok(FindSource::Tree(tree)) = open_catalog(&plan(args), &index) else {
             panic!("{args:?} opened the engine");
         };
         assert_eq!(

@@ -1549,6 +1549,41 @@ fn a_tree_agrees_with_the_whole_catalog_and_holds_only_its_fields() {
         let lazy = LazyCatalog::open(&scratch.path).unwrap().unwrap();
         let tree = lazy.tree(fields).unwrap();
         let read = lazy.bytes_read();
+        // Exactly the namespace and the fields' own sections: never a
+        // document section, and never a field the walk did not ask for.
+        let mut expected = vec![
+            Section::Names,
+            Section::NameHeap,
+            Section::DirNames,
+            Section::Entries,
+            Section::Roots,
+            Section::Strings,
+            Section::Links,
+            Section::Specials,
+        ];
+        for (field, sections) in [
+            (Fields::IDENTITY, &[Section::Dev, Section::Ino][..]),
+            (Fields::SIZE, &[Section::Size]),
+            (Fields::MTIME, &[Section::Mtime]),
+            (Fields::MTIME_NSEC, &[Section::MtimeNs]),
+            (Fields::CTIME, &[Section::Ctime]),
+            (Fields::CTIME_NSEC, &[Section::CtimeNs]),
+            (Fields::MODE, &[Section::Mode]),
+            (Fields::OWNER, &[Section::Owner]),
+            (Fields::NLINK, &[Section::Nlink]),
+            (Fields::REVEALED, &[Section::Revealed]),
+        ] {
+            if fields.contains(field) {
+                expected.extend_from_slice(sections);
+            }
+        }
+        for section in SECTIONS {
+            assert_eq!(
+                lazy.is_loaded(section),
+                expected.contains(&section),
+                "{fields:?} {section:?}"
+            );
+        }
         if fields == Fields::NONE {
             assert_eq!(read, namespace.bytes_read());
         } else {
@@ -1556,19 +1591,13 @@ fn a_tree_agrees_with_the_whole_catalog_and_holds_only_its_fields() {
         }
         assert_eq!(tree.fields(), fields);
         assert_eq!(tree.generation(), whole.generation());
-        assert_eq!(tree.next_inode(), whole.next_inode());
         assert!(tree.roots().eq(whole.roots()));
-        let (mut a, mut b) = (Vec::new(), Vec::new());
+        let mut path = Vec::new();
         for (id, bytes) in whole.names() {
-            let name = whole.name(id);
-            assert_eq!(tree.name(id), name);
-            assert_eq!(tree.lookup(name.parent, bytes), Some(id));
-            a.clear();
-            b.clear();
-            tree.path(id, &mut a);
-            whole.path(id, &mut b);
-            assert_eq!(a, b);
-            assert_eq!(tree.resolve(&a), whole.resolve(&b));
+            assert_eq!(tree.lookup(whole.name(id).parent, bytes), Some(id));
+            path.clear();
+            whole.path(id, &mut path);
+            assert_eq!(tree.resolve(&path), whole.resolve(&path));
             let revealed = fields.contains(Fields::REVEALED);
             assert_eq!(
                 tree.is_revealed(id),
@@ -1585,11 +1614,6 @@ fn a_tree_agrees_with_the_whole_catalog_and_holds_only_its_fields() {
                 assert!(tree.entries(id).eq(whole.entries(id)));
                 assert_eq!(tree.has_children(id), whole.has_children(id));
                 assert_eq!(tree.entry_count(id), whole.entry_count(id));
-                a.clear();
-                b.clear();
-                tree.dir_path(id, &mut a);
-                whole.dir_path(id, &mut b);
-                assert_eq!(a, b);
             }
             let has = |field| fields.contains(field);
             assert_eq!(

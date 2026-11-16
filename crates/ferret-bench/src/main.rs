@@ -247,7 +247,7 @@ fn usage() -> ExitCode {
          ferret-bench chunk-census <catalog-dir> <index-dir>\n       \
          ferret-bench recrawl-once <catalog-dir> <changed-files> <crawl-producer>\n       \
          ferret-bench open <catalog-dir>\n       \
-         ferret-bench open-once <catalog-dir> names|metadata|full\n       \
+         ferret-bench open-once <catalog-dir> namespace|fields|full\n       \
          ferret-bench log-fill <catalog-dir> <transactions> <records>\n       \
          ferret-bench log-append-once <catalog-dir> <records>\n       \
          ferret-bench log-open-once <catalog-dir>\n       \

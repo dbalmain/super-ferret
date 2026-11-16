@@ -261,15 +261,21 @@ pub struct Catalog {
     dormant_base: Arc<OnceLock<crate::dormant::State>>,
 }
 
+/// Every section's bit in [`Source::Sections`]'s `loaded`.
+const ALL_LOADED: u32 = (1 << SECTIONS.len()) - 1;
+
 enum Source {
     /// A whole file in memory, every section validated
     /// ([`Catalog::from_bytes`]).
     Whole(Vec<u8>),
     /// Checked sections read from a file by a [`LazyCatalog`]. A section the
-    /// projection did not load is empty, and nothing reads it. Resident
-    /// views also carry interned names, with the raw heap released.
+    /// projection did not load is empty, its bit clear in `loaded`, and
+    /// nothing reads it. Resident views also carry interned names, with the
+    /// raw heap released.
     Sections {
         sections: Box<[Arc<[u8]>; SECTIONS.len()]>,
+        /// Bit `section as usize` is set when that section was loaded.
+        loaded: u32,
         names: Option<Box<crate::ResidentNames>>,
         /// Bytes read from the file, header and table included.
         read: u64,
@@ -387,8 +393,13 @@ impl Catalog {
             }
         }));
         let read = self.source_read();
+        let loaded = match self.source.as_ref() {
+            Source::Sections { loaded, .. } => *loaded,
+            Source::Whole(_) => ALL_LOADED,
+        };
         self.source = Arc::new(Source::Sections {
             sections,
+            loaded,
             names: Some(Box::new(names)),
             read,
         });

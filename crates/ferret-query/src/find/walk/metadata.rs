@@ -3,6 +3,8 @@
 
 use rustix::fs::{FileType as RawType, Stat as RawStat, Statx, StatxFlags, makedev, statat, statx};
 
+use ferret_catalog::Fields;
+
 use super::*;
 
 /// One entry's stat fields: stored in the catalog, or from a live stat.
@@ -15,51 +17,78 @@ pub(in crate::find) enum Stat<'a> {
 }
 
 impl Stat<'_> {
+    /// `field` from the tree, or from a live stat when the tree lacks it.
+    /// A plan opens the tree with every field it reads, so in a debug build
+    /// a missing field is a plan that forgot one, and fails loudly here
+    /// rather than costing a stat per entry.
     fn field<T>(
         &self,
+        field: Fields,
         stored: impl FnOnce(&Tree, InoId) -> Option<T>,
         live: impl FnOnce(&Metadata) -> T,
     ) -> io::Result<T> {
         match *self {
             Self::Stored(tree, id, entry) => match stored(tree, id) {
                 Some(value) => Ok(value),
-                None => entry.metadata().map(live),
+                None => {
+                    debug_assert!(
+                        tree.fields().contains(field),
+                        "find read {field:?}, which its plan's catalog_fields omits"
+                    );
+                    entry.metadata().map(live)
+                }
             },
             Self::Live(stat) => Ok(live(stat)),
         }
     }
     pub(in crate::find) fn size(&self) -> io::Result<u64> {
-        self.field(Tree::size, Metadata::size)
+        self.field(Fields::SIZE, Tree::size, Metadata::size)
     }
     pub(in crate::find) fn mode(&self) -> io::Result<u32> {
-        self.field(Tree::mode, Metadata::mode)
+        self.field(Fields::MODE, Tree::mode, Metadata::mode)
     }
     pub(in crate::find) fn uid(&self) -> io::Result<u32> {
-        self.field(|t, id| t.owner(id).map(|o| o.0), Metadata::uid)
+        self.field(
+            Fields::OWNER,
+            |t, id| t.owner(id).map(|o| o.0),
+            Metadata::uid,
+        )
     }
     pub(in crate::find) fn gid(&self) -> io::Result<u32> {
-        self.field(|t, id| t.owner(id).map(|o| o.1), Metadata::gid)
+        self.field(
+            Fields::OWNER,
+            |t, id| t.owner(id).map(|o| o.1),
+            Metadata::gid,
+        )
     }
     pub(in crate::find) fn nlink(&self) -> io::Result<u64> {
-        self.field(Tree::nlink, Metadata::nlink)
+        self.field(Fields::NLINK, Tree::nlink, Metadata::nlink)
     }
     pub(in crate::find) fn dev(&self) -> io::Result<u64> {
-        self.field(|t, id| t.identity(id).map(|i| i.0), Metadata::dev)
+        self.field(
+            Fields::IDENTITY,
+            |t, id| t.identity(id).map(|i| i.0),
+            Metadata::dev,
+        )
     }
     pub(in crate::find) fn ino(&self) -> io::Result<u64> {
-        self.field(|t, id| t.identity(id).map(|i| i.1), Metadata::ino)
+        self.field(
+            Fields::IDENTITY,
+            |t, id| t.identity(id).map(|i| i.1),
+            Metadata::ino,
+        )
     }
     pub(in crate::find) fn mtime(&self) -> io::Result<i64> {
-        self.field(Tree::mtime, Metadata::mtime)
+        self.field(Fields::MTIME, Tree::mtime, Metadata::mtime)
     }
     pub(in crate::find) fn mtime_nsec(&self) -> io::Result<i64> {
-        self.field(Tree::mtime_nsec, Metadata::mtime_nsec)
+        self.field(Fields::MTIME_NSEC, Tree::mtime_nsec, Metadata::mtime_nsec)
     }
     pub(in crate::find) fn ctime(&self) -> io::Result<i64> {
-        self.field(Tree::ctime, Metadata::ctime)
+        self.field(Fields::CTIME, Tree::ctime, Metadata::ctime)
     }
     pub(in crate::find) fn ctime_nsec(&self) -> io::Result<i64> {
-        self.field(Tree::ctime_nsec, Metadata::ctime_nsec)
+        self.field(Fields::CTIME_NSEC, Tree::ctime_nsec, Metadata::ctime_nsec)
     }
 }
 

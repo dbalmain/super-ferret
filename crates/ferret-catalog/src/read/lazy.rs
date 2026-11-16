@@ -236,6 +236,10 @@ impl LazyCatalog {
                 sections: Box::new(std::array::from_fn(|i| {
                     self.sections[i].get().cloned().unwrap_or_default()
                 })),
+                loaded: SECTIONS
+                    .iter()
+                    .filter(|&&section| loaded(section))
+                    .fold(0, |mask, &section| mask | 1 << section as usize),
                 names: None,
                 read: self.read.load(Ordering::Relaxed),
             }),

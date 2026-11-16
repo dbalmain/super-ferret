@@ -24,14 +24,13 @@ pub(crate) const PERMISSION_WARNING: &str =
     "find: warning: -perm /000 now matches all files; use -perm -000 for the equivalent form";
 
 /// The source a prepared find walks, and the catalog view a JSON `begin`
-/// names. A local find walks the bare catalog: a plain listing after
-/// checking every section, an action plan with only the sections it reads
-/// and still runs actions. `Pinned` is the resident engine of a
-/// socket find, whose name index serves `-name`. `Live` walks the
-/// unrestricted tree and selects no view.
+/// names. A local find walks a [`Tree`] holding the namespace and only the
+/// stored fields its plan reads ([`Plan::catalog_fields`]). `Pinned` is the
+/// resident engine of a socket find, whose name index serves `-name`.
+/// `Live` walks the unrestricted tree and selects no view.
 pub(crate) enum FindSource {
     Pinned(Box<QuerySession>),
-    Sections(Box<Tree>),
+    Tree(Box<Tree>),
     Live,
 }
 
@@ -40,7 +39,7 @@ impl FindSource {
     pub(crate) fn generation(&self) -> Option<Generation> {
         match self {
             Self::Pinned(session) => Some(session.generation()),
-            Self::Sections(catalog) => Some(catalog.generation()),
+            Self::Tree(tree) => Some(tree.generation()),
             Self::Live => None,
         }
     }
@@ -53,8 +52,8 @@ impl FindSource {
     ) -> Result<Outcome, Unsupported> {
         match self {
             Self::Pinned(session) => session.find(plan, effects, workers),
-            Self::Sections(catalog) => {
-                plan.run_parallel(plan.parallel_catalog_source(*catalog), effects, workers)
+            Self::Tree(tree) => {
+                plan.run_parallel(plan.parallel_catalog_source(*tree), effects, workers)
             }
             Self::Live => plan.run_parallel(plan.live_source(), effects, workers),
         }
@@ -121,7 +120,7 @@ fn open_catalog(plan: &Plan, index: &Path) -> Result<FindSource, String> {
         .map_err(failed)?
         .ok_or_else(missing)?;
     let tree = catalog.tree(plan.catalog_fields()).map_err(failed)?;
-    Ok(FindSource::Sections(Box::new(tree)))
+    Ok(FindSource::Tree(Box::new(tree)))
 }
 
 // Routing must precede catalog open. Effects stay local; so do live routes.

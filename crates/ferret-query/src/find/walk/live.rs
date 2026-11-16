@@ -3,6 +3,7 @@
 
 use std::mem::MaybeUninit;
 
+use ferret_catalog::Fields;
 use rustix::fs::{Mode, OFlags, open};
 
 use super::*;
@@ -383,10 +384,18 @@ impl LiveWalk {
                 if self.options.xdev {
                     self.root_dev = match catalog.identity(id) {
                         Some((dev, _)) => dev,
-                        None => match self.entry.metadata() {
-                            Ok(stat) => stat.dev(),
-                            Err(error) => return Err(self.entry.error(error)),
-                        },
+                        None => {
+                            // As in `Stat::field`: the plan requests
+                            // identity for -xdev, so a miss is a plan bug.
+                            debug_assert!(
+                                catalog.fields().contains(Fields::IDENTITY),
+                                "-xdev read identity, which its plan omits"
+                            );
+                            match self.entry.metadata() {
+                                Ok(stat) => stat.dev(),
+                                Err(error) => return Err(self.entry.error(error)),
+                            }
+                        }
                     };
                 }
                 return Ok(Loaded::Entry);
