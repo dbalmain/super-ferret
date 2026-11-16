@@ -8678,6 +8678,9 @@ local input. **Would change it:** Dave explicitly prioritising exact GNU
 compatibility here, or a revised pinned oracle eliminating the anomaly.
 No option has been implemented; the failing differential remains visible.
 
+> Dave (2026-11-17, in chat): Let's not copy bugs. Agree with your
+> recommendation. **Answer: B.**
+
 ## D149 — Whether one name representation may regress at high cardinality
 
 **Status: open; item 13 stopped after measurement (2026-11-15).**
