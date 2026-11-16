@@ -284,6 +284,21 @@ toolchain ledger covers; move the ledger rows with it.
 within noise of the baseline (one run before, one after, same machine, nothing
 else running).
 
+**Done (2026-11-16, branch `i6`, with item 15).** `packed` was a third
+general thing, not a copy of `bits` or `bitpack`: random access by row at
+widths up to 64, which `bits::Reader` (57 bits, zero-padded loads) and
+`bitpack` (128-value lane-interleaved blocks) do not do. It moved whole
+into intpack as `column` (`Column`, `Writer`, `runs`, `Blocked`,
+`BlockedWriter`, `BlockSizer`, and an owned `Array`), with its twelve
+tests. The nullable blocked column moved too: its none flag is part of the
+block table, and a nullable integer column is general. The catalog's
+single-frame none sentinel and its codings stay in `format`. There were no
+toolchain-ledger rows to move: the module has no inlining hints, and its
+unaligned load is a plain safe slice read. Catalog bytes are unchanged
+(built from one fixture tree with the base and new binaries, `cmp`
+identical) and `ferret-bench open` is within noise. Landed on main after
+D149 with the intpack rev bumped to `fdf3f134`.
+
 ### 7. One glob engine instead of four (done, D147 C)
 
 **Why.** Four modules each compile and match glob patterns:
@@ -602,6 +617,14 @@ Item 6 names `packed`. The catalog has three more hand-rolled packers that
 the same rule covers: `format/encode.rs` `Bits` (a bit writer, which
 `intpack::bits` already is), and in `resident_names.rs` the owned
 fixed-width array and `PackedStrings`. Do them with item 6.
+
+**Done (2026-11-16, with item 6).** `Bits` became intpack's
+`column::Writer` with `finish_unpadded`: `bits::Writer` appends to a
+`Vec`, and these sections stream through bounded buffers. Their readers
+use `bits::Reader`. `Keys`, the owned fixed-width array, was already built
+on `intpack::bits`; it is now `column::Array`, which also lifts its
+57-bit limit. `PackedStrings` stays: it is a byte-string table, not
+integer packing, and its offsets are an intpack `Array`.
 
 ## Architecture review (2026-11-14)
 
