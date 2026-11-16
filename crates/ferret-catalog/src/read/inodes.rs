@@ -197,6 +197,8 @@ impl Catalog {
         if let Some(Record::InodePut { state, .. }) = self.overlay_inode(id) {
             return *state;
         }
+        // `bits::Reader` reads zeros past the end, where indexing panicked.
+        debug_assert!((id.0 as usize) < self.layout.inodes, "inode {id:?}");
         let states = bits::Reader::new(self.section(Section::States));
         ContentState::from_bits(states.get(id.0 as usize * 2, 2) as u8)
     }

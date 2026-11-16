@@ -249,6 +249,8 @@ impl Catalog {
         if let Some(Record::DirPut { flags, .. }) = self.ns_record(overlay::DIR, dir.0) {
             return flags & 1 != 0;
         }
+        // `bits::Reader` reads zeros past the end, where indexing panicked.
+        debug_assert!((dir.0 as usize) < self.layout.dirs, "directory {dir:?}");
         bits::Reader::new(self.section(Section::Traversed)).bit(dir.0 as usize)
     }
 
@@ -278,6 +280,7 @@ impl Catalog {
         let bits = self.section(Section::Traversed);
         let offset = self.layout.dirs.div_ceil(8);
         if bits.len() == offset * 2 && offset != 0 {
+            debug_assert!((dir.0 as usize) < self.layout.dirs, "directory {dir:?}");
             return bits::Reader::new(&bits[offset..]).bit(dir.0 as usize);
         }
         self.is_traversed(dir)
