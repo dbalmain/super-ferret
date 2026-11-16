@@ -8810,3 +8810,43 @@ filters, so the overhead is now +1.37 s (+33%, 5.65 ns/byte). The rest is
 pair hashing, sort/dedup and the Bloom build. A bad pair file now reads as
 absent and shows in `ferret healthcheck` and `ferret status`; it never
 forces a reindex.
+
+## D151 — Where shared thread code lives
+
+From [WORKERS.md](WORKERS.md), IMPROVEMENTS item 8's comparison (2026-11-16).
+The schedulers stay; only the thin layer under them (thread start with
+refusal handling, poison-tolerant locks, drop/panic guards, `fan_out`) is
+shared.
+
+The four crates involved (`ferret-query`, `ferret-crawl`, `ferret-index`,
+`ferret-catalog`) have no common dependency.
+
+| Option              | Costs                     | Buys                       |
+| ------------------- | ------------------------- | -------------------------- |
+| A. New std-only     | +25 lines, a DESIGN line, | Every adoption above,      |
+| leaf crate          | an edge from each library | about -135 net; one place  |
+| `ferret-threads`    | crate                     | for refusal policy         |
+| B. Share inside     | Crawl and index keep      | About -40 (query guards    |
+| `ferret-query` only | their own copies, fixed   | and spawn only); no graph  |
+|                     | locally                   | change                     |
+| C. Put it in        | Threads are not catalog   | Crawl and query share it;  |
+| `ferret-catalog`    | business; index left out  | about -100                 |
+
+## D152 — What a refused thread does in the crawl and the index
+
+From [WORKERS.md](WORKERS.md) (2026-11-16).
+
+Today `scope.spawn` panics on refusal in the crawl's walk and in every
+`ferret-index` fork. Query and catalog degrade; grep also warns (D108 B).
+
+| Option               | Costs                       | Buys                    |
+| -------------------- | --------------------------- | ----------------------- |
+| A. Degrade silently  | A slow crawl under a thread | Same result as serial;  |
+|                      | limit has no visible cause  | matches catalog, verify |
+| B. Degrade, log once | A daemon log line per run;  | Visible cause, as D108  |
+|                      | a latch per pass            | B gives grep            |
+| C. Keep the panic    | A crawl or index pass dies  | No code                 |
+|                      | under `RLIMIT_NPROC`        |                         |
+
+Recommendation: B, through `Shortfall`, which every adopter then returns. The
+fact that would change it: the daemon log not being read by anyone; then A.
