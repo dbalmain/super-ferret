@@ -8497,6 +8497,9 @@ move out of main?
 the milestone docs by section, so A breaks many references for no build-time
 gain. Change to A if repository size or grep noise bothers you in practice.
 
+> Dave (2026-11-17, in chat): agrees with the recommendation. **Answer: A,
+> companion repo** (go-ahead given for creating it).
+
 ## D146 — Whether to replace or bypass the `regex` crate
 
 **Status: answered, 2026-11-14 (Dave, in chat): A after one measurement,**
@@ -8627,6 +8630,11 @@ graph change, and query seeing policy's other APIs is harmless because
 `ferret` already links both. Change to C if you want `ferret-query` to stay
 buildable without the ignore machinery, for example if query might ever be
 extracted like the content index (D143).
+
+> Dave (2026-11-17, on the decisions page): **C.** The glob engine gets its own
+> crate so it can be used elsewhere, as a deep module: a small interface
+> (compile a pattern, match a path) hiding the code behind it. Policy and
+> query depend on `ferret-glob`; query no longer reaches the ignore APIs.
 
 ## D148 — Whether to copy GNU's shifted `now` in a standard-time overlap
 
@@ -8814,6 +8822,11 @@ pair hashing, sort/dedup and the Bloom build. A bad pair file now reads as
 absent and shows in `ferret healthcheck` and `ferret status`; it never
 forces a reindex.
 
+> Dave (2026-11-17, on the decisions page): **C, opt-in, and measure.**
+> Depending on how many people or agents use phrase queries, move to B or A
+> later. Dave opts in on his own index. Record phrase-query use so that call
+> has numbers.
+
 ## D151 — Where shared thread code lives
 
 From [WORKERS.md](WORKERS.md), IMPROVEMENTS item 8's comparison (2026-11-16).
@@ -8835,6 +8848,9 @@ The four crates involved (`ferret-query`, `ferret-crawl`, `ferret-index`,
 | C. Put it in        | Threads are not catalog   | Crawl and query share it;  |
 | `ferret-catalog`    | business; index left out  | about -100                 |
 
+> Dave (2026-11-17, in chat): agrees with the recommendation. **Answer: A,
+> a std-only `ferret-threads` crate.**
+
 ## D152 — What a refused thread does in the crawl and the index
 
 From [WORKERS.md](WORKERS.md) (2026-11-16).
@@ -8853,3 +8869,6 @@ Today `scope.spawn` panics on refusal in the crawl's walk and in every
 
 Recommendation: B, through `Shortfall`, which every adopter then returns. The
 fact that would change it: the daemon log not being read by anyone; then A.
+
+> Dave (2026-11-17, in chat): agrees with the recommendation. **Answer: B,
+> degrade and log once.**
