@@ -654,7 +654,7 @@ open at 20.7% of CPU on real searches).
 Do this after items 3, 13 and 14, which remove accessors and a
 representation first.
 
-**Done (2026-11-16, `3dbd1e71..1a3c3ef1`).** `Section` (28 variants, not 20)
+**Done (2026-11-16, `3dbd1e71..63b0135f`).** `Section` (28 variants, not 20)
 and every load are crate-private. A `Catalog` is now always loaded and
 checked, so its accessors cannot fail. `LazyCatalog` is the opened file: it
 hands out a whole `Catalog` (`load_all`, `into_resident`), the configured
@@ -667,9 +667,12 @@ already loaded everything for a one-shot, so its section lists were no-ops
 and are gone. Bench tools that loaded subsets now load every section;
 product paths read the same bytes as before (one-shot rchar identical on
 search, find and grep listing; daemon start unchanged). Catalog's own public
-functions went from 95 to 92, plus 8 on `LazyCatalog` and 26 on `Tree`.
+functions went from 95 to 92, plus 8 on `LazyCatalog` and 22 on `Tree`.
 Gates: 2,216 / 0 / 11 (two tests of loading less were deleted, one
-Tree-vs-Catalog agreement test added).
+Tree-vs-Catalog agreement test added, which also pins the exact sections
+each `Fields` loads). In debug builds a partial catalog asserts on reading a
+section it did not load, and find asserts on reading a field its plan did
+not request, instead of silently stat-ing live.
 
 ### 18. One spelling for "stop"
 
