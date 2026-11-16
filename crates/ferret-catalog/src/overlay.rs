@@ -142,7 +142,7 @@ impl Projection {
 pub(crate) struct Overlay {
     pub(crate) manifest: Manifest,
     pub(crate) base: Catalog,
-    families: [Projection; 4],
+    families: [Arc<Projection>; 4],
     namespace: Arc<Namespace>,
     /// Log bytes read to load it, its predecessors' included.
     read: u64,
@@ -159,7 +159,7 @@ pub(crate) struct Pending {
     /// The writer's previous view, already checked whole.
     parent: Option<Arc<Overlay>>,
     delta: Vec<Arc<Record>>,
-    families: [OnceLock<Projection>; 4],
+    families: [OnceLock<Arc<Projection>>; 4],
     namespace: OnceLock<Arc<Namespace>>,
     checked: OnceLock<()>,
     fields_checked: OnceLock<()>,
@@ -340,7 +340,7 @@ impl Pending {
         if family == Family::Docs && counts[3] != self.manifest.counts[3] {
             return Err(bad("live document count"));
         }
-        Ok(self.families[family as usize].get_or_init(|| p))
+        Ok(self.families[family as usize].get_or_init(|| Arc::new(p)))
     }
     /// What has loaded so far over `base`, as a view reads it.
     pub(crate) fn snapshot(&self, base: Catalog) -> Overlay {
