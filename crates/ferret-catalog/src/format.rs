@@ -55,7 +55,7 @@
 //!
 //! A column is its dictionary (`u64` values, present only in a dictionary
 //! column) and then one value per row of its table, bit-packed at the
-//! descriptor's width (`packed`), then 8 bytes of padding (written as zeros,
+//! descriptor's width (`column`), then 8 bytes of padding (written as zeros,
 //! checksummed along with all section bytes). Each column is sized to this
 //! catalog's values (D43), in one of five codings, each built on a frame of
 //! reference: a value is `base + packed`, and the width is that of the largest
@@ -72,7 +72,7 @@
 //!   dictionary. The writer stores base 0 and the sorted distinct values.
 //! - **Blocked:** a frame of reference per block of 128 rows, each block with
 //!   its own base and width, found through a table of 16 B entries at the
-//!   column's start (`packed::Blocked`). For a column whose neighbouring rows
+//!   column's start (`column::Blocked`). For a column whose neighbouring rows
 //!   are close: name offsets only grow, parents only rise, a directory's
 //!   children are numbered together, nlink is nearly always 1, and files
 //!   numbered by name sit beside their siblings, which share sizes and times
@@ -80,8 +80,8 @@
 //!   made together, share their high bits. The descriptor's base is the bytes
 //!   of packed values after the table, and its width the widest block's.
 //! - **Nullable blocked:** blocked, with each block framed by its real values
-//!   alone. A block that holds a none sets `packed::blocked::NULLS` beside its
-//!   width, and its width's all-ones value is none; a block of nothing but
+//!   alone. A block that holds a none sets intpack's nulls bit, 0x80, beside
+//!   its width, and its width's all-ones value is none; a block of nothing but
 //!   nones is width 0, and a block without one keeps its plain width. For the
 //!   inodes' documents, which directories and unhashed files leave out in runs,
 //!   and entry counts.
@@ -118,15 +118,16 @@ use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::{fmt, io};
 
+use intpack::column;
+
 use crate::generation::{Generation, checksum};
-use crate::packed;
 
 mod check;
 mod encode;
 mod layout;
 use check::CHECK_ORDER;
 pub(crate) use check::{Facts, check};
-pub(crate) use encode::{At, Bits, ColumnWriter, Head, Output, put_pair, put_u32, put_work_tree};
+pub(crate) use encode::{At, ColumnWriter, Head, Output, put_pair, put_u32, put_work_tree};
 pub(crate) use layout::{Layout, Placed, View, decode_table, u32_at, u64_at};
 
 pub(crate) const MAGIC: [u8; 8] = *b"FERRETCT";
@@ -420,7 +421,7 @@ impl Descriptor {
         let (min, max) = range.0.unwrap_or((0, 0));
         Self {
             base: min,
-            width: packed::width(max - min),
+            width: column::width(max - min),
             dict_len: 0,
         }
     }
@@ -434,7 +435,7 @@ impl Descriptor {
             None => Self::default(),
             Some((min, max)) => Self {
                 base: min,
-                width: packed::width(max - min + 1),
+                width: column::width(max - min + 1),
                 dict_len: 0,
             },
         }
@@ -444,7 +445,7 @@ impl Descriptor {
     pub(crate) fn dictionary(dict_len: u32) -> Self {
         Self {
             base: 0,
-            width: packed::width(u64::from(dict_len.saturating_sub(1))),
+            width: column::width(u64::from(dict_len.saturating_sub(1))),
             dict_len,
         }
     }
@@ -464,8 +465,8 @@ impl Descriptor {
     /// descriptor no file could hold.
     pub(crate) fn len(self, coding: Coding, count: u32) -> u64 {
         match coding {
-            Coding::Blocked | Coding::NullableBlocked => packed::blocked_len(count, self.base),
-            _ => u64::from(self.dict_len) * 8 + packed::len(count, self.width),
+            Coding::Blocked | Coding::NullableBlocked => column::blocked_len(count, self.base),
+            _ => u64::from(self.dict_len) * 8 + column::len(count, self.width),
         }
     }
 }

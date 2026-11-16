@@ -1,8 +1,9 @@
 //! Reading a view's sections.
 
+use intpack::column::Blocked;
+
 use super::*;
 use crate::format::View;
-use crate::packed::Blocked;
 
 impl Catalog {
     /// Bytes read from the file to load this view: the head of the file,

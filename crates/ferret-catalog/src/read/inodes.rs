@@ -197,8 +197,8 @@ impl Catalog {
         if let Some(Record::InodePut { state, .. }) = self.overlay_inode(id) {
             return *state;
         }
-        let byte = self.section(Section::States)[id.0 as usize / 4];
-        ContentState::from_bits(byte >> (id.0 % 4 * 2))
+        let states = bits::Reader::new(self.section(Section::States));
+        ContentState::from_bits(states.get(id.0 as usize * 2, 2) as u8)
     }
 
     /// The entries the walk's `getdents` returned for directory `dir`, minus

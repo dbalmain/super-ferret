@@ -30,7 +30,6 @@ mod lock;
 pub mod log;
 mod names;
 mod overlay;
-mod packed;
 mod packed_lists;
 mod publication;
 pub mod read;

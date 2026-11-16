@@ -249,8 +249,7 @@ impl Catalog {
         if let Some(Record::DirPut { flags, .. }) = self.ns_record(overlay::DIR, dir.0) {
             return flags & 1 != 0;
         }
-        let bits = self.section(Section::Traversed);
-        bits[dir.0 as usize / 8] >> (dir.0 % 8) & 1 == 1
+        bits::Reader::new(self.section(Section::Traversed)).bit(dir.0 as usize)
     }
 
     /// Whether a repository ignore file's `!` line reveals this hidden name
@@ -279,7 +278,7 @@ impl Catalog {
         let bits = self.section(Section::Traversed);
         let offset = self.layout.dirs.div_ceil(8);
         if bits.len() == offset * 2 && offset != 0 {
-            return bits[offset + dir.0 as usize / 8] >> (dir.0 % 8) & 1 == 1;
+            return bits::Reader::new(&bits[offset..]).bit(dir.0 as usize);
         }
         self.is_traversed(dir)
     }

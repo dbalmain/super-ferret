@@ -1,8 +1,9 @@
 //! Cursors that hold a generation's sections resolved once, for a pass over
 //! many names or inodes: [`NameReader`] and its [`NameRuns`], and [`Kinds`].
 
+use intpack::column::{self, Blocked};
+
 use super::*;
-use crate::packed::Blocked;
 use crate::seek::seek;
 
 /// The name columns and the name table of one generation, resolved once
@@ -85,7 +86,7 @@ impl<'c> NameReader<'c> {
     /// Base name parents in row order, decoding only the parent column.
     pub fn parents(&self) -> impl Iterator<Item = InoId> + 'c {
         let parents = self.parents;
-        packed::runs(self.count, move |first, out| parents.decode(first, out))
+        column::runs(self.count, move |first, out| parents.decode(first, out))
             .map(|parent| InoId(parent as u32))
     }
     /// Live epoch NameIds and their targets, decoding only the base child
@@ -93,7 +94,7 @@ impl<'c> NameReader<'c> {
     pub fn child_ids(&self) -> impl Iterator<Item = (NameId, InoId)> + 'c {
         let children = self.children;
         let overlay = self.overlay;
-        let base = packed::runs(self.count, move |first, out| children.decode(first, out))
+        let base = column::runs(self.count, move |first, out| children.decode(first, out))
             .enumerate()
             .scan(0usize, move |at, (id, child)| {
                 if let Some((ns, _)) = overlay {
@@ -121,7 +122,7 @@ impl<'c> NameReader<'c> {
 }
 
 /// Rows a [`NameRuns`] decodes at once: one block of the columns.
-const NAME_RUN: usize = packed::BLOCK_ROWS;
+const NAME_RUN: usize = column::BLOCK_ROWS;
 
 /// Names in order from a [`NameReader`], each column decoded a run at a
 /// time.
