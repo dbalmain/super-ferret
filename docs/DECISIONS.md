@@ -8848,6 +8848,9 @@ The four crates involved (`ferret-query`, `ferret-crawl`, `ferret-index`,
 | C. Put it in        | Threads are not catalog   | Crawl and query share it;  |
 | `ferret-catalog`    | business; index left out  | about -100                 |
 
+Recommendation: A. The fact that would change it: Dave counting a crate as a
+cost in itself, against the goal of a smaller codebase; then B.
+
 > Dave (2026-11-17, in chat): agrees with the recommendation. **Answer: A,
 > a std-only `ferret-threads` crate.**
 
