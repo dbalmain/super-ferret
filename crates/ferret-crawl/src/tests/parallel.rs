@@ -258,3 +258,24 @@ fn a_panicking_visitor_does_not_strand_idle_workers() {
     });
     assert!(result.is_err());
 }
+
+/// A refused worker thread leaves the walk to the threads that did start, or
+/// to the caller alone, with the same events and one shortfall for the pass
+/// (D152).
+#[test]
+fn refused_workers_degrade_to_the_same_walk() {
+    let tree = Scratch::new("parallel-refused");
+    for index in 0..24 {
+        let dir = tree.path.join(format!("dir-{index:02}"));
+        fs::create_dir(&dir).unwrap();
+        write(&dir.join("file.txt"), "text");
+    }
+    for (refused, running) in [(0, 0), (1, 1), (3, 3)] {
+        let hooks = ferret_threads::Hooks::refusing(refused..usize::MAX);
+        let _hooks = hooks.set();
+        let ((events, _), shortfall) = ferret_threads::noting(|| compare(&tree.path, 6));
+        assert_eq!(events.len(), 48, "{refused} refused");
+        let shortfall = shortfall.expect("a refused worker is noted");
+        assert_eq!((shortfall.running, shortfall.asked), (running, 6));
+    }
+}

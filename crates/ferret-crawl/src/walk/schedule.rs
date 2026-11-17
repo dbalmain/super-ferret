@@ -6,6 +6,8 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 
+use ferret_threads::{on_panic, wait};
+
 use super::*;
 use crate::lock;
 
@@ -51,10 +53,7 @@ impl<D> Shared<D> {
                 && !self.cancelled.load(Ordering::Acquire)
                 && self.outstanding.load(Ordering::Acquire) != 0
             {
-                jobs = self
-                    .ready
-                    .wait(jobs)
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                jobs = wait(&self.ready, jobs);
             }
             self.idle.fetch_sub(1, Ordering::SeqCst);
         }
@@ -102,20 +101,22 @@ impl<D> Shared<D> {
     }
 }
 
-pub(super) fn run_guarded<V: EventVisitor>(walker: Walker<'_, V>, shared: &Shared<V::Dir>) -> V {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_worker(walker, shared))) {
-        Ok(visitor) => visitor,
-        Err(panic) => {
-            shared.cancelled.store(true, Ordering::Release);
-            let _jobs = lock(&shared.jobs);
-            shared.ready.notify_all();
-            std::panic::resume_unwind(panic);
-        }
-    }
+/// A worker on a thread of its own. Its panic cancels the walk and wakes the
+/// other workers before the scope joins them.
+pub(super) fn run_guarded<V: EventVisitor>(
+    mut walker: Walker<'_, V>,
+    shared: &Shared<V::Dir>,
+) -> V {
+    let _panic = on_panic(|| {
+        shared.cancelled.store(true, Ordering::Release);
+        let _jobs = lock(&shared.jobs);
+        shared.ready.notify_all();
+    });
+    walker.visit.worker_started();
+    run_worker(walker, shared)
 }
 
 pub(super) fn run_worker<V: EventVisitor>(mut walker: Walker<'_, V>, shared: &Shared<V::Dir>) -> V {
-    walker.visit.worker_started();
     let mut local = VecDeque::new();
     let Some(mut current) = shared.take() else {
         return walker.visit;
