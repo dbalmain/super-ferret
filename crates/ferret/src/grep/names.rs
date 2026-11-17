@@ -4,8 +4,8 @@
 
 use std::cmp::Reverse;
 use std::io::IsTerminal;
+use std::thread;
 use std::time::SystemTime;
-use std::{panic, thread};
 
 use ferret_catalog::{Catalog, Fields, LazyCatalog, Tree};
 use ferret_query::find::EntrySource;
@@ -462,7 +462,7 @@ fn diagnostic(
 /// Each path's modification time, following a named symlink; stdin (`-`)
 /// has none. A large listing reads them on several threads, one thread
 /// spending about 1.5 µs a name; a chunk no thread could be started for is
-/// read here.
+/// read by the threads that did.
 fn modified(cwd: &Path, paths: &[PathBuf]) -> Vec<Option<SystemTime>> {
     const PER_THREAD: usize = 8192;
     let read = |paths: &[PathBuf]| -> Vec<_> {
@@ -475,32 +475,14 @@ fn modified(cwd: &Path, paths: &[PathBuf]) -> Vec<Option<SystemTime>> {
             })
             .collect()
     };
-    let threads = thread::available_parallelism()
-        .map_or(1, |n| n.get())
+    let threads = ferret_threads::cores()
         .min(8)
         .min(paths.len().div_ceil(PER_THREAD));
     if threads <= 1 {
         return read(paths);
     }
-    thread::scope(|scope| {
-        let workers: Vec<_> = paths
-            .chunks(paths.len().div_ceil(threads))
-            .map(|chunk| {
-                thread::Builder::new()
-                    .spawn_scoped(scope, move || read(chunk))
-                    .map_err(|_| chunk)
-            })
-            .collect();
-        workers
-            .into_iter()
-            .flat_map(|worker| match worker {
-                Ok(worker) => worker
-                    .join()
-                    .unwrap_or_else(|panic| panic::resume_unwind(panic)),
-                Err(chunk) => read(chunk),
-            })
-            .collect()
-    })
+    let chunks = paths.chunks(paths.len().div_ceil(threads)).collect();
+    ferret_threads::fan_out("ferret-stat", chunks, threads, read).concat()
 }
 
 /// What a listing has selected so far. Under `--sort` names are held, since

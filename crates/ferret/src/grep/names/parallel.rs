@@ -65,7 +65,7 @@ impl Walk<'_> {
         thread::scope(|scope| -> Result<(), String> {
             let start = &mut start;
             let quit = &quit;
-            let walked = thread::Builder::new().spawn_scoped(scope, move || {
+            let walked = ferret_threads::spawn(scope, "ferret-names", 0, move || {
                 if let Some((source, policy)) = start.take() {
                     self.list(source, policy, quit, &sender);
                 }
