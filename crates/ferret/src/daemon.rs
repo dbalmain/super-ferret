@@ -190,7 +190,7 @@ fn run(args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let socket = endpoint.socket();
     let listener = UnixListener::bind(&socket)?;
     let own_socket = fs::symlink_metadata(endpoint.socket())?;
-    let cleanup = SocketCleanup(&endpoint, own_socket.dev(), own_socket.ino());
+    let cleanup = SocketCleanup(&endpoint, (own_socket.dev(), own_socket.ino()));
     fs::set_permissions(endpoint.socket(), fs::Permissions::from_mode(0o600))?;
     let (server_send, server_receive) = mpsc::channel();
     spawn_accept(listener, server_send.clone(), endpoint_lock.try_clone()?);
@@ -229,7 +229,7 @@ fn run(args: impl Iterator<Item = OsString>) -> io::Result<()> {
         engine.close_writer();
     }
     // The lifetime-held endpoint lock excludes starters through cleanup.
-    let removed = remove_own_socket(&endpoint, &own_socket);
+    let removed = cleanup.remove();
     drop(cleanup);
     drop(endpoint_lock);
     // The accept error is why this host left. A removal failure still runs
@@ -239,18 +239,6 @@ fn run(args: impl Iterator<Item = OsString>) -> io::Result<()> {
     }
     removed?;
     Ok(())
-}
-/// Removes the endpoint's socket if it is still `own`. Never unlink a
-/// replacement created by somebody else after our socket vanished.
-fn remove_own_socket(endpoint: &Endpoint, own: &fs::Metadata) -> io::Result<()> {
-    if let Ok(current) = fs::symlink_metadata(endpoint.socket())
-        && current.dev() == own.dev()
-        && current.ino() == own.ino()
-    {
-        endpoint.remove_socket()
-    } else {
-        Ok(())
-    }
 }
 /// The index directory and idle timeout, from the environment and then
 /// `--index` and `--idle-ms`.
@@ -523,15 +511,15 @@ fn hello(destination: &Destination, host: &Host) -> io::Result<bool> {
 
 // Created after binding and before fallible setup; dropped before the
 // lifetime-held endpoint lock, including on fatal startup/accept errors.
-struct SocketCleanup<'a>(&'a Endpoint, u64, u64);
+struct SocketCleanup<'a>(&'a Endpoint, (u64, u64));
+impl SocketCleanup<'_> {
+    fn remove(&self) -> io::Result<()> {
+        self.0.remove_socket_if(self.1)
+    }
+}
 impl Drop for SocketCleanup<'_> {
     fn drop(&mut self) {
-        if let Ok(current) = fs::symlink_metadata(self.0.socket())
-            && current.dev() == self.1
-            && current.ino() == self.2
-        {
-            let _ = self.0.remove_socket();
-        }
+        let _ = self.remove();
     }
 }
 struct ClientCount<'a>(&'a Host);
@@ -560,7 +548,7 @@ fn pin(host: &Host) -> io::Result<QuerySession> {
     #[cfg(debug_assertions)]
     identity_checkpoint();
     let identity = fs::metadata(&host.index)?;
-    if format!("{:x}-{:x}", identity.dev(), identity.ino()) != host.identity {
+    if endpoint::directory_identity(&identity) != host.identity {
         return Err(io::Error::other("index directory identity changed"));
     }
     Ok(engine.pin())
