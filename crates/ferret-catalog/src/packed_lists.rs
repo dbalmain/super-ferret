@@ -3,6 +3,8 @@
 
 use intpack::{bits, pfor128};
 
+use crate::NameKey;
+
 /// An owned fixed-width array; its codec is intpack, not a second decoder.
 pub(crate) struct Keys {
     width: u32,
@@ -100,10 +102,12 @@ pub struct PackedNameLists {
     bytes: Vec<u8>,
 }
 impl PackedNameLists {
-    pub fn new<'a>(lists: impl Iterator<Item = &'a [u32]>) -> Self {
-        let mut builder = ListsBuilder::default();
+    pub fn new<'a>(lists: impl Iterator<Item = &'a [NameKey]>) -> Self {
+        let (mut builder, mut raw) = (ListsBuilder::default(), Vec::new());
         for list in lists {
-            builder.push(list);
+            raw.clear();
+            raw.extend(list.iter().map(|key| key.0));
+            builder.push(&raw);
         }
         Self::concat([builder])
     }
@@ -126,10 +130,12 @@ impl PackedNameLists {
     pub fn count(&self, list: u32) -> u32 {
         self.counts.get(list as usize)
     }
-    pub fn get(&self, list: u32, out: &mut Vec<u32>) {
+    pub fn get(&self, list: u32, out: &mut Vec<NameKey>) {
         let start = self.offsets.get_offset(list as usize);
         let end = self.offsets.get_offset(list as usize + 1);
-        pfor128::decode_sorted(self.count(list) as usize, &self.bytes[start..end], out);
+        let mut raw = Vec::new();
+        pfor128::decode_sorted(self.count(list) as usize, &self.bytes[start..end], &mut raw);
+        out.extend(raw.into_iter().map(NameKey));
     }
     pub fn bytes(&self) -> usize {
         self.counts.bytes() + self.offsets.bytes() + self.bytes.capacity()

@@ -92,7 +92,7 @@ fn corrupt() -> DecodeError {
 /// their names do. Valid only for the checkpoint that gave it; another
 /// checkpoint's key names something else or nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct NameKey(pub u32);
+pub struct NameKey(pub(crate) u32);
 
 impl NameKey {
     fn new(block: usize, slot: usize) -> Self {

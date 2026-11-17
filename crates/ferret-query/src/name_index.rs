@@ -401,7 +401,7 @@ impl NameIndex {
 
     /// The distinct-name keys holding every one of `terms`, ascending.
     fn term_keys(&self, names: &Names<'_>, terms: &[&[u8]]) -> Vec<NameKey> {
-        let mut candidates: Option<Vec<u32>> = None;
+        let mut candidates: Option<Vec<NameKey>> = None;
         let term_index = self.base.terms.get_or_init(|| build_terms(names));
         for term in terms {
             let mut keys = Vec::new();
@@ -413,11 +413,7 @@ impl NameIndex {
                 Some(current) => current.retain(|key| keys.binary_search(key).is_ok()),
             }
         }
-        candidates
-            .unwrap_or_default()
-            .into_iter()
-            .map(NameKey)
-            .collect()
+        candidates.unwrap_or_default()
     }
 
     /// How many name rows `scope` holds, or the whole catalog's for none;
@@ -445,7 +441,7 @@ impl NameIndex {
 /// Each token's names, as ascending [`NameKey`] values.
 fn build_terms(names: &Names<'_>) -> TermIndex {
     let started = std::time::Instant::now();
-    let mut terms: BTreeMap<Vec<u8>, Vec<u32>> = BTreeMap::new();
+    let mut terms: BTreeMap<Vec<u8>, Vec<NameKey>> = BTreeMap::new();
     let mut tokens = Vec::new();
     names.scan(None, |key, name, _| {
         tokens.clear();
@@ -453,7 +449,7 @@ fn build_terms(names: &Names<'_>) -> TermIndex {
         tokens.sort_unstable();
         tokens.dedup();
         for token in tokens.drain(..) {
-            terms.entry(token).or_default().push(key.0);
+            terms.entry(token).or_default().push(key);
         }
         ControlFlow::Continue(())
     });
