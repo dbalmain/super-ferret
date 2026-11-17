@@ -9,7 +9,10 @@ use crate::pattern::{PathGlob, glob_literal, regex_literal};
 /// a path glob's last component's.
 fn search_glob_literal(glob: &[u8]) -> Option<Vec<u8>> {
     if glob.contains(&b'/') {
-        PathGlob::new(glob, false).unwrap().name().and_then(glob_literal)
+        PathGlob::new(glob, false)
+            .unwrap()
+            .name()
+            .and_then(glob_literal)
     } else {
         glob_literal(&Glob::new(glob, Dialect::Search { fold: false }).unwrap())
     }

@@ -45,7 +45,12 @@ fn dialects_read_the_same_bytes_differently() {
         (b"[a\\-c]", escaping, b"b", Ok(false)),
         (b"[a\\-c]", escaping, b"-", Ok(true)),
         // Trailing backslash.
-        (b"a\\", &[GITIGNORE, OVERRIDE], b"a", Err(Error::TrailingBackslash)),
+        (
+            b"a\\",
+            &[GITIGNORE, OVERRIDE],
+            b"a",
+            Err(Error::TrailingBackslash),
+        ),
         (b"a\\", &[FIND, IFIND], b"a\\", Ok(false)),
         (b"a\\", &[SEARCH, ISEARCH], b"a\\", Ok(true)),
         // Unclosed brackets.
@@ -70,7 +75,12 @@ fn dialects_read_the_same_bytes_differently() {
         (b"[z-a]", &[GITIGNORE], b"z", Ok(true)),
         (b"[z-a]", &[GITIGNORE], b"m", Ok(false)),
         (b"[z-a]", &[FIND], b"z", Ok(false)),
-        (b"[z-a]", &[OVERRIDE, SEARCH], b"z", Err(Error::ReversedRange)),
+        (
+            b"[z-a]",
+            &[OVERRIDE, SEARCH],
+            b"z",
+            Err(Error::ReversedRange),
+        ),
         // Folding: literals and ranges fold, find's C-locale classes and
         // `[=x=]` do not.
         (b"*.RS", &[IFIND, ISEARCH], b"a.rs", Ok(true)),
@@ -102,9 +112,11 @@ fn atoms_join_literal_runs_and_star_runs() {
     };
     assert_eq!(&**run, b"a*b");
     assert!(glob.can_match());
-    assert!(!Glob::new(b"x[![:print:][:cntrl:]\x80-\xff]", FIND)
-        .unwrap()
-        .can_match());
+    assert!(
+        !Glob::new(b"x[![:print:][:cntrl:]\x80-\xff]", FIND)
+            .unwrap()
+            .can_match()
+    );
     assert!(Glob::new(b"**", FIND).unwrap().matches(b""));
     assert!(!Glob::new(b"?*", FIND).unwrap().matches(b""));
 }

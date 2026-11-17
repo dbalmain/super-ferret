@@ -51,7 +51,10 @@ impl Dialect {
     }
 
     fn fold(self) -> bool {
-        matches!(self, Self::Find { fold: true } | Self::Search { fold: true })
+        matches!(
+            self,
+            Self::Find { fold: true } | Self::Search { fold: true }
+        )
     }
 }
 

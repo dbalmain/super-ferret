@@ -24,7 +24,11 @@ enum Member {
     /// `plain` is an unescaped byte, the only kind that can be a range's
     /// hyphen. `exact` is a find `[=x=]` or `[.x.]`, which GNU leaves
     /// unfolded unless it ends a range.
-    Byte { value: u8, plain: bool, exact: bool },
+    Byte {
+        value: u8,
+        plain: bool,
+        exact: bool,
+    },
     Set(Class),
     /// A find class name GNU does not know: the bracket matches nothing.
     Invalid,

@@ -606,9 +606,7 @@ impl NameTest {
                 }
             }
             NameTest::Glob(glob, _) => glob.matches(name),
-            NameTest::Regex(regex, _) => {
-                ferret_verify::Matcher::is_match(regex, name)
-            }
+            NameTest::Regex(regex, _) => ferret_verify::Matcher::is_match(regex, name),
         }
     }
 

@@ -18,7 +18,9 @@ use super::Match;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Component {
-    Globstar { allow_zero: bool },
+    Globstar {
+        allow_zero: bool,
+    },
     Glob(Glob),
     /// An empty component, or a malformed class, which git silently makes
     /// unable to match rather than diagnosing the line.
@@ -162,7 +164,8 @@ impl Pattern {
             .into_iter()
             .map(|part| compile_component(&part, anchored, dialect))
             .collect();
-        if dialect == Dialect::Override && components.iter().any(|p| matches!(p, Component::Never)) {
+        if dialect == Dialect::Override && components.iter().any(|p| matches!(p, Component::Never))
+        {
             return Err("invalid glob character class or range".into());
         }
         if parsed.escaped_edge
