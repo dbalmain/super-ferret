@@ -328,7 +328,7 @@ fn check_names(l: &Layout, rows: &[u8], table: &[u8]) -> Result<usize, DecodeErr
     } else {
         1
     };
-    let names = crate::names::Names::view(table);
+    let names = crate::names::Names::framed(table, &crate::names::Names::frame(table));
     let per = l.names.div_ceil(threads).next_multiple_of(RUN);
     let ranges: Vec<_> = (0..threads)
         .map(|k| (k * per).min(l.names)..((k + 1) * per).min(l.names))

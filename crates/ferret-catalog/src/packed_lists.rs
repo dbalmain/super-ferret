@@ -1,11 +1,12 @@
 //! Packed byte strings and counted packed lists: the codec of the query's
 //! name term table, which catalog owns so that only it depends on intpack.
 
-use intpack::{bits, pfor128};
+use intpack::pfor128;
 
 use crate::NameKey;
+use crate::names::Packed;
 
-/// An owned fixed-width array; its codec is intpack, not a second decoder.
+/// An owned fixed-width array, in the name table's packed-part layout.
 pub(crate) struct Keys {
     width: u32,
     len: usize,
@@ -17,20 +18,21 @@ impl Keys {
         Self::from_values(values.iter().copied().map(u64::from))
     }
     fn from_values(values: impl ExactSizeIterator<Item = u64> + Clone) -> Self {
-        let len = values.len();
-        let width = u64::BITS - values.clone().max().unwrap_or(0).leading_zeros();
-        assert!(width <= 57, "packed offset exceeds addressable codec width");
-        let mut bytes = Vec::with_capacity((values.len() * width as usize).div_ceil(8) + 8);
-        let mut writer = bits::Writer::new(&mut bytes);
-        for value in values {
-            writer.put(value, width);
-        }
-        bytes.extend_from_slice(&[0; 8]);
+        let mut bytes = Vec::new();
+        Packed::write(values, &mut bytes);
+        let Ok(Packed { width, len, .. }) = Packed::open(&bytes) else {
+            panic!("packed offset exceeds addressable codec width")
+        };
         Self { width, len, bytes }
     }
     fn get_offset(&self, index: usize) -> usize {
         assert!(index < self.len, "resident packed key out of range");
-        bits::Reader::new(&self.bytes).get(index * self.width as usize, self.width) as usize
+        let packed = Packed {
+            width: self.width,
+            len: self.len,
+            data: &self.bytes[16..],
+        };
+        packed.get(index) as usize
     }
     pub(crate) fn get(&self, index: usize) -> u32 {
         self.get_offset(index) as u32

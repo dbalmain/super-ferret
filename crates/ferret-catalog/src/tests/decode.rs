@@ -689,7 +689,8 @@ fn siblings_out_of_order_fail_verify() {
 fn record(bytes: &[u8], row: usize) -> usize {
     let table = section_start(bytes, Section::NameTable);
     let end = table + section_len(bytes, Section::NameTable);
-    let names = crate::names::Names::view(&bytes[table..end]);
+    let image = &bytes[table..end];
+    let names = crate::names::Names::framed(image, &crate::names::Names::frame(image));
     table + crate::names::HEADER + names.order(NameId(row as u32)) as usize
 }
 

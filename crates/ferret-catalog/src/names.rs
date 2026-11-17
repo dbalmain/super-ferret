@@ -110,14 +110,14 @@ impl NameKey {
 
 /// An intpack array: `u64` width, `u64` length, the values, 8 zero bytes.
 #[derive(Clone, Copy)]
-struct Packed<'a> {
-    width: u32,
-    len: usize,
-    data: &'a [u8],
+pub(crate) struct Packed<'a> {
+    pub(crate) width: u32,
+    pub(crate) len: usize,
+    pub(crate) data: &'a [u8],
 }
 
 impl<'a> Packed<'a> {
-    fn write(values: impl ExactSizeIterator<Item = u64> + Clone, out: &mut Vec<u8>) {
+    pub(crate) fn write(values: impl ExactSizeIterator<Item = u64> + Clone, out: &mut Vec<u8>) {
         let width = u64::BITS - values.clone().max().unwrap_or(0).leading_zeros();
         out.extend_from_slice(&u64::from(width).to_le_bytes());
         out.extend_from_slice(&(values.len() as u64).to_le_bytes());
@@ -128,7 +128,7 @@ impl<'a> Packed<'a> {
         out.extend_from_slice(&[0; 8]);
     }
 
-    fn open(bytes: &'a [u8]) -> Result<Self, DecodeError> {
+    pub(crate) fn open(bytes: &'a [u8]) -> Result<Self, DecodeError> {
         let word = |at: usize| (at + 8 <= bytes.len()).then(|| u64_at(bytes, at));
         let (Some(width), Some(len)) = (word(0), word(8)) else {
             return Err(corrupt());
@@ -147,7 +147,7 @@ impl<'a> Packed<'a> {
     }
 
     #[inline]
-    fn get(&self, i: usize) -> u64 {
+    pub(crate) fn get(&self, i: usize) -> u64 {
         debug_assert!(i < self.len);
         bits::Reader::new(self.data).get(i * self.width as usize, self.width)
     }
@@ -196,13 +196,6 @@ impl<'a> Names<'a> {
         }
         names.check_frame()?;
         Ok(names)
-    }
-
-    /// Views an image [`Names::open`] has checked. Every name read and
-    /// name search starts here, so it splits the image without checking it
-    /// again.
-    pub(crate) fn view(image: &'a [u8]) -> Self {
-        Self::framed(image, &Self::frame(image))
     }
 
     /// The frame of an image [`Names::open`] has checked.
