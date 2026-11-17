@@ -54,6 +54,9 @@ impl Names<'_> {
                 search(&mut joined, &mut starts, &mut keys);
             }
         }
-        search(&mut joined, &mut starts, &mut keys);
+        // An empty needle finds a match even in no bytes, which no name holds.
+        if !joined.is_empty() {
+            search(&mut joined, &mut starts, &mut keys);
+        }
     }
 }

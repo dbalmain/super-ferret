@@ -523,17 +523,22 @@ impl<'a> Names<'a> {
         let mut postings = Postings::new(self);
         let (mut block, mut starts) = (usize::MAX, Vec::new());
         for &key in keys {
+            if key.block() >= self.blocks() {
+                break;
+            }
             if key.block() != block {
                 block = key.block();
-                let first = self.starts.get(block);
+                // Each name's first posting, then the block's end. A
+                // malformed count is cut to the block's own postings.
+                let (first, last) = (self.starts.get(block), self.starts.get(block + 1));
                 self.block_counts(block, &mut starts);
                 let mut at = first;
                 for count in &mut starts {
                     let rows = *count;
-                    *count = at as u32;
+                    *count = at.min(last) as u32;
                     at += u64::from(rows);
                 }
-                starts.push(at as u32);
+                starts.push(at.min(last) as u32);
             }
             if let (Some(&from), Some(&to)) = (starts.get(key.slot()), starts.get(key.slot() + 1)) {
                 postings.rows(from as usize, to as usize, out);

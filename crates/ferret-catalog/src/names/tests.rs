@@ -309,7 +309,8 @@ fn an_empty_image_opens_with_no_names() {
     assert_eq!((names.rows, names.distinct), (0, 0));
     assert!(all_keys(&names).is_empty());
     let mut out = Vec::new();
-    names.containing(|hay, _| (!hay.is_empty()).then_some(0), &mut out);
+    // An empty needle matches anywhere, even in no bytes.
+    names.containing(|_, from| Some(from), &mut out);
     assert!(out.is_empty());
     assert!(Names::open(&image, 1).is_err());
 }
