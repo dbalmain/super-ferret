@@ -9025,3 +9025,31 @@ fact that would change it: the daemon log not being read by anyone; then A.
 
 > Dave (2026-11-17, in chat): agrees with the recommendation. **Answer: B,
 > degrade and log once.**
+
+## D153 — Whether the checkpoint stores a document-to-names inverse
+
+**Status: open (2026-11-18).**
+
+**Question:** Should the checkpoint store a document-to-names inverse, so that
+a one-shot content search stops paying the full `DocNames` build?
+
+**Evidence** (Ryzen 9 9955HX, release, `FERRET_NO_DAEMON=1`): `DocNames::new`
+takes 216-223 ms on the i13 `nix` corpus (12.6M names, 7.2M documents; holds
+58 MB, peak about 111 MB above the pre-build level), and 24 ms on a 1.7M-name
+Nix-store copy, about 30% of a selective one-shot content search there
+(80.8 ms). The read-only catalog has no inode-to-names or document-to-inode
+route, so any lazy form still passes every name. Two in-place speedups were
+tried and reverted (internal iteration: no gain; an inode-to-document table:
+about 10% for a new catalog API). The daemon caches the build per catalog
+generation and carries it across small changes.
+
+| Option | Cost | Buys | Forecloses |
+| --- | --- | --- | --- |
+| A. Leave it | About 25 ms per one-shot content search at 1.7M names, 220 ms at 12.6M | No format change; daemon users already never pay it | Nothing |
+| B. Store an inverse in the checkpoint (document to first name, or inode to names) | About 21-29 MB at nix scale (6-9% of the 327 MB file) plus time at every checkpoint write; a format change | Lookup cost scales with matched documents only | Works against this stretch's density goal |
+| C. A targeted build per query from the candidate set | Estimated (not built) 80-90 ms at 12.6M; new plumbing through ferret-query's content and verify paths | Shrinks the one-shot cost about 2.5x with no format change | Still passes every name |
+
+Recommendation: A. Most content searches go through the daemon, where the
+build is cached. The fact that would change it: evidence that one-shot
+content search on catalogs of 5M+ names is a common path; then B, the only
+option that removes the cost rather than shrinking it.
