@@ -4,7 +4,7 @@ Contract for `ferret grep [OPTIONS] PATTERN [PATH...]`, following ripgrep
 15.2.0, also the grep-compat oracle pin. Dave reproduced key cases on 15.1.0;
 that corroborates those cases, not a second oracle pin. **Contract updated 2026-10-16 against answered D72–D75 and the merged scan
 work (2026-10-13–15).** D62
-requires this CLI; [FIND.md](FIND.md), D47 and [S3.md](S3.md) set its indexed
+requires this CLI; [FIND.md](FIND.md), D47 and [S3.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S3.md) set its indexed
 model. Anything not promised here is not promised. D72–D75 are answered in
 [DECISIONS.md](DECISIONS.md).
 
@@ -214,7 +214,7 @@ or positions; density remains the priority. Trigram indexes are optional.
 
 **Scan update (2026-10-16):** D76 C chose parallel verification before new
 screens; the shared scan now has worker-owned candidate work, bracketed
-streaming reads and required-run verification. SCAN.md reports roughly
+streaming reads and required-run verification. [SCAN.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCAN.md) reports roughly
 139–154 ms warm and 3.4–4.2 s cold against rg’s 154–178 ms and 5.1–6.1 s on
 its corpus after review fixes. These are search/name-output measurements, not
 a grep line-output benchmark or a general guarantee. The earlier warning that
@@ -1131,7 +1131,7 @@ capture buffer. The same typed host adapter supplies search’s legacy optional
 read result. There is no query-to-crawl/policy edge or new executor.
 
 M1 emitted file groups sequentially. M2 extends the same verification scheduler
-to line groups, using D77's thread setting as described below. SCAN.md's parallel
+to line groups, using D77's thread setting as described below. [SCAN.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCAN.md)'s parallel
 search numbers are consequently not M1 grep timings. Resident content-search
 names still build on Engine open (D78 A); M3 names-only uses the lazy Catalog
 route described above.
@@ -1311,7 +1311,7 @@ M8 replacement; M9 JSON. Include positive/zero-result queries and synthetic
 Change the plan if selective warm p90 is slower than rg or reads over half the
 selected bytes: measure stronger screening before engine work. The original
 S3 measurement read ~1.38 GB for ~8 MB of rare-literal matches; four-key trimming
-explained only 2.4%. D76 C and SCAN.md supersede that serial latency baseline
+explained only 2.4%. D76 C and [SCAN.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCAN.md) supersede that serial latency baseline
 (update 2026-10-16), not the candidate-volume concern. If post-screening verification exceeds half of p90 and the
 engine exceeds half of verification, revisit D17. If broad scans are over 2×
 rg's comparable p90, fix enumeration/streaming or reopen D72; if new-name misses
@@ -1339,7 +1339,7 @@ Hyperfine `--shell=bash`, ten warmups / 30 runs: local 14.77 ms versus daemon
 length-delimited raw stdout/stderr payloads, preserving stream order, explicit
 flush boundaries, cancellation and native end status; JSON remains the control
 codec. Round 1 retained find's base64 JSON frames; Round 2 implements the negotiated
-raw payload codec described in S1B.md.
+raw payload codec described in [S1B.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S1B.md).
 
 ## Answered decisions (checked 2026-10-16)
 

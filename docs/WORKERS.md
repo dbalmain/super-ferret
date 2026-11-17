@@ -137,7 +137,7 @@ atomic counter and post each finished position to its batch's slot in a ring of
 `threads * 16` slots. The caller takes batches strictly in order, partial
 batches included. The wake protocol pairs a sequentially consistent store with a
 "someone is waiting" word so that nobody signals a thread that is not asleep;
-that is what took futex calls per query from 994,206 to 766 (SCAN.md step 1).
+that is what took futex calls per query from 994,206 to 766 ([SCAN.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCAN.md) step 1).
 Reads reserve bytes from the shared `Budget`.
 
 ### CW: the crawl's directory jobs (`walk/schedule.rs`)
@@ -282,12 +282,12 @@ queue: a ring slot protocol is not a feed is not a lending queue.
 |     | to 20.1 (8 thr), 25.5 (32), 17.8 (dflt)   |                   |
 | EX  | fresh 48k-file index: 6.9 to 6.0 s at 16  | `extract.rs`      |
 |     | ahead; 3.7 to 3.2 s at 64, +25 MB peak    | comment           |
-| VR  | futex calls per query 994,206 to 766;     | SCAN.md steps 1-2 |
+| VR  | futex calls per query 994,206 to 766;     | [SCAN.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCAN.md) steps 1-2 |
 |     | ring 4 to 16 per thread removed ~30 ms    |                   |
 |     | of waiting per worker in a 160 ms scan    |                   |
 | CW  | `$HOME` warm, 16 workers: 0.097 s;        | D24               |
 |     | `~/w`: 0.018 s                            |                   |
-| FO  | catalog setup on threads: e2e warm        | SCAN.md           |
+| FO  | catalog setup on threads: e2e warm        | [SCAN.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCAN.md)           |
 |     | 163-175 to 146-155 ms (ci)                | "parallel setup"  |
 
 D108 is not a latency number: it decided that a refused grep thread degrades the
@@ -401,7 +401,7 @@ touches a scheduler crate. One benchmark at a time on the machine.
    These catch a lost descriptor reservation, which the gates cannot: dropping
    it costs 20 to 49 ms and changes no output.
 3. **Move `fan_out`; adopt in catalog and the `--sort modified` stat fan.**
-   Hold: the SCAN.md end-to-end warm figure for a one-shot search (139-151 ms ci
+   Hold: the [SCAN.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCAN.md) end-to-end warm figure for a one-shot search (139-151 ms ci
    at `111d2bc`), which includes catalog setup on threads.
 4. **Refusal handling in CW, EX and the index forks.** This is a behaviour
    change (see the brief below). Hold: `$HOME` warm crawl at 16 workers, 0.097 s
@@ -442,7 +442,7 @@ essential.
   query in the hundreds; EX bounds result bytes (keys reach four times a
   document's size) and claims from an iterator, one document at a time. A shared
   ring would need both bounds and both claim shapes in the hot path of
-  `ferret search`. If tried, VR must hold the SCAN.md figures and EX the 3.2 s
+  `ferret search`. If tried, VR must hold the [SCAN.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCAN.md) figures and EX the 3.2 s
   fresh index; I would not try it.
 - **FO and VR or EX.** FO's caller works and nothing is bounded, because setup
   tasks are few and large. It moves into the crate as it is.

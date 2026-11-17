@@ -3,7 +3,7 @@
 //! planner share, so the two cannot disagree about what a blob is. Trigrams
 //! never consult it, so `grep:` and regex still see every byte.
 //!
-//! Measurements in docs/TOKENS.md show that the detector halves codec 1's term
+//! Measurements in https://github.com/dbalmain/super-ferret-archive/blob/main/docs/TOKENS.md show that the detector halves codec 1's term
 //! index for 2.6% more follow CPU on `$HOME`. Its false suppressions are
 //! identifiers built from short capitalised words and digits (about 4% of
 //! reviewed code runs) and SVG path data. Changing anything here changes what
