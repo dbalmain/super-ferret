@@ -198,11 +198,21 @@ impl LiveWalk {
             unreachable!("descend found the catalog")
         };
         let mut listing = Listing::begin(&self.children);
+        // A name in two parts (D149) is joined here once for its tests.
+        let mut joined = Vec::new();
         for child in catalog.entries(dir) {
             #[cfg(test)]
             if let Some(listed) = &self.on_listed {
                 listed();
             }
+            let bytes = match child.bytes.contiguous() {
+                Some(bytes) => bytes,
+                None => {
+                    joined.clear();
+                    child.bytes.push_to(&mut joined);
+                    &joined[..]
+                }
+            };
             if listing.cancelled_at(stopped) {
                 // `catalog` is still borrowed here, so cancel_listing's
                 // `&mut self` is out of reach.
@@ -219,7 +229,7 @@ impl LiveWalk {
                     .options
                     .guard
                     .as_ref()
-                    .is_some_and(|guard| !guard.matches(catalog_kind(child.kind), child.bytes))
+                    .is_some_and(|guard| !guard.matches(catalog_kind(child.kind), bytes))
             {
                 continue;
             }
@@ -231,14 +241,14 @@ impl LiveWalk {
             // catalog's stored listing has no way to know that already
             // happened - GNU's live readdir simply never lists it.
             if self.options.live_checks {
-                let missing = missing_now(entry, handle.as_ref(), child.bytes);
+                let missing = missing_now(entry, handle.as_ref(), bytes);
                 let removed_here = matches!(child.target, Target::Inode(id) if self.removed_children.as_ref().is_some_and(|removed| lock(removed).entries.contains(&id)));
                 if missing && (child.kind != Kind::Dir || removed_here) {
                     continue;
                 }
             }
             self.children.push(
-                child.bytes,
+                bytes,
                 Some(catalog_kind(child.kind)),
                 Some(child.target),
                 Some(dir),

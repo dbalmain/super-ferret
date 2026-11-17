@@ -104,7 +104,7 @@ impl Final<'_> {
                 if !protection.edges.is_empty()
                     && let Some(id) = dir.id
                     && self.old.is_live_inode(InoId(id))
-                    && let Some(name) = self.old.lookup(InoId(id), f.name)
+                    && let Some(name) = f.name.with(|name| self.old.lookup(InoId(id), name))
                     && protection.edges.contains(&name.0)
                 {
                     return false;
@@ -226,7 +226,7 @@ impl Final<'_> {
             let parent = dirs[tokens[&f.parent]]
                 .id
                 .ok_or_else(|| invalid("collapsed file parent"))?;
-            self.edge(parent, id, f.name, f.revealed)?;
+            f.name.with(|name| self.edge(parent, id, name, f.revealed))?;
         }
         Ok(())
     }

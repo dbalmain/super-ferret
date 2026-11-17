@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, OnceLock, PoisonError, TryLockError, Weak};
 use std::time::Duration;
 
-use ferret_catalog::InoId;
+use ferret_catalog::{InoId, NameBytes};
 use rustix::fs::open;
 
 use super::*;
@@ -371,7 +371,7 @@ fn root_path(catalog: &Catalog, root: InoId) -> Result<&std::ffi::OsStr, Content
 
 impl Held {
     /// How much of the held chain is `chain`'s, under `root`.
-    fn kept(&self, root: InoId, chain: &[(InoId, &[u8])]) -> usize {
+    fn kept(&self, root: InoId, chain: &[(InoId, NameBytes<'_>)]) -> usize {
         if self.fds.first().is_none_or(|level| level.id != root) {
             return 0;
         }
@@ -391,7 +391,7 @@ impl Held {
         catalog: &Catalog,
         root: InoId,
         path: &std::ffi::OsStr,
-        chain: &[(InoId, &[u8])],
+        chain: &[(InoId, NameBytes<'_>)],
     ) -> Result<Option<OwnedFd>, ContentFault> {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
         let mut unheld = None;
@@ -411,13 +411,16 @@ impl Held {
                 (Some(fd), _) | (None, Some(Level { fd, .. })) => fd,
                 (None, None) => return Err(ContentFault::Changed),
             };
-            let fd = openat(
-                parent,
-                std::ffi::OsStr::from_bytes(bytes),
-                flags | OFlags::NOFOLLOW,
-                Mode::empty(),
-            )
-            .map_err(|e| ContentFault::Open(e.into()))?;
+            let fd = bytes
+                .with(|bytes| {
+                    openat(
+                        parent,
+                        std::ffi::OsStr::from_bytes(bytes),
+                        flags | OFlags::NOFOLLOW,
+                        Mode::empty(),
+                    )
+                })
+                .map_err(|e| ContentFault::Open(e.into()))?;
             check_directory(&fd, catalog, id)?;
             match unheld.is_none() && self.budget.take() {
                 true => self.fds.push(Level { id, fd }),

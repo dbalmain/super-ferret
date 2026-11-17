@@ -3,11 +3,12 @@
 //! owns the packed lists. Base state is shared, delta estimates are per view.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use ferret_catalog::{
-    Catalog, Generation, Handle, InoId, NameId, PackedNameLists, PackedStrings, ResidentNames,
+    Catalog, Generation, Handle, InoId, NameId, NameKey, Names, PackedNameLists, PackedStrings,
     RetryFromCurrent, Target,
 };
 
@@ -27,9 +28,6 @@ pub struct NameEstimate {
 }
 
 struct Base {
-    /// The interned names of a catalog opened without them, built with the
-    /// base; `None` when the catalog holds them ([`Catalog::into_resident`]).
-    owned: Option<Arc<ResidentNames>>,
     terms: OnceLock<TermIndex>,
     /// Built by the first scoped selection: an unscoped one-shot search
     /// never reads them (2.9 of its 21 ms on 227k names).
@@ -38,8 +36,8 @@ struct Base {
 }
 
 impl Base {
-    /// The base of `checkpoint`, with its own interned names when `raw`.
-    fn build(checkpoint: &Catalog, raw: bool) -> Self {
+    /// The base of `checkpoint`.
+    fn build(checkpoint: &Catalog) -> Self {
         let live_scopes = checkpoint
             .dir_ids()
             .filter(|&dir| {
@@ -47,7 +45,6 @@ impl Base {
             })
             .collect();
         Base {
-            owned: raw.then(|| Arc::new(checkpoint.build_resident_names())),
             terms: OnceLock::new(),
             scopes: OnceLock::new(),
             live_scopes,
@@ -112,7 +109,8 @@ pub struct NameIndex {
     generation: Generation,
     base: Arc<Base>,
     delta: BTreeMap<Vec<u8>, Vec<NameId>>,
-    counts: BTreeMap<u32, i64>,
+    /// Each checkpoint name's rows the view suppressed, negated.
+    counts: BTreeMap<NameKey, i64>,
     scope_changes: BTreeMap<InoId, i64>,
     unknown_scopes: BTreeSet<InoId>,
     live_scopes: bool,
@@ -130,12 +128,10 @@ struct PlanCounters {
 /// plan is selected, so common scoped names do not allocate a global hit list.
 pub struct NameSelection {
     pub estimate: NameEstimate,
-    base: Vec<u32>,
+    base: Vec<NameKey>,
     delta: Vec<NameId>,
     generation: Generation,
     scope: Option<InoId>,
-    /// The index's own interned names, for a catalog without them.
-    owned: Option<Arc<ResidentNames>>,
 }
 
 impl NameIndex {
@@ -144,22 +140,14 @@ impl NameIndex {
     }
 
     /// Shares the immutable base only within the same checkpoint epoch.
-    /// A catalog opened without interned names gets its own, built here.
     pub fn adopt(catalog: &Catalog, previous: Option<&Self>) -> Self {
-        let raw = catalog.resident_names().is_none();
         let checkpoint = catalog.checkpoint_base();
         let base = previous
             .filter(|old| {
                 old.generation.checkpoint == catalog.generation().checkpoint
                     && old.generation.incarnation == catalog.generation().incarnation
-                    && old.base.owned.is_some() == raw
             })
-            .map_or_else(
-                || Arc::new(Base::build(&checkpoint, raw)),
-                |old| old.base.clone(),
-            );
-        let owned = base.owned.clone();
-        let names = interned(catalog, owned.as_deref());
+            .map_or_else(|| Arc::new(Base::build(&checkpoint)), |old| old.base.clone());
         let mut out = Self {
             generation: catalog.generation(),
             base,
@@ -171,7 +159,7 @@ impl NameIndex {
             counters: previous
                 .map_or_else(|| Arc::new(PlanCounters::default()), |p| p.counters.clone()),
         };
-        out.count_suppressed(catalog, &checkpoint, names);
+        out.count_suppressed(catalog, &checkpoint);
         out.count_delta(catalog, &checkpoint);
         out.propagate_scope_changes(catalog, &checkpoint);
         out.live_scopes = out.has_live_scopes(catalog);
@@ -179,7 +167,8 @@ impl NameIndex {
     }
 
     /// Uncounts each checkpoint name the view suppressed.
-    fn count_suppressed(&mut self, catalog: &Catalog, checkpoint: &Catalog, names: &ResidentNames) {
+    fn count_suppressed(&mut self, catalog: &Catalog, checkpoint: &Catalog) {
+        let names = checkpoint.name_table();
         for id in catalog.suppressed_base_names() {
             *self.counts.entry(names.key(id)).or_default() -= 1;
             let edge = checkpoint.name(id);
@@ -302,10 +291,11 @@ impl NameIndex {
         )
     }
 
-    /// Includes the interned names it built for a raw catalog.
+    /// What the index holds beside the catalog: the name table is the
+    /// checkpoint's, read in place.
     pub fn bytes(&self) -> usize {
         let (terms, scopes, delta) = self.byte_counts();
-        self.base.owned.as_ref().map_or(0, |names| names.bytes()) + terms + scopes + delta
+        terms + scopes + delta
     }
 
     fn scope_bytes(&self) -> usize {
@@ -347,18 +337,25 @@ impl NameIndex {
         let scope = scope
             .map(|handle| catalog.checked_inode(handle))
             .transpose()?;
-        let names = interned(catalog, self.base.owned.as_deref());
-        let mut keys = self.term_keys(names, terms);
+        let names = catalog.name_table();
+        let mut keys = Vec::new();
         let mut hits = 0u64;
-        keys.retain(|&key| {
-            let count = i64::from(names.count(key)) + self.counts.get(&key).copied().unwrap_or(0);
+        let mut keep = |key: NameKey, name: &[u8], rows: u32| {
+            let count = i64::from(rows) + self.counts.get(&key).copied().unwrap_or(0);
             assert!(count >= 0, "negative effective posting count");
-            let keep = count != 0 && matches(names.distinct_name(key));
-            if keep {
+            if count != 0 && matches(name) {
                 hits += count as u64;
+                keys.push(key);
             }
-            keep
-        });
+        };
+        if terms.is_empty() {
+            names.scan(|key, name, rows| {
+                keep(key, name, rows);
+                ControlFlow::Continue(())
+            });
+        } else {
+            names.each_of(&self.term_keys(&names, terms), keep);
+        }
         let mut delta = Vec::new();
         for (name, rows) in &self.delta {
             if terms.iter().all(|term| ferret_text::has_token(name, term)) && matches(name) {
@@ -393,29 +390,24 @@ impl NameIndex {
             delta,
             generation: self.generation,
             scope,
-            owned: self.base.owned.clone(),
         })
     }
 
-    /// The distinct-name keys holding every term; all keys for no terms.
-    fn term_keys(&self, names: &ResidentNames, terms: &[&[u8]]) -> Vec<u32> {
-        if terms.is_empty() {
-            (0..names.distinct_count()).collect()
-        } else {
-            let mut candidates: Option<Vec<u32>> = None;
-            let term_index = self.base.terms.get_or_init(|| build_terms(names));
-            for term in terms {
-                let mut keys = Vec::new();
-                if let Ok(list) = term_index.terms.binary_search(term) {
-                    term_index.keys.get(list as u32, &mut keys);
-                }
-                match &mut candidates {
-                    None => candidates = Some(keys),
-                    Some(current) => current.retain(|key| keys.binary_search(key).is_ok()),
-                }
+    /// The distinct-name keys holding every one of `terms`, ascending.
+    fn term_keys(&self, names: &Names<'_>, terms: &[&[u8]]) -> Vec<NameKey> {
+        let mut candidates: Option<Vec<u32>> = None;
+        let term_index = self.base.terms.get_or_init(|| build_terms(names));
+        for term in terms {
+            let mut keys = Vec::new();
+            if let Ok(list) = term_index.terms.binary_search(term) {
+                term_index.keys.get(list as u32, &mut keys);
             }
-            candidates.unwrap_or_default()
+            match &mut candidates {
+                None => candidates = Some(keys),
+                Some(current) => current.retain(|key| keys.binary_search(key).is_ok()),
+            }
         }
+        candidates.unwrap_or_default().into_iter().map(NameKey).collect()
     }
 
     /// How many name rows `scope` holds, or the whole catalog's for none;
@@ -440,29 +432,21 @@ impl NameIndex {
     }
 }
 
-/// The interned base names: the catalog's when it holds them, else the ones
-/// built with the index.
-fn interned<'a>(catalog: &'a Catalog, owned: Option<&'a ResidentNames>) -> &'a ResidentNames {
-    catalog
-        .resident_names()
-        .or(owned)
-        .unwrap_or_else(|| unreachable!("a raw catalog's index builds its names"))
-}
-
-fn build_terms(names: &ResidentNames) -> TermIndex {
+/// Each token's names, as ascending [`NameKey`] values.
+fn build_terms(names: &Names<'_>) -> TermIndex {
     let started = std::time::Instant::now();
     let mut terms: BTreeMap<Vec<u8>, Vec<u32>> = BTreeMap::new();
-    for key in 0..names.distinct_count() {
-        let mut tokens = Vec::new();
-        ferret_text::tokens(names.distinct_name(key), |token| {
-            tokens.push(token.to_vec())
-        });
+    let mut tokens = Vec::new();
+    names.scan(|key, name, _| {
+        tokens.clear();
+        ferret_text::tokens(name, |token| tokens.push(token.to_vec()));
         tokens.sort_unstable();
         tokens.dedup();
-        for token in tokens {
-            terms.entry(token).or_default().push(key);
+        for token in tokens.drain(..) {
+            terms.entry(token).or_default().push(key.0);
         }
-    }
+        ControlFlow::Continue(())
+    });
     let strings = terms.keys().cloned().collect::<Vec<_>>();
     let keys = PackedNameLists::new(terms.values().map(Vec::as_slice));
     TermIndex {
@@ -480,10 +464,7 @@ impl NameSelection {
         let mut rows = Vec::new();
         match self.estimate.plan {
             NamePlan::Postings => {
-                let names = interned(catalog, self.owned.as_deref());
-                for &key in &self.base {
-                    names.postings(key, &mut rows);
-                }
+                catalog.name_table().rows_of(&self.base, &mut rows);
                 rows.retain(|&id| catalog.base_name_live(NameId(id)));
                 rows.sort_unstable();
                 let mut delta: Vec<_> = self.delta.iter().map(|id| id.0).collect();

@@ -266,24 +266,29 @@ fn copy_edge(
     let edge = old.name(name);
     let Target::Inode(id) = edge.target() else {
         if let Target::Ignored(kind) = edge.target() {
-            batch.ignored(parent, edge.bytes, kind);
+            edge.bytes.with(|name| batch.ignored(parent, name, kind));
         }
         return Some(());
     };
     if old.is_directory(id) {
         let revealed = old.is_revealed(name);
-        return copy_subtree(old, batch, id, Some(parent), edge.bytes, revealed, markers);
+        return edge.bytes.with(|name| {
+            copy_subtree(old, batch, id, Some(parent), name, revealed, markers)
+        });
     }
     let inode = old.inode(id);
     if old.kind(id) == Kind::Symlink {
-        batch.retained_file(
-            parent,
-            edge.bytes,
-            inode.stat,
-            Content::Unindexed,
-            Some(old.link_target(id)?),
-            old.is_revealed(name),
-        );
+        let target = old.link_target(id)?;
+        edge.bytes.with(|bytes| {
+            batch.retained_file(
+                parent,
+                bytes,
+                inode.stat,
+                Content::Unindexed,
+                Some(target),
+                old.is_revealed(name),
+            )
+        });
     } else {
         let content = match inode.state {
             ContentState::Unindexed => Content::Unindexed,
@@ -291,14 +296,16 @@ fn copy_edge(
             ContentState::Fault => Content::Fault,
             ContentState::Hashed => Content::Hashed(old.doc_hash(inode.doc?)?),
         };
-        batch.retained_file(
-            parent,
-            edge.bytes,
-            inode.stat,
-            content,
-            None,
-            old.is_revealed(name),
-        );
+        edge.bytes.with(|bytes| {
+            batch.retained_file(
+                parent,
+                bytes,
+                inode.stat,
+                content,
+                None,
+                old.is_revealed(name),
+            )
+        });
     }
     Some(())
 }

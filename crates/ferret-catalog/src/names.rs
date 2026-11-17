@@ -440,6 +440,36 @@ impl<'a> Names<'a> {
         }
     }
 
+    /// Calls `f(key, name, rows)` for each of `keys`, which must ascend, as
+    /// [`Names::scan`] does for all of them: each block is read once.
+    pub fn each_of(&self, keys: &[NameKey], mut f: impl FnMut(NameKey, &[u8], u32)) {
+        debug_assert!(keys.is_sorted());
+        let (mut buf, mut counts) = (Vec::with_capacity(256), Vec::new());
+        let mut rest = keys;
+        while let Some(&first) = rest.first() {
+            let block = first.block();
+            let here = rest.partition_point(|key| key.block() == block);
+            let (mine, after) = rest.split_at(here);
+            rest = after;
+            self.block_counts(block, &mut counts);
+            let at = self.span(block).0;
+            let mut want = mine.iter().peekable();
+            self.records(block, |slot, p, _| {
+                let Some(&&key) = want.peek() else {
+                    return ControlFlow::Break(());
+                };
+                if key.slot() == slot {
+                    want.next();
+                    buf.clear();
+                    self.name_at(at, p).push_to(&mut buf);
+                    f(key, &buf, counts.get(slot).copied().unwrap_or(0));
+                }
+                ControlFlow::Continue(())
+            });
+            assert!(want.peek().is_none(), "no name {:?}", want.peek());
+        }
+    }
+
     /// Appends, ascending, the rows of each of `keys`, which must ascend.
     /// Rows within one key ascend; across keys they do not.
     pub fn rows_of(&self, keys: &[NameKey], out: &mut Vec<u32>) {

@@ -5,7 +5,7 @@
 use std::fmt;
 use std::ops::ControlFlow;
 
-use ferret_catalog::{Catalog, InoId, Kind, Kinds, Name, NameId, OpenError, RUN};
+use ferret_catalog::{Catalog, InoId, Kind, Kinds, Name, NameBytes, NameId, OpenError, RUN};
 
 use crate::query::{Cmp, MetaTest, NameTest, Query, Strategy};
 
@@ -371,29 +371,24 @@ impl<'c> Run<'_, 'c> {
         &mut self,
         emit: &mut impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<(), RunError> {
-        if self.catalog.resident_names().is_some() {
-            return self.all_names(emit);
-        }
         let query = self.query;
         let Some(driver) = &query.driver else {
             return Ok(());
         };
         let catalog = self.catalog;
-        let (heap, names, mut kinds) =
-            (catalog.name_heap(), catalog.name_reader(), catalog.kinds());
-        let count = catalog.base_name_count();
+        let (names, mut kinds) = (catalog.name_reader(), catalog.kinds());
         let skip = matches!(query.names.get(driver.from), Some(NameTest::Substring(_)))
             .then_some(driver.from);
-        let (mut from, mut next) = (0, 0);
-        while let Some(hit) = driver.finder.find_from(heap, from) {
-            let id = locate(catalog, hit, next);
-            next = id.0 + 1;
+        // The names holding the literal, then their rows in row order, so
+        // results arrive grouped by parent as a scan of the rows would.
+        let table = catalog.name_table();
+        let mut keys = Vec::new();
+        table.containing(|hay, from| driver.finder.find_from(hay, from), &mut keys);
+        let mut rows = Vec::new();
+        table.rows_of(&keys, &mut rows);
+        rows.sort_unstable();
+        for id in rows.into_iter().map(NameId) {
             // One test per name however often it matches.
-            from = if next < count {
-                catalog.name_start(NameId(next))
-            } else {
-                heap.len()
-            };
             if !catalog.base_name_live(id) {
                 continue;
             }
@@ -501,7 +496,7 @@ impl<'c> Run<'_, 'c> {
             .names
             .iter()
             .enumerate()
-            .all(|(i, test)| Some(i) == skip || test.matches(name.bytes));
+            .all(|(i, test)| Some(i) == skip || name.bytes.with(|bytes| test.matches(bytes)));
         if structural || !names_pass {
             return Ok(ControlFlow::Continue(()));
         }
@@ -603,13 +598,13 @@ impl<'c> Run<'_, 'c> {
     }
 
     /// Sets `path` to `parent`'s path plus `name`.
-    fn resolve(&mut self, parent: InoId, name: &[u8]) {
+    fn resolve(&mut self, parent: InoId, name: NameBytes<'_>) {
         let prefix = match self.dir {
             Some((dir, len)) if dir == parent => len,
             _ => self.enter(parent),
         };
         self.path.truncate(prefix);
-        self.path.extend_from_slice(name);
+        name.push_to(&mut self.path);
     }
 
     /// Sets `path` to `dir`'s path and a `/`, and returns its length.
@@ -630,7 +625,7 @@ impl<'c> Run<'_, 'c> {
             }
         }
         match edge {
-            Some(edge) => self.path.extend_from_slice(edge.bytes),
+            Some(edge) => edge.bytes.push_to(&mut self.path),
             None => catalog.dir_path(dir, &mut self.path),
         }
         push_slash(&mut self.path);
@@ -662,29 +657,4 @@ fn and_runs(pass: &mut [u64], mut test: impl FnMut(usize, u64) -> u64) {
 fn word(bits: impl Iterator<Item = bool>) -> u64 {
     bits.enumerate()
         .fold(0, |word, (i, bit)| word | u64::from(bit) << i)
-}
-
-/// The name holding heap offset `hit`, searching forwards from `from`:
-/// hits arrive in heap order, so a gallop from the last hit's successor
-/// costs O(log gap) rather than a binary search over every name.
-fn locate(catalog: &Catalog, hit: usize, from: u32) -> NameId {
-    let count = catalog.base_name_count();
-    let starts_by = |id: u32| catalog.name_start(NameId(id)) <= hit;
-    // Invariant: `lo` starts at or before `hit`; `hi` is past it or `count`.
-    let (mut lo, mut step) = (from, 1);
-    let mut hi = from + 1;
-    while hi < count && starts_by(hi) {
-        lo = hi;
-        hi = hi.saturating_add(step).min(count);
-        step *= 2;
-    }
-    while hi - lo > 1 {
-        let mid = lo + (hi - lo) / 2;
-        if starts_by(mid) {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    NameId(lo)
 }

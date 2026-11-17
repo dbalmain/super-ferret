@@ -417,7 +417,7 @@ impl Query {
     /// A name or metadata test on one row. A content atom is the caller's.
     pub(crate) fn test_row(&self, catalog: &Catalog, row: &Row<'_>, test: &Test) -> Truth {
         match test {
-            Test::Name(t) => t.matches(catalog.name(row.name).bytes).into(),
+            Test::Name(t) => catalog.name(row.name).bytes.with(|b| t.matches(b)).into(),
             Test::Path(t) => t.matches(row.path).into(),
             Test::Meta(t) => self.meta_holds(catalog, row.inode, t).into(),
             Test::Content(_) => Truth::Maybe,

@@ -142,6 +142,57 @@ fn rows_of_several_keys_appends_each_in_turn() {
     assert_eq!(got, want);
 }
 
+#[test]
+fn each_of_some_keys_reads_what_a_scan_does() {
+    let rows = edge_rows();
+    let image = image(&rows, 1);
+    let names = Names::open(&image, rows.len() as u32).unwrap();
+    let all = all_keys(&names);
+    // Every third key, and the last of each block, so that one block gives
+    // several keys and a block's last record is asked for.
+    let some: Vec<_> = all
+        .iter()
+        .enumerate()
+        .filter(|&(i, k)| i % 3 == 0 || all.get(i + 1).is_none_or(|n| n.0.0 >> 8 != k.0.0 >> 8))
+        .map(|(_, k)| k.clone())
+        .collect();
+    let keys: Vec<_> = some.iter().map(|k| k.0).collect();
+    let mut got = Vec::new();
+    names.each_of(&keys, |key, name, count| got.push((key, name.to_vec(), count)));
+    assert_eq!(got, some);
+}
+
+#[test]
+fn containing_agrees_with_a_filter_over_every_name() {
+    let rows = edge_rows();
+    let image = image(&rows, 1);
+    let names = Names::open(&image, rows.len() as u32).unwrap();
+    let all = all_keys(&names);
+    // Each needle a slice of some name, so it may lie in the shared part,
+    // the suffix, or across them.
+    let mut needles: Vec<Vec<u8>> = vec![b"".to_vec(), b"zz-no-such".to_vec()];
+    for (_, name, _) in all.iter().step_by(17) {
+        let n = name.len();
+        needles.extend([&name[..1], &name[n / 3..n.min(n / 3 + 4)], &name[n - 1..], &name[..]].map(<[u8]>::to_vec));
+    }
+    for needle in needles {
+        let mut got = Vec::new();
+        names.containing(
+            |hay, from| {
+                (from..=hay.len().checked_sub(needle.len())?)
+                    .find(|&s| hay[s..].starts_with(&needle))
+            },
+            &mut got,
+        );
+        let want: Vec<_> = all
+            .iter()
+            .filter(|(_, name, _)| name.windows(needle.len().max(1)).any(|w| needle.is_empty() || w == &needle[..]))
+            .map(|k| k.0)
+            .collect();
+        assert_eq!(got, want, "{:?}", needle.escape_ascii().to_string());
+    }
+}
+
 /// `matching` against a filter over the sorted names.
 fn check_match(names: &Names<'_>, pattern: Match<'_>, keep: impl Fn(&[u8]) -> bool) -> usize {
     let mut got = Vec::new();

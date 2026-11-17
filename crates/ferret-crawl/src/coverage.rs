@@ -192,15 +192,11 @@ fn replay_entries(
             if !denied.contains(&f.parent)
                 && let Some(&parent) = mapped.get(&f.parent)
             {
-                if let Some(target) = f.target {
-                    batch
-                        .revealing(f.revealed)
-                        .symlink(parent, f.name, f.stat, target);
-                } else {
-                    batch
-                        .revealing(f.revealed)
-                        .file(parent, f.name, f.stat, f.content);
-                }
+                let batch = batch.revealing(f.revealed);
+                f.name.with(|name| match f.target {
+                    Some(target) => batch.symlink(parent, name, f.stat, target),
+                    None => batch.file(parent, name, f.stat, f.content),
+                });
             }
         }
         for (parent, name, kind) in old.ignored_entries() {

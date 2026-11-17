@@ -411,7 +411,8 @@ impl Documents {
             return Err(ContentFault::Changed);
         };
         let recorded = catalog.inode(inode).stat;
-        let name = std::ffi::OsStr::from_bytes(bytes);
+        let bytes = bytes.to_vec();
+        let name = std::ffi::OsStr::from_bytes(&bytes);
         let mut file = self.in_directory(catalog, parent, &|| false, |dir| {
             match Reader::open(dir, name, &recorded) {
                 Opened::Ready { file, .. } => Ok(file),
@@ -453,12 +454,15 @@ impl Documents {
     ) -> Result<ferret_catalog::Stat, ContentFault> {
         let (parent, bytes) = catalog.name_reader().edge(name);
         let stat = self.in_directory(catalog, parent, &|| false, |dir| {
-            statat(
-                dir,
-                std::ffi::OsStr::from_bytes(bytes),
-                AtFlags::SYMLINK_NOFOLLOW,
-            )
-            .map_err(|e| ContentFault::Stat(e.into()))
+            bytes
+                .with(|bytes| {
+                    statat(
+                        dir,
+                        std::ffi::OsStr::from_bytes(bytes),
+                        AtFlags::SYMLINK_NOFOLLOW,
+                    )
+                })
+                .map_err(|e| ContentFault::Stat(e.into()))
         })?;
         if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
             return Err(ContentFault::Changed);
@@ -592,6 +596,8 @@ impl Documents {
             return Err(ContentFault::Cancelled);
         }
         let (parent, bytes) = catalog.name_reader().edge(name);
+        let bytes = bytes.to_vec();
+        let bytes = &bytes[..];
         let current = self.in_directory(catalog, parent, stopped, |dir| {
             let fd = openat(
                 dir,
