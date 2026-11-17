@@ -553,17 +553,7 @@ fn log_line(
     started: Instant,
 ) -> Vec<u8> {
     let mut log = Vec::new();
-    let mut object = crate::log::line(
-        &mut log,
-        if request.op == Op::IndexRebuild {
-            "index-rebuild"
-        } else if request.op == Op::Index {
-            "index"
-        } else {
-            "roots-remove"
-        },
-        SystemTime::now(),
-    );
+    let mut object = crate::log::line(&mut log, request.op.name(), SystemTime::now());
     object
         .str("outcome", outcome)
         .int("exit", exit)
