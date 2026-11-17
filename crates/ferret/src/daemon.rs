@@ -197,6 +197,13 @@ fn run(args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let (server_send, server_receive) = mpsc::channel();
     spawn_accept(listener, server_send.clone(), endpoint_lock.try_clone()?);
     let (writer_send, writer_receive) = writer::Queue::new(32);
+    // The rest of the host first: the scheduler takes its first sample when
+    // built, so it is built last, just before the service threads start.
+    let context = advertised_context()?;
+    let query_limit = ferret_query::line_grep::IoBudget::request_limit(
+        QUERIES.min(ferret_crawl::default_workers()),
+    );
+    let permits = Permits::new(ferret_crawl::default_workers());
     let scheduler = Arc::new(crate::scheduler::Scheduler::new(
         crate::config::Controller::from_env(),
         std::thread::available_parallelism().map_or(1, |n| n.get()),
@@ -213,11 +220,9 @@ fn run(args: impl Iterator<Item = OsString>) -> io::Result<()> {
         index,
         server_send,
         identity: endpoint.identity.clone(),
-        context: advertised_context()?,
+        context,
         build: test_build(),
-        query_limit: ferret_query::line_grep::IoBudget::request_limit(
-            QUERIES.min(ferret_crawl::default_workers()),
-        ),
+        query_limit,
         format: advertised_format(),
         writer_send,
         scheduler,
@@ -226,7 +231,7 @@ fn run(args: impl Iterator<Item = OsString>) -> io::Result<()> {
         writer_pending: AtomicUsize::new(0),
         fatal: Mutex::new(None),
         stop: AtomicBool::new(false),
-        permits: Permits::new(ferret_crawl::default_workers()),
+        permits,
     });
     let writer = writer::start(host.clone(), writer_receive)?;
     // Every exit, including a fatal accept and a dead accept thread, joins
