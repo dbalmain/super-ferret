@@ -196,8 +196,9 @@ fn sort_part(
 /// one. Each part sorts its own names; no merge is needed. Beyond the
 /// output, a part sorts 16 bytes per row and the split adds a byte per row.
 fn sort(names: &RowNames, threads: usize) -> Sorted {
-    // Eight parts a thread, so that the parts being sorted at once hold an
-    // eighth of the rows' sort entries.
+    // Eight parts a thread, so that when the names spread evenly the parts
+    // being sorted at once hold an eighth of the rows' sort entries. Equal
+    // prefixes fall in one part, so a part can hold up to every row.
     let parts = (8 * threads).clamp(1, u8::MAX as usize);
     let rows = names.rows();
     let splitters = splitters(names, parts);
@@ -226,13 +227,17 @@ fn sort(names: &RowNames, threads: usize) -> Sorted {
     let spans = (0..parts as u8)
         .zip(spans(&mut distinct, &sizes))
         .zip(spans(&mut counts, &sizes));
-    // The entries of the parts being sorted, one buffer a thread, allocated
-    // here as one: buffers a worker allocated and freed would stay in its
-    // allocator's arena (about 60 MiB at 10M rows) through the encode.
+    // The entries of the parts being sorted, one buffer a sorting thread,
+    // allocated here as one: buffers a worker allocated and freed would stay
+    // in its allocator's arena (about 60 MiB at 10M rows) through the
+    // encode. A buffer holds the largest part, so fewer threads sort when
+    // the parts are uneven: the buffers never pass the rows by more than a
+    // part.
     let most = sizes.iter().copied().max().unwrap_or(0).max(1);
-    let mut buffers = vec![Entry::default(); threads * most];
+    let sorters = threads.min(rows.div_ceil(most)).max(1);
+    let mut buffers = vec![Entry::default(); sorters * most];
     let buffers = Mutex::new(buffers.chunks_mut(most).collect::<Vec<_>>());
-    let found = fan_out(spans.collect(), threads, |((p, firsts), counts)| {
+    let found = fan_out(spans.collect(), sorters, |((p, firsts), counts)| {
         let mine = (0..rows as u32).filter(|&row| part[row as usize] == p);
         let entries = lock(&buffers)
             .pop()
@@ -358,25 +363,13 @@ impl Blocks {
 /// shares nothing: above [`MAX_SHARED`].
 const HEAD: u8 = u8::MAX;
 
-/// Places records one after another from a block's head, as [`Blocks`]
-/// laid them out: a head starts the next unit after the block before.
-struct Places {
-    head: usize,
-    next: usize,
-}
-
-impl Places {
-    fn from(head: usize) -> Self {
-        Self { head, next: head }
-    }
-
-    /// Where the next record goes, a head's moved to its unit.
-    fn at(&mut self, head: bool) -> usize {
-        if head && self.next > self.head {
-            self.head += (self.next - self.head).next_multiple_of(UNIT);
-            self.next = self.head;
-        }
-        self.next
+/// Where a record goes, `next` being where the one before it ended: a
+/// block's head starts the next unit, as [`Blocks`] laid it out, since
+/// every block starts on one.
+fn place(next: usize, head: bool) -> usize {
+    match head {
+        true => next.next_multiple_of(UNIT),
+        false => next,
     }
 }
 
@@ -537,16 +530,16 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
         rest = tail;
     }
     fan_out(spans, threads, |(span, base, ids)| {
-        let mut places = Places::from(base);
+        let mut next = base;
         for id in ids {
             let name = names.get(distinct[id]);
             let (head, shared) = match shared[id] {
                 HEAD => (true, 0),
                 shared => (false, usize::from(shared)),
             };
-            let at = places.at(head);
+            let at = place(next, head);
             put_record(&mut span[at - base..], shared, &name[shared..]);
-            places.next += record_len(name.len() - shared);
+            next = at + record_len(name.len() - shared);
         }
     });
     drop((names, distinct));
@@ -562,10 +555,10 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
         rest = tail;
     }
     fan_out(spans, threads, |(keys, base, ids)| {
-        let mut places = Places::from(base);
+        let mut next = base;
         for (key, id) in keys.iter_mut().zip(ids) {
-            let at = places.at(shared[id] == HEAD);
-            places.next += read_len(&image[HEADER + at..]);
+            let at = place(next, shared[id] == HEAD);
+            next = at + read_len(&image[HEADER + at..]);
             *key = at as u32;
         }
     });

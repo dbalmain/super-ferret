@@ -420,3 +420,61 @@ fn verify_refuses_counts_that_end_inside_a_varint() {
         "a truncated varint in counts was accepted"
     );
 }
+
+/// Rows over every layout edge the writer has: the edge names, a block
+/// filled exactly by a head and a record sharing 254 bytes with it, one
+/// filled by a lone head, heads whose suffixes are 255 and 65,535 bytes,
+/// repeated names, blocks whose counts are only 1 and 2, and enough distinct
+/// names for several sort parts and record chunks, in a scattered order.
+fn fixture_rows() -> Vec<Vec<u8>> {
+    let mut names = edge_rows();
+    let head = [vec![1], vec![b'a'; 299]].concat();
+    names.push([head.clone(), vec![b'b'; 160]].concat());
+    names.push(head);
+    names.push([vec![2], vec![b'c'; 507]].concat());
+    names.push([vec![3], vec![b'd'; 254]].concat());
+    names.push([vec![4], vec![b'e'; 65_534]].concat());
+    // Blocks whose names have one row or two, never more.
+    for i in 0..200u32 {
+        for _ in 0..1 + usize::from(i % 10 == 0) {
+            names.push(format!("pair-{i:04}").into_bytes());
+        }
+    }
+    for i in 0..6_000u32 {
+        names.push(format!("file-{:05}.{}", (i * 7919) % 20_000, i % 7).into_bytes());
+        if i % 4 == 0 {
+            names.push(format!("mod-{}.rs", i % 50).into_bytes());
+        }
+    }
+    let n = names.len();
+    (0..n).map(|i| names[(i * 4099) % n].clone()).collect()
+}
+
+#[test]
+fn the_writer_writes_the_bytes_d149_shipped() {
+    // Hashes of images written by D149's writer (6a8a064b): a change here is
+    // a format change, which the reader must also take.
+    assert_eq!(blake3::hash(&image(&[], 1)).to_hex().as_str(), EMPTY);
+    let rows = fixture_rows();
+    // The fixture sits on the edges it names: the first blocks' records.
+    let one = image(&rows, 1);
+    let record = |at: usize| one[HEADER + at..HEADER + at + 4].to_vec();
+    let long = |len: u16| [vec![0, 255], len.to_le_bytes().to_vec()].concat();
+    assert_eq!(record(0), long(300));
+    assert_eq!(record(304)[..2], [254, 206]);
+    assert_eq!(record(UNIT), long(508));
+    assert_eq!(record(2 * UNIT), long(255));
+    assert_eq!(record(3 * UNIT), long(65_535));
+    for threads in [1, 3, 8] {
+        let image = image(&rows, threads);
+        assert_eq!(
+            (image.len(), blake3::hash(&image).to_hex().as_str()),
+            (FIXTURE_LEN, FIXTURE),
+            "{threads} threads"
+        );
+    }
+}
+
+const EMPTY: &str = "8b9f293580634ed92d87cf46a99dc66ee8d9a3ac6152f0b2c33294567198bf64";
+const FIXTURE_LEN: usize = 154_828;
+const FIXTURE: &str = "ffda7597ed4da53835a3fd014937bbf5784dafc8bde7f1f9899d88918703c71e";
