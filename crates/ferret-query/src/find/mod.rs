@@ -3,7 +3,6 @@
 //! output and diagnostics, so the engine does not depend on the CLI or index.
 
 mod action;
-mod glob;
 mod output;
 mod parallel;
 mod parse;
@@ -16,6 +15,7 @@ mod zone;
 
 use crate::threads::lock;
 use ferret_catalog::{Fields, Tree};
+use ferret_glob::Glob;
 use std::ffi::OsString;
 use std::io;
 use std::path::Path;
@@ -35,8 +35,8 @@ enum Expression {
     Or(Box<Self>, Box<Self>),
     Comma(Box<Self>, Box<Self>),
     Not(Box<Self>),
-    Name(glob::Pattern),
-    Path(glob::Pattern),
+    Name(Glob),
+    Path(Glob),
     Type(Vec<FileKind>),
     Constant(bool),
     Print(bool),
@@ -551,7 +551,7 @@ impl Plan {
 #[derive(Clone, Debug)]
 enum CandidateGuard {
     Kind(u8),
-    Name(glob::Pattern),
+    Name(Glob),
     Or(Box<Self>, Box<Self>),
 }
 
@@ -563,6 +563,15 @@ impl CandidateGuard {
             Self::Or(left, right) => left.matches(kind, name) || right.matches(kind, name),
         }
     }
+}
+
+/// A `-name`, `-path` or `-lname` pattern: `fnmatch` with flags zero, or
+/// ASCII case folding for the `-i` forms.
+fn glob(pattern: &[u8], fold: bool) -> Glob {
+    // GNU reads a malformed bracket as a literal `[` and an unknown class as
+    // matching nothing, so the find dialect has no compile errors.
+    #[allow(clippy::expect_used)]
+    Glob::new(pattern, ferret_glob::Dialect::Find { fold }).expect("find globs always compile")
 }
 
 fn leading_guard(expression: &Expression) -> Option<CandidateGuard> {

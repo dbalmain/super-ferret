@@ -2,8 +2,9 @@
 //! pattern one directory at a time.
 //!
 //! Separators are recognized before component syntax, including `\/`. Each
-//! component is a [`glob`], matched by the standard last-star retry loop in
-//! O(pattern x name) work without recursion or allocation. An anchored pattern
+//! component is a [`Glob`] (`ferret-glob`, in its gitignore or override
+//! dialect), matched in O(pattern x name) work without recursion or
+//! allocation. An anchored pattern
 //! is never matched against a whole path: the walker steps cursors through it
 //! per directory ([`Pattern::step`]) and projects each live cursor onto the
 //! entry names of one directory ([`Pattern::projections`]). A pattern of k
@@ -11,13 +12,47 @@
 
 use std::sync::OnceLock;
 
+use ferret_glob::{Atom, Dialect, Glob};
+
 use super::Match;
 
-mod glob;
-use glob::{
-    Atom, Component, ComponentGlob, PatternByte, Syntax, any_glob, compile_component,
-    normalize_star,
-};
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Component {
+    Globstar { allow_zero: bool },
+    Glob(Glob),
+    /// An empty component, or a malformed class, which git silently makes
+    /// unable to match rather than diagnosing the line.
+    Never,
+}
+
+impl Component {
+    fn matches(&self, text: &[u8]) -> bool {
+        match self {
+            Self::Globstar { .. } => true,
+            Self::Glob(glob) => glob.matches(text),
+            Self::Never => false,
+        }
+    }
+
+    fn has_witness(&self) -> bool {
+        match self {
+            Self::Globstar { .. } => true,
+            Self::Glob(glob) => glob.can_match(),
+            Self::Never => false,
+        }
+    }
+}
+
+/// One component's raw bytes, escapes intact; `\/` already split on.
+fn compile_component(part: &[u8], anchored: bool, dialect: Dialect) -> Component {
+    if anchored && part.len() >= 2 && part.iter().all(|byte| *byte == b'*') {
+        return Component::Globstar { allow_zero: true };
+    }
+    if part.is_empty() {
+        return Component::Never;
+    }
+    Glob::new(part, dialect).map_or(Component::Never, Component::Glob)
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Pattern {
@@ -87,23 +122,23 @@ impl Pattern {
         }
         match &self.components[first..] {
             [] => true,
-            [Component::Glob(glob)] => glob.atoms.iter().all(|atom| *atom == Atom::Star),
+            [Component::Glob(glob)] => glob.matches(b""),
             _ => false,
         }
     }
 
     pub(crate) fn compile(index: usize, original: &str) -> Result<Option<Self>, String> {
-        Self::compile_syntax(index, original, Syntax::Ignore)
+        Self::compile_syntax(index, original, Dialect::Gitignore)
     }
 
     pub(crate) fn compile_override(original: &str) -> Result<Option<Self>, String> {
-        Self::compile_syntax(0, original, Syntax::Override)
+        Self::compile_syntax(0, original, Dialect::Override)
     }
 
     fn compile_syntax(
         index: usize,
         original: &str,
-        syntax: Syntax,
+        dialect: Dialect,
     ) -> Result<Option<Self>, String> {
         let line = trim_trailing_spaces(original);
         if line.is_empty() || line.starts_with('#') {
@@ -125,9 +160,9 @@ impl Pattern {
         let mut components: Vec<Component> = parsed
             .parts
             .into_iter()
-            .map(|part| compile_component(&part, anchored, syntax))
+            .map(|part| compile_component(&part, anchored, dialect))
             .collect();
-        if syntax == Syntax::Override && components.iter().any(|p| matches!(p, Component::Never)) {
+        if dialect == Dialect::Override && components.iter().any(|p| matches!(p, Component::Never)) {
             return Err("invalid glob character class or range".into());
         }
         if parsed.escaped_edge
@@ -191,12 +226,15 @@ impl Pattern {
     }
 
     pub(super) fn literal_basename(&self) -> Option<Vec<u8>> {
-        self.basename_glob()?.literal_bytes()
+        let [Atom::Literal(literal)] = self.basename_glob()?.atoms() else {
+            return None;
+        };
+        Some(literal.to_vec())
     }
 
     pub(super) fn simple_extension(&self) -> Option<Vec<u8>> {
         let glob = self.basename_glob()?;
-        let [Atom::Star, Atom::Literal(suffix)] = glob.atoms.as_ref() else {
+        let [Atom::Star, Atom::Literal(suffix)] = glob.atoms() else {
             return None;
         };
         if suffix.len() < 2 || suffix[0] != b'.' || suffix[1..].contains(&b'.') {
@@ -207,7 +245,7 @@ impl Pattern {
 
     pub(super) fn basename_prefix(&self) -> Option<Vec<u8>> {
         let glob = self.basename_glob()?;
-        let [Atom::Literal(prefix), Atom::Star] = glob.atoms.as_ref() else {
+        let [Atom::Literal(prefix), Atom::Star] = glob.atoms() else {
             return None;
         };
         Some(prefix.to_vec())
@@ -215,7 +253,7 @@ impl Pattern {
 
     pub(super) fn basename_suffix(&self) -> Option<Vec<u8>> {
         let glob = self.basename_glob()?;
-        let [Atom::Star, Atom::Literal(suffix)] = glob.atoms.as_ref() else {
+        let [Atom::Star, Atom::Literal(suffix)] = glob.atoms() else {
             return None;
         };
         Some(suffix.to_vec())
@@ -223,48 +261,13 @@ impl Pattern {
 
     pub(super) fn basename_contains(&self) -> Option<Vec<u8>> {
         let glob = self.basename_glob()?;
-        let [Atom::Star, Atom::Literal(needle), Atom::Star] = glob.atoms.as_ref() else {
+        let [Atom::Star, Atom::Literal(needle), Atom::Star] = glob.atoms() else {
             return None;
         };
         Some(needle.to_vec())
     }
 
-    pub(super) fn fixed_basename_suffix_width(&self) -> Option<usize> {
-        let glob = self.basename_glob()?;
-        matches!(glob.atoms.first(), Some(Atom::Star)).then_some(())?;
-        glob.atoms[1..].iter().map(Atom::fixed_width).sum()
-    }
-
-    pub(super) fn matches_fixed_basename_suffix(
-        &self,
-        basename: &[u8],
-        is_dir: bool,
-        width: usize,
-    ) -> bool {
-        if self.directory_only && !is_dir {
-            return false;
-        }
-        let Some(glob) = self.basename_glob() else {
-            return false;
-        };
-        let Some(suffix) = basename
-            .len()
-            .checked_sub(width)
-            .and_then(|start| basename.get(start..))
-        else {
-            return false;
-        };
-        let mut at = 0;
-        for atom in &glob.atoms[1..] {
-            let Some(consumed) = atom.consumes(&suffix[at..]) else {
-                return false;
-            };
-            at += consumed;
-        }
-        at == suffix.len()
-    }
-
-    fn basename_glob(&self) -> Option<&ComponentGlob> {
+    fn basename_glob(&self) -> Option<&Glob> {
         match self.components.as_ref() {
             [Component::Glob(glob)] if self.basename_only => Some(glob),
             _ => None,
@@ -378,11 +381,13 @@ impl Pattern {
                 _ => None,
             };
         }
+        let any = Glob::new(b"?*", Dialect::Gitignore).ok();
         let project = |target: Option<usize>| {
             let glob = match target? {
-                ANY => any_glob(),
+                ANY => any.clone()?,
                 at => match &self.components[at] {
-                    Component::Glob(glob) => normalize_star(glob.clone()),
+                    Component::Glob(glob) if glob.atoms() == [Atom::Star] => any.clone()?,
+                    Component::Glob(glob) => glob.clone(),
                     Component::Globstar { .. } | Component::Never => return None,
                 },
             };
@@ -400,7 +405,7 @@ impl Pattern {
             .collect()
     }
 
-    fn as_basename(&self, glob: ComponentGlob) -> Self {
+    fn as_basename(&self, glob: Glob) -> Self {
         Self {
             index: self.index,
             result: self.result,
@@ -433,22 +438,12 @@ impl Pattern {
             directory_only: self.directory_only,
         }
     }
-
-    #[cfg(test)]
-    pub(super) fn basename_match_steps(&self, text: &[u8]) -> (bool, usize) {
-        let Some(Component::Glob(glob)) = self.components.first() else {
-            return (false, 0);
-        };
-        let mut steps = 0;
-        let matched = glob.matches_observed(text, || steps += 1);
-        (matched, steps)
-    }
 }
 
 /// The rendered text of a basename rule: see [`Pattern::text`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct RuleText {
-    glob: Option<ComponentGlob>,
+    glob: Option<Glob>,
     whitelist: bool,
     directory_only: bool,
 }
@@ -505,7 +500,8 @@ impl Marks {
 struct SplitPattern {
     leading_separator: bool,
     trailing_separator: bool,
-    parts: Vec<Vec<PatternByte>>,
+    /// Each component's raw bytes, escapes intact.
+    parts: Vec<Vec<u8>>,
     separators: Vec<bool>,
     escaped_edge: bool,
 }
@@ -527,10 +523,7 @@ fn split_components(pattern: &[u8]) -> Result<SplitPattern, String> {
                     let Some(current) = parts.last_mut() else {
                         return Err("pattern has no component".to_owned());
                     };
-                    current.push(PatternByte {
-                        value: escaped,
-                        escaped: true,
-                    });
+                    current.extend([b'\\', escaped]);
                 }
                 at += 2;
             }
@@ -543,10 +536,7 @@ fn split_components(pattern: &[u8]) -> Result<SplitPattern, String> {
                 let Some(current) = parts.last_mut() else {
                     return Err("pattern has no component".to_owned());
                 };
-                current.push(PatternByte {
-                    value,
-                    escaped: false,
-                });
+                current.push(value);
                 at += 1;
             }
         }

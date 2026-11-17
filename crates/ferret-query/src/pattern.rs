@@ -1,132 +1,107 @@
-//! Globs lowered to regexes, and the literal each name pattern guarantees,
-//! which is what lets a glob or regex drive the name scan.
+//! Search path globs, and the literal each name pattern guarantees, which is
+//! what lets a glob or regex drive the name scan. Globs compile in
+//! `ferret-glob`; this module owns only the path layer above them.
 //!
-//! Both are syntax-only and conservative: a literal returned here occurs in
+//! The literals are syntax-only and conservative: one returned here occurs in
 //! every name the pattern matches, and `None` means "scan every name", never
 //! a wrong answer.
 
-/// A glob lowered to a regex over name bytes (or path bytes, if the glob has
-/// a `/`), for [`ferret_verify::Regex`]. Matching is bytewise: `*` and `?`
-/// match any bytes but `/`, `**` as a whole component matches any number of
-/// components, `[...]` is a byte class (`[!...]` or `[^...]` negated) that
-/// never matches `/`, and everything else is literal. Case folding, when asked
-/// for, is ASCII only, like the scanner's.
-///
-/// A glob without `/` must match the whole name. A glob with one matches a
-/// path's trailing components: `src/**/*.rs` matches `/w/x/src/a/b.rs`, and
-/// a leading `/` anchors it at the root instead.
-pub(crate) fn glob_regex(glob: &[u8]) -> String {
-    let mut out = String::from("(?s-u)");
-    let (prefix, rest) = match glob.split_first() {
-        Some((b'/', rest)) => ("^/", rest),
-        _ if glob.contains(&b'/') => ("(?:^|/)", glob),
-        _ => ("^", glob),
-    };
-    out.push_str(prefix);
-    let components: Vec<&[u8]> = rest.split(|&b| b == b'/').collect();
-    let last = components.len() - 1;
-    for (i, component) in components.iter().enumerate() {
-        match (*component == b"**", i == last) {
-            (true, true) => out.push_str(".*"),
-            (true, false) => out.push_str("(?:.*/)?"),
-            (false, is_last) => {
-                component_regex(component, &mut out);
-                if !is_last {
-                    out.push('/');
-                }
-            }
-        }
-    }
-    out.push('$');
-    out
+use ferret_glob::{Atom, Dialect, Glob};
+
+/// A search glob with a `/`: it matches a path's trailing components, or
+/// the whole path when it starts with `/`. Each component is a
+/// [`Dialect::Search`] glob, so `*`, `?` and classes never match `/`, and a
+/// `**` component matches any number of components; as the last component
+/// it needs at least one, so `src/**` matches `/w/src/a/b` but not `/w/src`.
+/// `src/**/*.rs` matches `/w/src/a/b.rs` and `/w/src/b.rs`.
+#[derive(Debug)]
+pub(crate) struct PathGlob {
+    anchored: bool,
+    parts: Box<[Part]>,
 }
 
-fn component_regex(component: &[u8], out: &mut String) {
-    let mut i = 0;
-    while i < component.len() {
-        match component[i] {
-            b'*' => {
-                // `**` inside a component is two stars.
-                out.push_str("[^/]*");
+#[derive(Debug)]
+enum Part {
+    Glob(Glob),
+    Globstar,
+}
+
+impl PathGlob {
+    pub(crate) fn new(glob: &[u8], fold: bool) -> Result<Self, ferret_glob::Error> {
+        let parts = glob
+            .split(|&byte| byte == b'/')
+            .map(|component| match component {
+                b"**" => Ok(Part::Globstar),
+                _ => Glob::new(component, Dialect::Search { fold }).map(Part::Glob),
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            anchored: glob.starts_with(b"/"),
+            parts,
+        })
+    }
+
+    /// The glob of the last component, which a matching name matches.
+    pub(crate) fn name(&self) -> Option<&Glob> {
+        match self.parts.last() {
+            Some(Part::Glob(glob)) => Some(glob),
+            _ => None,
+        }
+    }
+
+    /// Steps the set of reached part positions through the path one
+    /// component at a time: O(parts x components) component matches.
+    pub(crate) fn matches(&self, path: &[u8]) -> bool {
+        let count = self.parts.len();
+        let mut reached = vec![false; count + 1];
+        let mut next = vec![false; count + 1];
+        reached[0] = true;
+        for component in path.split(|&byte| byte == b'/') {
+            if !self.anchored {
+                reached[0] = true;
             }
-            b'?' => out.push_str("[^/]"),
-            b'[' => match class_end(component, i) {
-                Some(end) => {
-                    // Intersected with `[^/]`: a negated class, or a range
-                    // such as `.-0`, would otherwise cross a component.
-                    out.push_str("[[");
-                    let mut body = &component[i + 1..end];
-                    if let Some((b'!' | b'^', rest)) = body.split_first() {
-                        out.push('^');
-                        body = rest;
+            self.skip_globstars(&mut reached);
+            next.fill(false);
+            for (at, part) in self.parts.iter().enumerate() {
+                if !reached[at] {
+                    continue;
+                }
+                match part {
+                    Part::Glob(glob) => next[at + 1] |= glob.matches(component),
+                    Part::Globstar => {
+                        next[at] = true;
+                        next[at + 1] |= at + 1 == count;
                     }
-                    for (k, &b) in body.iter().enumerate() {
-                        let range = b == b'-' && k > 0 && k + 1 < body.len();
-                        if range {
-                            out.push('-');
-                        } else {
-                            push_byte(b, out);
-                        }
-                    }
-                    out.push_str("]&&[^/]]");
-                    i = end;
                 }
-                None => push_byte(b'[', out),
-            },
-            b => push_byte(b, out),
-        }
-        i += 1;
-    }
-}
-
-/// The `]` closing the class that opens at `start`, if any. A `]` first in
-/// the class (after any negation) is a member, as in shell globs.
-fn class_end(component: &[u8], start: usize) -> Option<usize> {
-    let mut i = start + 1;
-    if matches!(component.get(i), Some(b'!' | b'^')) {
-        i += 1;
-    }
-    if component.get(i) == Some(&b']') {
-        i += 1;
-    }
-    (i..component.len()).find(|&k| component[k] == b']')
-}
-
-/// One literal byte, as regex syntax. Everything but ASCII letters and
-/// digits is written `\xHH`, which under `(?-u)` is exactly that byte.
-fn push_byte(b: u8, out: &mut String) {
-    if b.is_ascii_alphanumeric() {
-        out.push(b as char);
-    } else {
-        out.push_str(&format!("\\x{b:02x}"));
-    }
-}
-
-/// The longest run of literal bytes in a glob's last component, which every
-/// matching name contains.
-pub(crate) fn glob_literal(glob: &[u8]) -> Option<Vec<u8>> {
-    let last = glob.rsplit(|&b| b == b'/').next().unwrap_or(glob);
-    let mut best: &[u8] = &[];
-    let (mut run_start, mut i) = (0, 0);
-    while i <= last.len() {
-        let wild_end = match last.get(i) {
-            None => Some(i),
-            Some(b'*' | b'?') => Some(i + 1),
-            Some(b'[') => class_end(last, i).map(|end| end + 1),
-            Some(_) => None,
-        };
-        match wild_end {
-            Some(end) => {
-                if i - run_start > best.len() {
-                    best = &last[run_start..i];
-                }
-                run_start = end;
-                i = end.max(i + 1);
             }
-            None => i += 1,
+            std::mem::swap(&mut reached, &mut next);
+        }
+        self.skip_globstars(&mut reached);
+        reached[count]
+    }
+
+    /// A `**` before the last component may match no components.
+    fn skip_globstars(&self, reached: &mut [bool]) {
+        for (at, part) in self.parts.iter().enumerate() {
+            if reached[at] && matches!(part, Part::Globstar) && at + 1 < self.parts.len() {
+                reached[at + 1] = true;
+            }
         }
     }
-    (!best.is_empty()).then(|| best.to_vec())
+}
+
+/// The longest literal run of a search glob, which every matching name
+/// contains. Under folding the scanner folds it too.
+pub(crate) fn glob_literal(glob: &Glob) -> Option<Vec<u8>> {
+    glob.atoms()
+        .iter()
+        .rev()
+        .filter_map(|atom| match atom {
+            Atom::Literal(run) => Some(&**run),
+            _ => None,
+        })
+        .max_by_key(|run| run.len())
+        .map(<[u8]>::to_vec)
 }
 
 /// A literal every match of `pattern` (a `regex`-crate pattern) must

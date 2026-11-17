@@ -372,7 +372,7 @@ impl<'a> Parser<'a> {
                 let pattern = self.argument(&primary)?.as_bytes().to_vec();
                 let fold = primary.as_bytes()[1] == b'i';
                 if primary == "-name" || primary == "-iname" {
-                    Expression::Name(super::glob::Pattern::new(&pattern, fold))
+                    Expression::Name(super::glob(&pattern, fold))
                 } else {
                     // GNU warns even under -nowarn; a path never ends in '/'.
                     if pattern.ends_with(b"/") {
@@ -382,7 +382,7 @@ impl<'a> Parser<'a> {
                             String::from_utf8_lossy(&pattern)
                         ));
                     }
-                    Expression::Path(super::glob::Pattern::new(&pattern, fold))
+                    Expression::Path(super::glob(&pattern, fold))
                 }
             }
             b"-type" => {
@@ -477,7 +477,7 @@ impl<'a> Parser<'a> {
             }
             b"-lname" | b"-ilname" => {
                 let value = self.argument(&primary)?;
-                Expression::Test(super::test::Test::Link(super::glob::Pattern::new(
+                Expression::Test(super::test::Test::Link(super::glob(
                     value.as_bytes(),
                     primary == "-ilname",
                 )))
