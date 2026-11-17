@@ -1,0 +1,11 @@
+[package]
+name = "ferret-glob"
+description = "Glob patterns over bytes: one tokeniser and matcher for the gitignore, rg, find and search dialects."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

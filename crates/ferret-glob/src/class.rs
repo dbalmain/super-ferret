@@ -1,0 +1,261 @@
+//! Bracket expressions (`[abc]`, `[!a-z]`, `[[:alpha:]]`) and the one place
+//! the dialects disagree about them.
+//!
+//! The grammar is shared: an optional `!` or `^`, a leading `]` taken as a
+//! member, members up to the first unescaped `]`, and `a-z` ranges between
+//! two single bytes. The dialects differ in what follows, all decided here:
+//!
+//! ```text
+//!                    Gitignore      Override   Find              Search
+//! escapes            yes            yes        yes               no
+//! [:name:]           git's table    no         GNU's table       no
+//! [=x=] [.x.]        no             no         one byte          no
+//! unclosed           error          error      literal `[`       literal `[`
+//! unknown name       error          -          matches nothing   -
+//! reversed range     first byte     error      empty range       error
+//! ASCII folding      no             no         `fold`            `fold`
+//! ```
+
+use crate::{Class, Dialect, Error};
+
+/// One bracket member before ranges are joined.
+#[derive(Clone, Copy)]
+enum Member {
+    /// `plain` is an unescaped byte, the only kind that can be a range's
+    /// hyphen. `exact` is a find `[=x=]` or `[.x.]`, which GNU leaves
+    /// unfolded unless it ends a range.
+    Byte { value: u8, plain: bool, exact: bool },
+    Set(Class),
+    /// A find class name GNU does not know: the bracket matches nothing.
+    Invalid,
+}
+
+/// Parses the bracket whose `[` ends just before `start`. Returns the class
+/// and the index after its `]`, or `None` when the dialect reads a
+/// malformed bracket as a literal `[`.
+pub(crate) fn parse(
+    pattern: &[u8],
+    start: usize,
+    dialect: Dialect,
+) -> Result<Option<(Class, usize)>, Error> {
+    let malformed = || match dialect {
+        Dialect::Gitignore | Dialect::Override => Err(Error::Class),
+        Dialect::Find { .. } | Dialect::Search { .. } => Ok(None),
+    };
+    let escapes = dialect.escapes();
+    let mut at = start;
+    let negated = matches!(item(pattern, at, escapes), Some((b'!' | b'^', false, _)));
+    if negated {
+        at += 1;
+    }
+    let mut members = Vec::new();
+    let end = loop {
+        let Some((value, escaped, next)) = item(pattern, at, escapes) else {
+            return malformed();
+        };
+        if value == b']' && !escaped && !members.is_empty() {
+            break next;
+        }
+        let delimiter = pattern.get(next).copied();
+        let named = match (dialect, delimiter) {
+            (Dialect::Gitignore, Some(b':')) => delimiter,
+            (Dialect::Find { .. }, Some(b':' | b'=' | b'.')) => delimiter,
+            _ => None,
+        };
+        let (Some(delimiter), b'[', false) = (named, value, escaped) else {
+            members.push(Member::Byte {
+                value,
+                plain: !escaped,
+                exact: false,
+            });
+            at = next;
+            continue;
+        };
+        // The name runs to the first `delimiter]` in the raw bytes. A
+        // backslash inside it makes it unknown, as no class name has one.
+        let name_start = next + 1;
+        let Some(length) = pattern[name_start..]
+            .windows(2)
+            .position(|pair| pair == [delimiter, b']'])
+        else {
+            return malformed();
+        };
+        let name = &pattern[name_start..name_start + length];
+        at = name_start + length + 2;
+        if dialect == Dialect::Gitignore
+            && let Some(Member::Byte {
+                value: b'-',
+                plain: true,
+                ..
+            }) = members.last()
+        {
+            // In git, a POSIX-looking token after a range hyphen is raw
+            // bracket syntax: its `]` ends the class, which keeps the
+            // single bytes before the hyphen, and the bracket's own final
+            // `]` is then an ordinary pattern byte.
+            members.pop();
+            if members.is_empty() {
+                return Err(Error::Class);
+            }
+            let mut class = Class::EMPTY;
+            for member in &members {
+                if let Member::Byte { value, .. } = member {
+                    class.insert(*value);
+                }
+            }
+            return Ok(Some((if negated { class.complement() } else { class }, at)));
+        }
+        members.push(match (delimiter, name) {
+            (b':', _) => match posix(name, dialect) {
+                Some(class) => Member::Set(class),
+                None if dialect == Dialect::Gitignore => return Err(Error::Class),
+                None => Member::Invalid,
+            },
+            (_, &[value]) => Member::Byte {
+                value,
+                plain: false,
+                exact: true,
+            },
+            _ => Member::Invalid,
+        });
+    };
+    let class = assemble(&members, dialect)?;
+    Ok(Some((
+        match class {
+            Some(class) if negated => class.complement(),
+            Some(class) => class,
+            None => Class::EMPTY,
+        },
+        end,
+    )))
+}
+
+/// The byte at `at` and the index after it, with whether a backslash
+/// escaped it.
+fn item(pattern: &[u8], at: usize, escapes: bool) -> Option<(u8, bool, usize)> {
+    match *pattern.get(at)? {
+        b'\\' if escapes => Some((*pattern.get(at + 1)?, true, at + 2)),
+        value => Some((value, false, at + 1)),
+    }
+}
+
+/// The members' union, joining `a-z` ranges; `None` when find reads the
+/// bracket as matching nothing.
+fn assemble(members: &[Member], dialect: Dialect) -> Result<Option<Class>, Error> {
+    let fold = dialect.fold();
+    let mut class = Class::EMPTY;
+    let mut valid = true;
+    let mut at = 0;
+    while at < members.len() {
+        if let [
+            Member::Byte { value: first, .. },
+            Member::Byte {
+                value: b'-',
+                plain: true,
+                ..
+            },
+            last,
+            ..,
+        ] = members[at..]
+        {
+            at += 3;
+            let Member::Byte { value: last, .. } = last else {
+                // Only find has sets here; git reads that shape above.
+                valid = false;
+                continue;
+            };
+            if first > last {
+                match dialect {
+                    Dialect::Gitignore => {
+                        class.insert(first);
+                        continue;
+                    }
+                    Dialect::Override | Dialect::Search { .. } => {
+                        return Err(Error::ReversedRange);
+                    }
+                    Dialect::Find { .. } => {}
+                }
+            }
+            let (low, high) = if fold {
+                (first.to_ascii_lowercase(), last.to_ascii_lowercase())
+            } else {
+                (first, last)
+            };
+            for byte in 0..=u8::MAX {
+                let candidate = if fold {
+                    byte.to_ascii_lowercase()
+                } else {
+                    byte
+                };
+                if (low..=high).contains(&candidate) {
+                    class.insert(byte);
+                }
+            }
+            continue;
+        }
+        match members[at] {
+            Member::Byte { value, exact, .. } => {
+                class.insert(value);
+                if fold && !exact {
+                    class.insert(value.to_ascii_lowercase());
+                    class.insert(value.to_ascii_uppercase());
+                }
+            }
+            // C-locale classes ignore folding: `[[:upper:]]` matches only
+            // upper case under find's `-iname`.
+            Member::Set(set) => {
+                for (word, bits) in class.0.iter_mut().zip(set.0) {
+                    *word |= bits;
+                }
+            }
+            Member::Invalid => valid = false,
+        }
+        at += 1;
+    }
+    Ok(valid.then_some(class))
+}
+
+/// A POSIX class in the C locale. Git's `[:space:]` omits vertical tab and
+/// form feed, which GNU's includes; both were checked against the tools
+/// (git 2.54, findutils 4.11.0).
+fn posix(name: &[u8], dialect: Dialect) -> Option<Class> {
+    let test: fn(u8) -> bool = match name {
+        b"alnum" => |byte| byte.is_ascii_alphanumeric(),
+        b"alpha" => |byte| byte.is_ascii_alphabetic(),
+        b"blank" => |byte| matches!(byte, b' ' | b'\t'),
+        b"cntrl" => |byte| byte.is_ascii_control(),
+        b"digit" => |byte| byte.is_ascii_digit(),
+        b"graph" => |byte| byte.is_ascii_graphic(),
+        b"lower" => |byte| byte.is_ascii_lowercase(),
+        b"print" => |byte| byte.is_ascii_graphic() || byte == b' ',
+        b"punct" => |byte| byte.is_ascii_punctuation(),
+        b"space" if dialect == Dialect::Gitignore => {
+            |byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
+        }
+        b"space" => |byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 11 | 12),
+        b"upper" => |byte| byte.is_ascii_uppercase(),
+        b"xdigit" => |byte| byte.is_ascii_hexdigit(),
+        _ => return None,
+    };
+    let mut class = Class::EMPTY;
+    for byte in (0..=u8::MAX).filter(|byte| test(*byte)) {
+        class.insert(byte);
+    }
+    Some(class)
+}
+
+impl Class {
+    pub(crate) const EMPTY: Self = Self([0; 4]);
+
+    pub(crate) fn contains(self, byte: u8) -> bool {
+        self.0[usize::from(byte >> 6)] >> (byte & 63) & 1 == 1
+    }
+
+    fn insert(&mut self, byte: u8) {
+        self.0[usize::from(byte >> 6)] |= 1 << (byte & 63);
+    }
+
+    fn complement(self) -> Self {
+        Self(self.0.map(|word| !word))
+    }
+}

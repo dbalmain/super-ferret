@@ -124,6 +124,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferret-glob"
+version = "0.0.0"
+
+[[package]]
 name = "ferret-index"
 version = "0.0.0"
 dependencies = [
