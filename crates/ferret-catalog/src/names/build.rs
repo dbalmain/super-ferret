@@ -324,20 +324,23 @@ impl Blocks {
         at
     }
 
-    /// Ends the block at `at`, whose names have `counts` rows: marks its
-    /// end unless it is full, pads it to the next unit, and stores its
-    /// counts unless all are 1.
-    fn close(&mut self, at: usize, counts: &[u32]) {
+    /// Ends the block at `at`, whose names have `counts` rows and their
+    /// records' positions `keys`: marks its end unless it is full, pads it
+    /// to the next unit, and stores its counts unless all are 1. Each
+    /// count's place then takes its name's key.
+    fn close(&mut self, at: usize, counts: &mut [u32], keys: &mut Vec<u32>) {
         let cap = (self.len - at).max(1).next_multiple_of(UNIT);
         if self.len - at < cap {
             self.ends.push(self.len);
         }
         self.len = at + cap;
         if counts.iter().any(|&c| c != 1) {
-            for &c in counts {
+            for &c in counts.iter() {
                 put_varint(&mut self.counts, c.into());
             }
         }
+        counts.copy_from_slice(keys);
+        keys.clear();
     }
 }
 
@@ -418,47 +421,29 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
     // so far share with its head.
     let mut open: Option<(usize, usize, u8)> = None;
     let mut keys = Vec::new();
-    let close = |blocks: &mut Blocks, at, first, to, keys: &mut Vec<u32>, counts: &mut [u32]| {
-        blocks.close(at, &counts[first..to]);
-        counts[first..to].copy_from_slice(keys);
-        keys.clear();
-    };
     for id in 0..distinct_count {
         let len = usize::from(name_lens[id]);
         if let Some((at, first, with_head)) = open {
             let with_head = with_head.min(shared[id]);
-            let record = record_len(len - usize::from(with_head));
-            if blocks.len - at + record <= UNIT {
-                keys.push(u32::try_from(blocks.len).ok()?);
-                shared[id] = with_head;
-                blocks.len += record;
-                start += u64::from(counts[id]);
-                open = Some((at, first, with_head));
-                continue;
+            open = Some((at, first, with_head));
+            if blocks.len - at + record_len(len - usize::from(with_head)) > UNIT {
+                blocks.close(at, &mut counts[first..id], &mut keys);
+                open = None;
             }
-            close(&mut blocks, at, first, id, &mut keys, &mut counts);
         }
-        let at = blocks.open(start);
-        keys.push(u32::try_from(at).ok()?);
-        shared[id] = 0;
-        blocks.len += record_len(len);
+        let (at, first, with_head) = *open.get_or_insert_with(|| (blocks.open(start), id, u8::MAX));
+        shared[id] = if id == first { 0 } else { with_head };
+        keys.push(u32::try_from(blocks.len).ok()?);
+        blocks.len += record_len(len - usize::from(shared[id]));
         start += u64::from(counts[id]);
-        open = Some((at, id, u8::MAX));
         // A head longer than a unit takes whole units to itself.
         if blocks.len - at > UNIT {
-            close(&mut blocks, at, id, id + 1, &mut keys, &mut counts);
+            blocks.close(at, &mut counts[id..id + 1], &mut keys);
             open = None;
         }
     }
     if let Some((at, first, _)) = open {
-        close(
-            &mut blocks,
-            at,
-            first,
-            distinct_count,
-            &mut keys,
-            &mut counts,
-        );
+        blocks.close(at, &mut counts[first..], &mut keys);
     }
     drop(name_lens);
     let key = counts;
