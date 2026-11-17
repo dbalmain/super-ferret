@@ -411,13 +411,14 @@ impl Documents {
             return Err(ContentFault::Changed);
         };
         let recorded = catalog.inode(inode).stat;
-        let bytes = bytes.to_vec();
-        let name = std::ffi::OsStr::from_bytes(&bytes);
-        let mut file = self.in_directory(catalog, parent, &|| false, |dir| {
-            match Reader::open(dir, name, &recorded) {
-                Opened::Ready { file, .. } => Ok(file),
-                Opened::Fault(fault) => Err(fault),
-            }
+        let mut file = bytes.with(|bytes| {
+            let name = std::ffi::OsStr::from_bytes(bytes);
+            self.in_directory(catalog, parent, &|| false, |dir| {
+                match Reader::open(dir, name, &recorded) {
+                    Opened::Ready { file, .. } => Ok(file),
+                    Opened::Fault(fault) => Err(fault),
+                }
+            })
         })?;
         read_all(
             &mut file,
@@ -596,34 +597,34 @@ impl Documents {
             return Err(ContentFault::Cancelled);
         }
         let (parent, bytes) = catalog.name_reader().edge(name);
-        let bytes = bytes.to_vec();
-        let bytes = &bytes[..];
-        let current = self.in_directory(catalog, parent, stopped, |dir| {
-            let fd = openat(
-                dir,
-                std::ffi::OsStr::from_bytes(bytes),
-                OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            )
-            .map_err(|e| ContentFault::Open(e.into()))?;
-            let (file, current) = regular_file(fd)?;
-            // Keep the checked parent alive through the read without a dup.
-            // Its held-descriptor lock also keeps pressure relief from closing
-            // it.
-            checked_file(
-                file,
-                current,
-                accept_growth,
-                &mut |first| {
-                    check_read_name(
-                        dir,
-                        std::ffi::OsStr::from_bytes(bytes),
-                        AtFlags::SYMLINK_NOFOLLOW,
-                        first,
-                    )
-                },
-                pass,
-            )
+        let current = bytes.with(|bytes| {
+            self.in_directory(catalog, parent, stopped, |dir| {
+                let fd = openat(
+                    dir,
+                    std::ffi::OsStr::from_bytes(bytes),
+                    OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+                .map_err(|e| ContentFault::Open(e.into()))?;
+                let (file, current) = regular_file(fd)?;
+                // Keep the checked parent alive through the read without a dup.
+                // Its held-descriptor lock also keeps pressure relief from
+                // closing it.
+                checked_file(
+                    file,
+                    current,
+                    accept_growth,
+                    &mut |first| {
+                        check_read_name(
+                            dir,
+                            std::ffi::OsStr::from_bytes(bytes),
+                            AtFlags::SYMLINK_NOFOLLOW,
+                            first,
+                        )
+                    },
+                    pass,
+                )
+            })
         })?;
         self.files_read += 1;
         Ok(current)

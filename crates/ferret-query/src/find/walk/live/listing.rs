@@ -198,7 +198,8 @@ impl LiveWalk {
             unreachable!("descend found the catalog")
         };
         let mut listing = Listing::begin(&self.children);
-        // A name in two parts (D149) is joined here once for its tests.
+        // A name in two parts (D149) is joined here once for its tests. Not
+        // `with`: the name is used across this loop body's early returns.
         let mut joined = Vec::new();
         for child in catalog.entries(dir) {
             #[cfg(test)]
