@@ -177,11 +177,10 @@ pub(super) fn remove_unnamed(dir: &Path, manifest: &Manifest) -> io::Result<()> 
         .segments
         .iter()
         .flat_map(|entry| {
-            [
-                entry.file_name(),
-                entry.trigram_file_name(),
-                entry.pair_file_name(),
-            ]
+            let pair = entry.has_pair_file().then(|| entry.pair_file_name());
+            [entry.file_name(), entry.trigram_file_name()]
+                .into_iter()
+                .chain(pair)
         })
         .collect();
     for entry in fs::read_dir(dir)? {
@@ -205,12 +204,17 @@ thread_local! {
     pub(super) static OPEN_SPAWNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Missing, obsolete and failing filters are absent. A file that fails its
+/// Missing, obsolete and failing filters are absent, as is the filter of a
+/// segment written without one (D150), whose name is not even opened. A file
+/// that fails its
 /// own checks or does not match its manifest entry (length, head digest,
 /// range: a swapped file) is never trusted, but it costs only candidate
 /// precision, so it is counted (`true`) rather than failing the open, which
 /// would rebuild the whole content index. I/O errors still fail.
 fn open_filter(dir: &Path, entry: &SegmentEntry) -> Result<OpenFilter, Error> {
+    if !entry.has_pair_file() {
+        return Ok((None, false));
+    }
     let file = match regular::open(&dir.join(entry.pair_file_name())) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((None, false)),

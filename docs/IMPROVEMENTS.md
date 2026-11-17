@@ -57,7 +57,7 @@ deletions that make every later item smaller.
 | 8   | One worker-pool primitive instead of six           | 600 to 1,000 (estimate)      | high   | no         |
 | 9   | Delete the batch host and example binaries         | 3,600 (measured)             | low    | done       |
 | 10  | Archive closed docs to a companion repository      | 30,000 non-Rust (estimate)   | low    | answered A |
-| 11  | Build the D66 phrase pair filter (adds code)       | adds about 1,500             | high   | no         |
+| 11  | Build the D66 phrase pair filter (adds code)       | adds about 1,500             | high   | D150 C     |
 | 12  | Regex engine: measure before deciding              | 0 now                        |        | D146       |
 
 ### 1. Tag and delete concluded bench experiments
@@ -398,7 +398,11 @@ verifier's own stream; filters are stored per segment (manifest v4),
 carried through merge and retry, read as absent when missing or bad, and
 probed only on the adjacent-unit arm. Phrase p90 on the live index fell
 from 156 to 40 ms warm and 937 to 206 ms evicted, for +45.9% index bytes
-and +33% one-reader follow time. D150 (always on) is open; built as A.
+and +33% one-reader follow time. Built as A, always on; D150 C made it opt-in.
+
+**Opt-in (2026-11-18, D150 C, branch `d150`).** The pair file is written
+only when the index's settings hold `phrase_filter = on`; the default is
+off. Switching either way needs no reindex: see D150's "Acted on" note.
 
 **Why.** D66 was answered on 2026-10-11: a per-document Bloom filter of
 adjacent-unit pairs, 8 bits per distinct pair, six probes. It was measured

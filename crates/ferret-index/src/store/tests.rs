@@ -35,6 +35,15 @@ impl Rng {
     }
 }
 
+/// The writer these histories drive, with pair files on so that every
+/// crash, merge and retry history covers the third file too. The off
+/// default (D150 C) has its own histories in `pairs.rs`.
+fn open_writer(dir: &Path, catalog: &CatalogView) -> Result<IndexWriter, Error> {
+    let mut writer = IndexWriter::open(dir, catalog)?;
+    writer.set_pair_filters(true);
+    Ok(writer)
+}
+
 /// A scratch index directory, removed on drop.
 struct Dir(PathBuf);
 
@@ -176,7 +185,7 @@ fn answers(view: &View, catalog: &Catalog) -> Vec<Vec<u32>> {
 /// The answers of a fresh index over `catalog`, built in one pass.
 fn rebuild(name: &str, catalog: &Catalog, corpus: &Corpus) -> Vec<Vec<u32>> {
     let dir = Dir::new(&format!("{name}-clean"));
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     follow_all(&mut writer, catalog, corpus, &Budget::unbounded()).unwrap();
     answers(&writer.view(), catalog)
 }
@@ -188,11 +197,10 @@ fn named(view: &View) -> BTreeSet<String> {
         .segments
         .iter()
         .flat_map(|entry| {
-            [
-                entry.file_name(),
-                entry.trigram_file_name(),
-                entry.pair_file_name(),
-            ]
+            let pair = entry.has_pair_file().then(|| entry.pair_file_name());
+            [entry.file_name(), entry.trigram_file_name()]
+                .into_iter()
+                .chain(pair)
         })
         .collect();
     files.insert(manifest::FILE.to_owned());
@@ -208,7 +216,7 @@ fn a_clean_build_answers_every_word() {
     let dir = Dir::new("clean");
     let corpus = Corpus::new(1, 300);
     let catalog = Catalog::new(300, &[7, 8, 150, 299]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     let asked = follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
     let view = writer.view();
     assert_eq!(asked, catalog.live.range(0, 300).collect::<Vec<_>>());
@@ -230,7 +238,7 @@ fn crash_while_following(name: &str, point: Point) -> (Manifest, Manifest) {
     let dir = Dir::new(name);
     let corpus = Corpus::new(2, 80);
     let first = Catalog::new(40, &[3]);
-    let mut writer = IndexWriter::open(&dir.0, &first.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &first.view()).unwrap();
     follow_all(&mut writer, &first, &corpus, &Budget::unbounded()).unwrap();
     let before = writer.view().manifest().clone();
 
@@ -243,7 +251,7 @@ fn crash_while_following(name: &str, point: Point) -> (Manifest, Manifest) {
     ));
     drop(writer);
 
-    let mut writer = IndexWriter::open(&dir.0, &second.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &second.view()).unwrap();
     let after = writer.view().manifest().clone();
     assert_eq!(
         dir.files(),
@@ -279,7 +287,7 @@ fn a_crash_mid_merge_keeps_the_inputs() {
     let dir = Dir::new("crash-merge");
     let corpus = Corpus::new(3, 120);
     let catalog = Catalog::new(120, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     follow_all(&mut writer, &catalog, &corpus, &budget(150)).unwrap();
     let before = writer.view().manifest().clone();
     assert!(
@@ -301,7 +309,7 @@ fn a_crash_mid_merge_keeps_the_inputs() {
     );
     drop(writer);
 
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     assert_eq!(writer.view().manifest(), &before);
     assert_eq!(dir.files(), named(&writer.view()));
     let clean = rebuild("crash-merge", &catalog, &corpus);
@@ -320,7 +328,7 @@ fn a_document_dies_and_another_is_born_between_passes() {
     let dir = Dir::new("churn-pair");
     let corpus = Corpus::new(4, 40);
     let first = Catalog::new(30, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &first.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &first.view()).unwrap();
     follow_all(&mut writer, &first, &corpus, &Budget::unbounded()).unwrap();
 
     let second = Catalog::new(40, &[4, 17]);
@@ -344,7 +352,7 @@ fn a_tokenizer_version_change_rebuilds_through_coverage() {
     let dir = Dir::new("tokenizer");
     let corpus = Corpus::new(5, 50);
     let catalog = Catalog::new(50, &[9]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     follow_all(&mut writer, &catalog, &corpus, &budget(100)).unwrap();
     drop(writer);
 
@@ -352,7 +360,7 @@ fn a_tokenizer_version_change_rebuilds_through_coverage() {
     manifest.tokenizer_version = TERM_VERSION + 1;
     manifest.publish(&dir.0).unwrap();
 
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     let view = writer.view();
     assert!(view.manifest().segments.is_empty());
     assert_eq!(view.manifest().tokenizer_version, TERM_VERSION);
@@ -370,7 +378,7 @@ fn an_unpaired_pin_requires_compatible_later_catalog_bounds_and_versions() {
     let dir = Dir::new("unpaired-catalog-fit");
     let corpus = Corpus::new(5, 10);
     let catalog = Catalog::new(10, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
     let view = View::open_unpaired(&dir.0, 1).unwrap().unwrap();
     assert!(view.fits_catalog(catalog.incarnation, 10));
@@ -396,7 +404,7 @@ fn an_index_built_before_t1_is_rebuilt() {
     let dir = Dir::new("pre-t1");
     let corpus = Corpus::new(5, 20);
     let catalog = Catalog::new(20, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     follow_all(&mut writer, &catalog, &corpus, &budget(100)).unwrap();
     drop(writer);
 
@@ -407,7 +415,7 @@ fn an_index_built_before_t1_is_rebuilt() {
     manifest.tokenizer_version = ferret_text::TOKENIZER_VERSION;
     manifest.publish(&dir.0).unwrap();
 
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     assert!(writer.view().manifest().segments.is_empty());
     assert_eq!(writer.view().uncovered(&catalog.live).len(), 20);
     follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
@@ -420,7 +428,7 @@ fn follow_leaves_blob_tokens_out_of_the_term_index() {
     let dir = Dir::new("t1-follow");
     let catalog = Catalog::new(1, &[]);
     let text = b"amber nkzzCi5csBBZh21Dh5Z7n8pP1UaPL+fox+KKcXB0xYeDUnGtBJe3j1LIyw== basalt";
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     writer
         .follow(&catalog.view(), &Budget::unbounded(), &mut |_, bytes| {
             bytes.extend_from_slice(text);
@@ -440,7 +448,7 @@ fn follow_leaves_blob_tokens_out_of_the_term_index() {
 
 /// Four segments over 0..10, 10..20, 20..30 and 30..40, one pass each.
 fn four_segments(dir: &Dir, corpus: &Corpus) -> IndexWriter {
-    let mut writer = IndexWriter::open(&dir.0, &Catalog::new(10, &[]).view()).unwrap();
+    let mut writer = open_writer(&dir.0, &Catalog::new(10, &[]).view()).unwrap();
     for bound in [10, 20, 30, 40] {
         let catalog = Catalog::new(bound, &[]);
         follow_all(&mut writer, &catalog, corpus, &Budget::unbounded()).unwrap();
@@ -538,7 +546,7 @@ fn the_dead_fraction_trigger_drops_a_dead_segment_and_rewrites_a_thinned_one() {
 fn ten_small_segments_merge_into_one() {
     let dir = Dir::new("tiers");
     let corpus = Corpus::new(8, 100);
-    let mut writer = IndexWriter::open(&dir.0, &Catalog::new(0, &[]).view()).unwrap();
+    let mut writer = open_writer(&dir.0, &Catalog::new(0, &[]).view()).unwrap();
     for bound in (10..=100).step_by(10) {
         let catalog = Catalog::new(bound, &[]);
         follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
@@ -560,7 +568,7 @@ fn ten_small_segments_merge_into_one() {
 
     // A merge larger than the byte budget waits.
     drop(writer);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     let bigger = Catalog::new(100, &(0..50).collect::<Vec<_>>());
     assert!(
         writer
@@ -576,7 +584,7 @@ fn budgeted_follow_leaves_unreadables_for_full_pass_retry_and_prunes_dead_ones()
     let corpus = Corpus::new(9, 30);
     let mut first = Catalog::new(20, &[]);
     first.unreadable = BTreeSet::from([3, 12]);
-    let mut writer = IndexWriter::open(&dir.0, &first.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &first.view()).unwrap();
     let asked = follow_all(&mut writer, &first, &corpus, &Budget::unbounded()).unwrap();
     assert_eq!(asked, (0..20).collect::<Vec<_>>());
     let view = writer.view();
@@ -599,7 +607,7 @@ fn budgeted_follow_leaves_unreadables_for_full_pass_retry_and_prunes_dead_ones()
     assert_eq!((followed.pruned, followed.docs), (1, 0));
     assert_eq!(writer.view().manifest().unreadable, [12]);
     // It survives a reopen too.
-    let mut writer = IndexWriter::open(&dir.0, &third.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &third.view()).unwrap();
     assert_eq!(writer.view().manifest().unreadable, [12]);
 
     // A merge counts what it keeps without the unreadable document, which
@@ -621,18 +629,18 @@ fn an_index_past_the_catalogs_next_doc_is_discarded_on_open() {
     let dir = Dir::new("high-water");
     let corpus = Corpus::new(10, 50);
     let built = Catalog::new(50, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &built.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &built.view()).unwrap();
     follow_all(&mut writer, &built, &corpus, &Budget::unbounded()).unwrap();
     drop(writer);
 
     // The same incarnation at its own high water keeps the index...
-    let writer = IndexWriter::open(&dir.0, &built.view()).unwrap();
+    let writer = open_writer(&dir.0, &built.view()).unwrap();
     assert_eq!(writer.view().manifest().segments.len(), 1);
     drop(writer);
 
     // ...one whose next_doc is lower does not.
     let behind = Catalog::new(40, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &behind.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &behind.view()).unwrap();
     let view = writer.view();
     assert!(view.manifest().segments.is_empty());
     assert_eq!(
@@ -661,7 +669,7 @@ fn a_stop_request_publishes_what_the_pass_covered() {
     let dir = Dir::new("stop");
     let corpus = Corpus::new(11, 30);
     let catalog = Catalog::new(30, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     let followed = writer
         .follow(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
             if doc == 12 {
@@ -688,7 +696,7 @@ fn churn(rounds: u32, seed: u64) {
     let corpus = Corpus::new(seed, (rounds * 40) as usize);
     let mut rng = Rng(seed ^ 0x9e37);
     let (mut dead, mut unreadable) = (Vec::new(), BTreeSet::new());
-    let mut writer = IndexWriter::open(&dir.0, &Catalog::new(0, &[]).view()).unwrap();
+    let mut writer = open_writer(&dir.0, &Catalog::new(0, &[]).view()).unwrap();
     for round in 1..=rounds {
         let bound = round * 40;
         for _ in 0..rng.below(25) {
@@ -745,7 +753,7 @@ fn a_cooperatively_cancelled_merge_can_retry_without_reopening() {
     let dir = Dir::new("cooperative-retry");
     let catalog = Catalog::new(20, &[]);
     let corpus = Corpus::new(42, 20);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
     let before = writer.view();
     let paused = AtomicBool::new(false);
@@ -782,7 +790,7 @@ fn an_interrupted_io_error_is_not_a_cooperative_pause() {
     let dir = Dir::new("interrupted-io");
     let catalog = Catalog::new(20, &[]);
     let corpus = Corpus::new(42, 20);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
     let pace = |_: usize| {
         Err(io::Error::new(
@@ -810,7 +818,7 @@ fn cancelled_merge_selection_survives_unrelated_follow() {
     let dir = Dir::new("retry-selection");
     let corpus = Corpus::new(0x5eed, 1001);
     let mut catalog = Catalog::new(1000, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
     catalog.live = DocSet::new(1000, 0..500);
     let resources = writer.view().merge_resources(&catalog.live).unwrap();
@@ -890,7 +898,7 @@ fn publication_failure_keeps_outputs_and_reopen_selects_the_new_pair() {
     assert!(dir.0.join(output.trigram_file_name()).exists());
     assert!(dir.files().is_superset(&named(&before)));
     drop(writer);
-    let writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let writer = open_writer(&dir.0, &catalog.view()).unwrap();
     assert_eq!(writer.view().manifest(), &published);
     assert_eq!(dir.files(), named(&writer.view()));
     assert_eq!(raw(&writer.view()), catalog.truth(&corpus));
@@ -972,7 +980,7 @@ fn legacy_manifests_and_changed_trigram_version_rebuild_all_structures() {
             manifest.publish(&dir.0).unwrap();
         }
         assert!(View::open(&dir.0, &catalog.view()).unwrap().is_none());
-        let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+        let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
         assert!(writer.view().segments().is_empty());
         assert!(writer.view().trigrams().is_empty());
         assert_eq!(writer.view().uncovered(&catalog.live).len(), 40);
@@ -1072,7 +1080,7 @@ fn revision_five_charge_and_exact_admission_make_progress() {
 
     let dir = Dir::new("pair-progress");
     let catalog = Catalog::new(2, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     let bytes = vec![b'a'; PairBuffer::CAPACITY + 3];
     let budget = Budget {
         bytes: u64::MAX,
@@ -1091,7 +1099,7 @@ fn revision_five_charge_and_exact_admission_make_progress() {
 
     let dir = Dir::new("pair-distinct-oversized");
     let catalog = Catalog::new(2, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     let mut seed = 0x4b17_9a2d_03e5_c681u64;
     let bytes: Vec<_> = (0..(4 << 20))
         .map(|_| {
@@ -1132,7 +1140,7 @@ fn revision_five_charge_and_exact_admission_make_progress() {
 fn a_pass_of_many_segments_hands_off_a_trigram_overflow() {
     let dir = Dir::new("many-segments-overflow");
     let catalog = Catalog::new(3, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     let random = |mut seed: u64| -> Vec<u8> {
         (0..(2 << 20))
             .map(|_| {
@@ -1182,7 +1190,7 @@ fn a_pass_of_many_segments_hands_off_a_trigram_overflow() {
     // A pass of one segment stops at the overflow; asked to stop as well, it
     // says so, since its caller goes straight on after a full buffer.
     let dir = Dir::new("one-segment-overflow-asked");
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     let budget = Budget {
         stopped: &|| true,
         ..Budget::unbounded()
@@ -1268,7 +1276,7 @@ fn publication_error_before_rename_keeps_outputs_until_recovery() {
     assert_eq!(Manifest::read(&dir.0).unwrap().unwrap(), *before.manifest());
     assert_eq!(dir.files().len(), named(&before).len() + 4);
     drop(writer);
-    let writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let writer = open_writer(&dir.0, &catalog.view()).unwrap();
     assert_eq!(writer.view().manifest(), before.manifest());
     assert_eq!(dir.files(), named(&before));
     assert_trigrams(&writer.view(), &catalog, &corpus);
@@ -1282,7 +1290,7 @@ fn follow_pause_commits_the_completed_pair() {
         incarnation: [9; 16],
         live: &live,
     };
-    let mut writer = IndexWriter::open(&dir.0, &catalog).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog).unwrap();
     let paused = std::sync::atomic::AtomicBool::new(false);
     let budget = Budget {
         stopped: &|| paused.load(std::sync::atomic::Ordering::Relaxed),
@@ -1442,7 +1450,7 @@ fn wide_text(doc: u32) -> Vec<u8> {
 /// An index over [`wide_text`] in several segments of about `bytes` of
 /// text each.
 fn wide_index(dir: &Dir, catalog: &Catalog, bytes: u64) -> IndexWriter {
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     loop {
         let followed = writer
             .follow(&catalog.view(), &budget(bytes), &mut |doc, text| {
@@ -1675,7 +1683,7 @@ fn built(name: &str) -> (Dir, Corpus, Catalog) {
     let dir = Dir::new(name);
     let corpus = Corpus::new(3, 80);
     let catalog = Catalog::new(80, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
     (dir, corpus, catalog)
 }
@@ -1690,7 +1698,7 @@ fn a_special_manifest_reads_as_none_and_is_rebuilt() {
             put_special(&dir.0.join(manifest::FILE), special);
             assert_eq!(Manifest::read(&dir.0).unwrap(), None, "{special:?}");
             assert!(View::open(&dir.0, &catalog.view()).unwrap().is_none());
-            let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+            let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
             follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
             assert_eq!(raw(&writer.view()), catalog.truth(&corpus), "{special:?}");
         }
@@ -1717,7 +1725,7 @@ fn a_special_segment_is_not_a_segment() {
                     matches!(opened, Some(Error::Segment(ReadError::NotASegment))),
                     "{special:?} {tri}: {opened:?}"
                 );
-                let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+                let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
                 follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
                 assert_eq!(raw(&writer.view()), catalog.truth(&corpus));
             }
@@ -1734,7 +1742,7 @@ fn special_temporaries_after_open_are_replaced() {
             let dir = Dir::new(&format!("special-temporaries-{special:?}"));
             let corpus = Corpus::new(4, 120);
             let first = Catalog::new(60, &[]);
-            let mut writer = IndexWriter::open(&dir.0, &first.view()).unwrap();
+            let mut writer = open_writer(&dir.0, &first.view()).unwrap();
             follow_all(&mut writer, &first, &corpus, &Budget::unbounded()).unwrap();
             let next = writer.view().manifest().next_number;
             for name in [
@@ -1783,7 +1791,7 @@ fn follow_with_readers(
     budget: &Budget,
 ) -> (Vec<Followed>, Vec<Vec<u8>>) {
     let dir = Dir::new(name);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     let read = |doc: u32, bytes: &mut Vec<u8>| {
         if catalog.unreadable.contains(&doc) {
             return Err(Fault::Unreadable);
@@ -1888,7 +1896,7 @@ fn a_failed_pass_of_many_segments_keeps_what_it_published() {
     let corpus = Corpus::new(1237, 80);
     let mut catalog = Catalog::new(80, &[]);
     catalog.unreadable = (0..80).filter(|d| d % 9 == 4).collect();
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     let transfers = AtomicU64::new(0);
     let pace = |_| {
         if transfers.fetch_add(1, Ordering::Relaxed) == 40 {
@@ -1933,7 +1941,7 @@ fn a_failed_pass_of_many_segments_keeps_what_it_published() {
     // A failed write poisons the writer; a reopened one resumes from the
     // published frontier.
     drop(writer);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     assert_eq!(writer.view().manifest().frontier, frontier);
     follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
     assert_eq!(answers(&writer.view(), &catalog), catalog.truth(&corpus));
@@ -1948,7 +1956,7 @@ fn a_pass_of_many_segments_still_stops_when_asked() {
     let dir = Dir::new("many-segments-asked");
     let corpus = Corpus::new(1249, 40);
     let catalog = Catalog::new(40, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     let budget = Budget {
         buffer: 0,
         segments: usize::MAX,
@@ -1979,7 +1987,7 @@ fn a_crash_on_the_writing_thread_leaves_a_resumable_index() {
     let dir = Dir::new("many-segments-crash");
     let corpus = Corpus::new(1259, 40);
     let catalog = Catalog::new(40, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     let budget = Budget {
         buffer: 0,
         segments: usize::MAX,
@@ -1998,7 +2006,7 @@ fn a_crash_on_the_writing_thread_leaves_a_resumable_index() {
     let orphans = dir.files().len() - named(&writer.view()).len();
     assert!(orphans >= 2, "the renamed pair is on disk, unnamed");
     drop(writer);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     assert_eq!(dir.files(), named(&writer.view()));
     follow_all(&mut writer, &catalog, &corpus, &budget).unwrap();
     assert_eq!(answers(&writer.view(), &catalog), catalog.truth(&corpus));
@@ -2010,7 +2018,7 @@ fn a_pass_that_is_always_out_of_time_still_advances() {
     let dir = Dir::new("always-paused");
     let catalog = Catalog::new(6, &[]);
     let corpus = Corpus::new(5, 6);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     let budget = Budget {
         stopped: &|| true,
         ..Budget::unbounded()
@@ -2033,7 +2041,7 @@ fn a_reader_panic_reaches_the_caller() {
     // More documents than two readers' claim window (128), so reader 1
     // blocks on claims after the panic unless the panic stops them.
     let catalog = Catalog::new(256, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     // Reader 0 panics on the first document it claims. Reader 1 holds its
     // first document until then, so it cannot drain the whole catalog
     // inside one claim window before reader 0 claims anything.
@@ -2062,12 +2070,12 @@ fn a_reader_panic_reaches_the_caller() {
 fn a_pass_without_readers_is_refused() {
     let dir = Dir::new("no-readers");
     let catalog = Catalog::new(4, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     let _ = writer.follow_with(&catalog.view(), &Budget::unbounded(), &mut []);
 }
 
 fn closing_segments(dir: &Dir, corpus: &Corpus) -> IndexWriter {
-    let mut writer = IndexWriter::open(&dir.0, &Catalog::new(0, &[]).view()).unwrap();
+    let mut writer = open_writer(&dir.0, &Catalog::new(0, &[]).view()).unwrap();
     for bound in (10..=400).step_by(10) {
         follow_all(
             &mut writer,
@@ -2108,7 +2116,7 @@ fn closing_wave_preserves_answers_order_and_cleans_failed_outputs() {
         if point.is_some() {
             assert!(result.is_err());
             drop(writer);
-            writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+            writer = open_writer(&dir.0, &catalog.view()).unwrap();
         } else {
             assert_eq!(result.unwrap(), count);
             let merged: Vec<_> = writer
@@ -2321,7 +2329,7 @@ fn closing_wave_cleans_a_failed_worker_and_preserves_a_published_prefix() {
         CANCELLED.set(false);
         assert_eq!(dir.files(), named(&writer.view()));
         drop(writer);
-        let writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+        let writer = open_writer(&dir.0, &catalog.view()).unwrap();
         assert_eq!(raw(&writer.view()), catalog.truth(&corpus));
         assert_trigrams(&writer.view(), &catalog, &corpus);
     }
@@ -2334,7 +2342,7 @@ fn closing_wave_cleans_a_failed_worker_and_preserves_a_published_prefix() {
 fn a_full_pass_retries_unreadables_and_restores_postings_without_rehashing() {
     let dir = Dir::new("retry-recovery");
     let catalog = Catalog::new(3, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     writer
         .follow(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
             if doc == 1 {
@@ -2373,7 +2381,7 @@ fn a_full_pass_retries_unreadables_and_restores_postings_without_rehashing() {
     assert!(view.trigrams()[0].lookup(b"xyl").unwrap().is_some());
     assert_eq!(Manifest::read(&dir.0).unwrap().unwrap(), *view.manifest());
     drop(writer);
-    let reopened = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let reopened = open_writer(&dir.0, &catalog.view()).unwrap();
     assert_eq!(reopened.view().lookup(b"xylophone").unwrap(), [1]);
 }
 
@@ -2381,7 +2389,7 @@ fn a_full_pass_retries_unreadables_and_restores_postings_without_rehashing() {
 fn retry_still_failing_and_empty_sets_leave_the_publication_untouched() {
     let dir = Dir::new("retry-noop");
     let catalog = Catalog::new(1, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     writer
         .follow(&catalog.view(), &Budget::unbounded(), &mut |_, _| {
             Err(Fault::Unreadable)
@@ -2421,7 +2429,7 @@ fn retry_still_failing_and_empty_sets_leave_the_publication_untouched() {
 fn retry_can_restore_a_range_that_a_merge_dropped_and_preserves_dead_postings() {
     let dir = Dir::new("retry-merged");
     let catalog = Catalog::new(2, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     writer
         .follow(&catalog.view(), &Budget::unbounded(), &mut |_, _| {
             Err(Fault::Unreadable)
@@ -2459,7 +2467,7 @@ fn retry_can_restore_a_range_that_a_merge_dropped_and_preserves_dead_postings() 
 fn retry_does_not_purge_dead_postings_with_revocable_revival_permissions() {
     let dir = Dir::new("retry-preserve-dead");
     let catalog = Catalog::new(3, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     writer
         .follow(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
             if doc == 1 {
@@ -2497,7 +2505,7 @@ fn retry_publication_crashes_keep_either_the_marker_or_all_recovered_postings() 
     ] {
         let dir = Dir::new(&format!("retry-crash-{point:?}"));
         let catalog = Catalog::new(3, &[]);
-        let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+        let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
         writer
             .follow(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
                 if doc == 1 {
@@ -2517,7 +2525,7 @@ fn retry_publication_crashes_keep_either_the_marker_or_all_recovered_postings() 
                 .is_err()
         );
         drop(writer);
-        let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+        let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
         let view = writer.view();
         if matches!(point, Point::ManifestRenamed | Point::Retired) {
             assert!(view.manifest().unreadable.is_empty());
@@ -2546,7 +2554,7 @@ fn retries_batch_each_owner_into_one_publication_with_bounded_buffers() {
     for buffer in [BUFFER, 1] {
         let dir = Dir::new(&format!("retry-batch-{buffer}"));
         let catalog = Catalog::new(6, &[]);
-        let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+        let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
         writer
             .follow(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
                 if (1..5).contains(&doc) {
@@ -2600,7 +2608,7 @@ fn retries_batch_each_owner_into_one_publication_with_bounded_buffers() {
             4,
             "only the manifest and selected segment group survive"
         );
-        let reopened = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+        let reopened = open_writer(&dir.0, &catalog.view()).unwrap();
         assert_eq!(
             reopened.view().lookup(b"shared").unwrap(),
             [0, 1, 2, 3, 4, 5]
@@ -2612,7 +2620,7 @@ fn retries_batch_each_owner_into_one_publication_with_bounded_buffers() {
 fn recovery_paces_owner_inputs_and_output_and_cleans_an_aborted_batch() {
     let dir = Dir::new("retry-paced");
     let catalog = Catalog::new(3, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     writer
         .follow(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
             if doc == 1 {
@@ -2666,7 +2674,7 @@ fn recovery_paces_owner_inputs_and_output_and_cleans_an_aborted_batch() {
     // A failed pacer must retain markers and old postings, removing only
     // unpublished scratch. The real input read invokes this refusal.
     let other = Dir::new("retry-paced-failure");
-    let mut writer = IndexWriter::open(&other.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&other.0, &catalog.view()).unwrap();
     writer
         .follow(&catalog.view(), &Budget::unbounded(), &mut |_, _| {
             Err(Fault::Unreadable)

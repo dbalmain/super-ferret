@@ -528,7 +528,7 @@ pub(super) fn policy(expression: &super::Expression) -> Policy {
             policy.checkpoint = true;
         }
         super::Expression::Action(
-            super::action::Action::Output(..) | super::action::Action::List(_),
+            super::action::Action::Output(..) | super::action::Action::List(..),
         ) => policy.checkpoint = true,
         super::Expression::Print(_) => prints += 1,
         _ => {}

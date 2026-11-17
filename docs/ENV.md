@@ -159,7 +159,33 @@ child copy of its own binary.
 `FERRET_TEST_FIND_ZONE` is a unit-test subprocess marker owned by
 `ferret-query/src/find/tests/timezones.rs`. The extended GNU differential runs
 one fresh test process per zone so tests never mutate a shared environment or
-reuse another zone's process-wide cache.
+reuse another zone's process-wide cache. Ordinary calendar-date regressions
+use the same marker to isolate their zone snapshots.
+
+## Explicit reference time
+
+| Seam                        | Reference time used for              |
+| --------------------------- | ------------------------------------ |
+| `find::Plan::parse_started` | Dates, ages, daystart, and listings. |
+| `find::Plan::parse_at`      | The same, with an explicit cwd.      |
+
+Both APIs live in `ferret-query/src/find/mod.rs`. The query host supplies a
+`SystemTime`; the zone differential supplies fixed instants. The main UTC
+corpus uses fresh fixture ctime plus one second, because ctime cannot be set.
+Ferret needs no clock environment override.
+
+The GNU clock is test tooling:
+
+| Variable               | Meaning                              |
+| ---------------------- | ------------------------------------ |
+| `FERRET_FIND_CLOCK`    | Nix-built GNU clock interposer path. |
+| `FERRET_TEST_FIND_NOW` | Nonnegative, whole Unix seconds.     |
+
+`ferret-query/src/find/tests/timezones.rs` sets the clock variables and
+preloads `tests/support/find_clock.c` only into GNU. Missing tooling fails
+the test. It freezes realtime (`clock_gettime`, `gettimeofday`, `time`),
+preserving monotonic clocks and filesystem timestamps. Its constructor clears
+`LD_PRELOAD` after mapping, so GNU's `-exec` children use their real clocks.
 
 ## Tooling
 

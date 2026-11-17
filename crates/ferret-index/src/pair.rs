@@ -68,14 +68,21 @@ impl PairFilter {
 
     /// Builds from indexed bytes in the same tokenize pass that gives `term`
     /// the term index's tokens. Above the M0-derived distinct-pair bound,
-    /// the document has no filter and must remain a candidate.
+    /// the document has no filter and must remain a candidate. Without
+    /// `filters` (the writer's pair-filter setting, D150) only the terms are
+    /// found, by the same term stream, and there is no filter.
     pub(crate) fn with_terms(
+        filters: bool,
         bytes: &[u8],
         scratch: &mut ferret_text::Scratch,
         keys: &mut Vec<u64>,
         term: impl FnMut(ferret_text::Token<'_>),
     ) -> Option<Self> {
         keys.clear();
+        if !filters {
+            ferret_text::tokenize_terms(bytes, scratch, term);
+            return None;
+        }
         ferret_text::terms_and_pair_keys(bytes, scratch, term, |key| keys.push(key));
         Self::bounded(keys)
     }

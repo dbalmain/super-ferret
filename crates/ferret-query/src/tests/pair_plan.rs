@@ -113,6 +113,16 @@ fn capitalise(word: &str) -> String {
     }
 }
 
+/// Whether the writer writes pair files over a history (D150 C): always,
+/// never (the default), or not for the first follow and then, from a
+/// reopened writer, for everything after.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Filters {
+    On,
+    Off,
+    OffThenOn,
+}
+
 /// The documents' history, in DocIds: a catalog DocId's bytes never change,
 /// so a changed file is a new DocId and its old one dies.
 struct History {
@@ -128,7 +138,7 @@ const TOTAL: u32 = 48;
 /// by a retry; 9 is re-added; 10 and 11 die and every segment merges; 26..40
 /// are followed; 40..44 stay past the frontier; 44..48 never live.
 /// `fixed` replaces generated documents by DocId before anything is built.
-fn build(rng: &mut Rng, dir: &Path, fixed: &[(usize, &str)]) -> History {
+fn build(rng: &mut Rng, dir: &Path, fixed: &[(usize, &str)], filters: Filters) -> History {
     let mut docs: Vec<Doc> = (0..TOTAL).map(|_| document(rng)).collect();
     for &(d, text) in fixed {
         docs[d] = Doc {
@@ -151,9 +161,22 @@ fn build(rng: &mut Rng, dir: &Path, fixed: &[(usize, &str)]) -> History {
     };
     let first = set(24, &[]);
     let mut writer = IndexWriter::open(dir, &view(&first)).unwrap();
+    writer.set_pair_filters(filters == Filters::On);
     follow(&mut writer, &first, &docs, &budget, &[3]);
     let changed = set(30, &[4, 5, 6, 9]);
+    if filters == Filters::OffThenOn {
+        // The setting is read when the writer opens, as after a restart.
+        drop(writer);
+        writer = IndexWriter::open(dir, &view(&changed)).unwrap();
+        writer.set_pair_filters(true);
+    }
     follow(&mut writer, &changed, &docs, &budget, &[]);
+    if filters == Filters::OffThenOn {
+        for entry in &writer.view().manifest().segments {
+            assert_eq!(entry.has_pair_file(), entry.first >= 24, "{entry:?}");
+            assert_eq!(dir.join(entry.pair_file_name()).exists(), entry.first >= 24);
+        }
+    }
     let recovered = writer
         .retry_unreadable(&view(&changed), &Budget::unbounded(), &mut read(&docs, &[]))
         .unwrap();
@@ -255,6 +278,8 @@ struct Ran {
 }
 
 struct Fixture {
+    seed: u64,
+    fixed: Vec<(usize, String)>,
     scratch: Scratch,
     catalog: Catalog,
     names: NameIndex,
@@ -263,9 +288,11 @@ struct Fixture {
 }
 
 impl Fixture {
+    /// The history of `seed` with `fixed` documents, its index `index`
+    /// built with pair files on.
     fn new(name: &str, seed: u64, fixed: &[(usize, &str)]) -> Self {
         let scratch = Scratch::new(&format!("pair-plan-{name}"));
-        let history = build(&mut Rng(seed), &scratch.0.join("index"), fixed);
+        let history = build(&mut Rng(seed), &scratch.0.join("index"), fixed, Filters::On);
         let catalog = catalog(&scratch, &history.docs);
         let docs = DocNames::new(&catalog).unwrap();
         for doc in 0..TOTAL {
@@ -275,12 +302,23 @@ impl Fixture {
             assert_eq!(catalog.name(*id).bytes, format!("{doc:02}").as_bytes());
         }
         Self {
+            seed,
+            fixed: fixed.iter().map(|&(d, t)| (d, t.to_string())).collect(),
             names: NameIndex::new(&catalog),
             catalog,
             docs,
             history,
             scratch,
         }
+    }
+
+    /// The same history built again into index `name` under `filters`.
+    fn build(&self, name: &str, filters: Filters) -> View {
+        let fixed: Vec<(usize, &str)> = self.fixed.iter().map(|(d, t)| (*d, t.as_str())).collect();
+        let again = build(&mut Rng(self.seed), &self.index(name), &fixed, filters);
+        let texts = |h: &History| h.docs.iter().map(|d| d.text.clone()).collect::<Vec<_>>();
+        assert_eq!(texts(&again), texts(&self.history), "the same history");
+        self.open(name)
     }
 
     fn index(&self, name: &str) -> std::path::PathBuf {
@@ -531,6 +569,90 @@ fn a_pair_read_error_fails_the_query() {
             Err(crate::RunError::Index(ferret_index::ReadError::Io(_))) => {}
             Err(error) => panic!("{args:?}: {error}"),
             Ok(ran) => panic!("{args:?} answered without its filters: {:?}", ran.rows),
+        }
+    }
+}
+
+/// The `.pair` files in index `name`.
+fn pair_files(fixture: &Fixture, name: &str) -> usize {
+    fs::read_dir(fixture.index(name))
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|x| x == "pair")
+        })
+        .count()
+}
+
+/// D150 C: the same history built without the setting writes no pair file,
+/// and every generated phrase returns the rows the filtered index returns,
+/// which are the verifier's. The filtered index consults its files: it
+/// never reads more candidates, and over the phrases it reads fewer.
+#[test]
+fn without_the_setting_no_pair_file_is_written_and_phrase_rows_are_unchanged() {
+    for seed in 0..4 {
+        let fixture = Fixture::new(&format!("off{seed}"), seed, &[]);
+        let on = fixture.open("index");
+        let off = fixture.build("off", Filters::Off);
+        assert!(pair_files(&fixture, "index") > 0);
+        assert_eq!(pair_files(&fixture, "off"), 0);
+        assert!(off.manifest().segments.iter().all(|s| !s.has_pair_file()));
+        assert_eq!(off.degraded_pairs(), 0);
+        let mut dropped = 0;
+        for arg in phrases(&mut Rng(seed ^ 0x150), &fixture.history.docs) {
+            let (with, without) = (fixture.run(&on, &arg), fixture.run(&off, &arg));
+            assert_eq!(without.rows, with.rows, "seed {seed} {arg}");
+            assert_eq!(
+                Fixture::names(&without),
+                fixture.truth(&arg),
+                "seed {seed} {arg}"
+            );
+            assert!(
+                with.report.documents <= without.report.documents,
+                "seed {seed} {arg}"
+            );
+            dropped += without.report.documents - with.report.documents;
+        }
+        assert!(
+            dropped > 0,
+            "seed {seed}: the pair files were never consulted"
+        );
+    }
+}
+
+/// D150 C: a history whose first follow ran without the setting and the
+/// rest with it (`build` checks that only the later segments got files).
+/// Documents indexed while it was off stay without a filter, even through
+/// the merge; DocId 3's retry and every later follow have one. Rows equal
+/// the verifier's and the always-on index's.
+#[test]
+fn a_store_switched_on_filters_new_segments_and_keeps_its_rows() {
+    for seed in 0..4 {
+        let fixture = Fixture::new(&format!("switch{seed}"), seed, &[]);
+        let on = fixture.open("index");
+        let switched = fixture.build("switched", Filters::OffThenOn);
+        let live = &fixture.history.live;
+        for doc in live.range(0, live.bound()).filter(|&d| d < 40) {
+            let has = switched.pair_filter(doc).unwrap().is_some();
+            let indexed_on = doc >= 24 || doc == 3;
+            // A document over the distinct-pair bound has none either way.
+            assert_eq!(
+                has,
+                indexed_on && on.pair_filter(doc).unwrap().is_some(),
+                "DocId {doc}"
+            );
+        }
+        for arg in phrases(&mut Rng(seed ^ 0x151), &fixture.history.docs) {
+            let (with, switched) = (fixture.run(&on, &arg), fixture.run(&switched, &arg));
+            assert_eq!(switched.rows, with.rows, "seed {seed} {arg}");
+            assert_eq!(
+                Fixture::names(&switched),
+                fixture.truth(&arg),
+                "seed {seed} {arg}"
+            );
         }
     }
 }

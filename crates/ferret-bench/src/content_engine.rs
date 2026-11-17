@@ -178,6 +178,7 @@ pub(crate) fn verify(smoke: bool) -> Result<()> {
         );
     }
 
+    pair_files_on(&tree)?;
     engine.attach_content(&tree.index())?;
     while engine.follow_content(&Budget::unbounded())?.remaining > 0 {}
     let (mut follow_cpu, mut follow_wall, mut changed) = (0u64, 0u128, 0u64);
@@ -208,6 +209,20 @@ pub(crate) fn verify(smoke: bool) -> Result<()> {
     Ok(())
 }
 
+/// Turns phrase pair files on in the scratch index's settings before the
+/// content index attaches: the recorded baselines were measured with them
+/// always on, before D150 made them opt-in.
+fn pair_files_on(tree: &Tree) -> Result<()> {
+    let settings = ferret::settings::Settings {
+        search_threads: None,
+        phrase_filter: true,
+    };
+    if !settings.write_new(&tree.index())? {
+        return Err("the scratch index already has a settings file".into());
+    }
+    Ok(())
+}
+
 /// Steady follow after production refresh; see module docs.
 pub(crate) fn follow(smoke: bool) -> Result<()> {
     if smoke {
@@ -233,6 +248,7 @@ pub(crate) fn follow(smoke: bool) -> Result<()> {
     }
     let engine = tree.writer()?;
     tree.refresh(&engine)?;
+    pair_files_on(&tree)?;
     engine.attach_content(&tree.index())?;
     while engine.follow_content(&Budget::unbounded())?.remaining > 0 {}
     while engine.merge_content(None, &Budget::unbounded())?.is_some() {}

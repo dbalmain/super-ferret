@@ -368,7 +368,9 @@ impl Engine {
     /// Opens the content index in `catalog_dir`'s [`CONTENT_DIR`] under the
     /// writer lock this engine holds. An index that does not fit the current
     /// catalog view is discarded, to be rebuilt by [`Engine::follow_content`].
-    /// Segments open on the search thread count.
+    /// Segments open on the search thread count. The index settings decide
+    /// whether it writes phrase pair files (`Engine::apply_settings`); an
+    /// unusable settings file is warned about and leaves them off.
     pub fn attach_content(&self, catalog_dir: &Path) -> Result<(), Error> {
         let threads = self.pin().search_threads();
         let mut writer = self.writer.lock().map_err(|_| Error::WriterPanicked)?;
@@ -385,12 +387,17 @@ impl Engine {
             .map_err(|_| Error::WriterPanicked)?
             .content = None;
         writer.set_coverage(None);
-        let opened = IndexWriter::open_with_threads(
+        let mut opened = IndexWriter::open_with_threads(
             &catalog_dir.join(CONTENT_DIR),
             &catalog_view(&view, &live),
             threads,
         )
         .map_err(Error::Content)?;
+        let (filters, warning) = phrase_filter(catalog_dir);
+        opened.set_pair_filters(filters);
+        if let Some(warning) = warning {
+            crate::cli::warn(&warning);
+        }
         if opened.reset_at_open() || opened.view().manifest().segments.is_empty() {
             let view = writer.clear_dormant().map_err(Error::CatalogWrite)?;
             self.select(view);
@@ -399,6 +406,22 @@ impl Engine {
         *content = Some(opened);
         self.select_content(published);
         Ok(())
+    }
+
+    /// Reads `catalog_dir`'s index settings again and applies them to the
+    /// attached content writer, so that an explicit command run by a
+    /// long-lived host sees a setting changed since it attached. Today that
+    /// is `phrase_filter` (D150 C), which decides what the writer writes
+    /// from now on and needs no reindex. Waits for a merge that owns the
+    /// content index. Returns the warning for an unusable settings file,
+    /// which leaves pair files off.
+    pub(crate) fn apply_settings(&self, catalog_dir: &Path) -> Result<Option<String>, Error> {
+        let (filters, warning) = phrase_filter(catalog_dir);
+        let mut content = self.content.lock().map_err(|_| Error::WriterPanicked)?;
+        if let Some(index) = content.as_mut() {
+            index.set_pair_filters(filters);
+        }
+        Ok(warning)
     }
 
     /// One explicit follow pass over the current catalog view, reading
@@ -921,6 +944,24 @@ impl Threads {
             let available = std::thread::available_parallelism().map_or(1, |n| n.get());
             search_threads(env, stored, available)
         })
+    }
+}
+
+/// Whether `catalog_dir`'s index settings turn phrase pair files on, and
+/// the warning for a settings file that cannot be used, which reads as off.
+fn phrase_filter(catalog_dir: &Path) -> (bool, Option<String>) {
+    match crate::settings::Settings::read(catalog_dir) {
+        Ok(settings) => (
+            settings.is_some_and(|settings| settings.phrase_filter),
+            None,
+        ),
+        Err(error) => (
+            false,
+            Some(format!(
+                "{}: {error}; phrase pair files stay off until it is corrected",
+                catalog_dir.join(crate::settings::FILE).display()
+            )),
+        ),
     }
 }
 

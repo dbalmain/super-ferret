@@ -85,7 +85,7 @@ fn changed_content_between_follows_never_reuses_old_pair_filter() {
         assert_ne!(expected(&corpus.text(1)), expected(&corpus.text(7)));
         let old = Catalog::new(7, &[]);
         let current = Catalog::new(8, &[1]);
-        let mut writer = IndexWriter::open(&dir.0, &old.view()).unwrap();
+        let mut writer = open_writer(&dir.0, &old.view()).unwrap();
         follow_all(&mut writer, &old, &corpus, &Budget::unbounded()).unwrap();
         let pin = writer.view();
         stop_at(point);
@@ -94,7 +94,7 @@ fn changed_content_between_follows_never_reuses_old_pair_filter() {
             point,
         );
         drop(writer);
-        let mut writer = IndexWriter::open(&dir.0, &current.view()).unwrap();
+        let mut writer = open_writer(&dir.0, &current.view()).unwrap();
         correct_or_absent(&writer.view(), &corpus);
         let reader = View::open(&dir.0, &current.view()).unwrap().unwrap();
         correct_or_absent(&reader, &corpus);
@@ -125,7 +125,7 @@ fn merge_carries_every_surviving_pair_filter_and_preserves_absence() {
     let entry = writer.view().manifest.segments[0];
     fs::remove_file(dir.0.join(entry.pair_file_name())).unwrap();
     drop(writer);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     assert!(!writer.reset_at_open());
     for doc in 0..40 {
         assert!(writer.view().pair_filter(doc).unwrap().is_none());
@@ -154,7 +154,7 @@ fn merge_crash_points_keep_correct_filters_or_absence() {
             point,
         );
         drop(writer);
-        let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+        let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
         correct_or_absent(&writer.view(), &corpus);
         required(&writer.view(), &corpus, catalog.live.range(0, 40));
         writer
@@ -180,7 +180,7 @@ fn retry_rewrites_owner_with_recovered_and_retained_pair_filters() {
             let corpus = Corpus::new(71, 9);
             let mut catalog = Catalog::new(9, &[]);
             catalog.unreadable.extend([2, 5]);
-            let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+            let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
             follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
             let pin = writer.view();
             let live = Catalog::new(9, &[0, 8]);
@@ -212,7 +212,7 @@ fn retry_rewrites_owner_with_recovered_and_retained_pair_filters() {
             );
             assert!(!replacement || armed.load(Ordering::SeqCst));
             drop(writer);
-            let mut writer = IndexWriter::open(&dir.0, &live.view()).unwrap();
+            let mut writer = open_writer(&dir.0, &live.view()).unwrap();
             correct_or_absent(&writer.view(), &corpus);
             for doc in [2, 5] {
                 if writer.view().manifest.unreadable.contains(&doc) {
@@ -253,7 +253,7 @@ fn reader_distinguishes_missing_entry_from_present_empty() {
     };
     let mut failed = Catalog::new(6, &[]);
     failed.unreadable.insert(1);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     follow_all(&mut writer, &failed, &corpus, &Budget::unbounded()).unwrap();
     drop(writer);
     let view = View::open(&dir.0, &catalog.view()).unwrap().unwrap();
@@ -278,9 +278,9 @@ fn pair_files_are_identical_with_one_or_many_readers() {
     let catalog = Catalog::new(64, &[3, 9]);
     let one = Dir::new("pairs-one-reader");
     let many = Dir::new("pairs-many-readers");
-    let mut serial = IndexWriter::open(&one.0, &catalog.view()).unwrap();
+    let mut serial = open_writer(&one.0, &catalog.view()).unwrap();
     follow_all(&mut serial, &catalog, &corpus, &Budget::unbounded()).unwrap();
-    let mut parallel = IndexWriter::open(&many.0, &catalog.view()).unwrap();
+    let mut parallel = open_writer(&many.0, &catalog.view()).unwrap();
     let read = |doc, bytes: &mut Vec<u8>| {
         bytes.extend_from_slice(&corpus.text(doc));
         Ok(())
@@ -306,7 +306,7 @@ fn failed_pair_write_is_retried_without_reusing_an_old_filter() {
     let corpus = Corpus::new(113, 20);
     let before = Catalog::new(10, &[]);
     let after = Catalog::new(20, &[3]);
-    let mut writer = IndexWriter::open(&dir.0, &before.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &before.view()).unwrap();
     follow_all(&mut writer, &before, &corpus, &Budget::unbounded()).unwrap();
     let old = writer.view();
     let number = old.manifest.next_number;
@@ -328,7 +328,7 @@ fn failed_pair_write_is_retried_without_reusing_an_old_filter() {
     ));
     assert_eq!(dir.files(), named(&old));
     drop(writer);
-    let mut writer = IndexWriter::open(&dir.0, &after.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &after.view()).unwrap();
     correct_or_absent(&writer.view(), &corpus);
     follow_all(&mut writer, &after, &corpus, &Budget::unbounded()).unwrap();
     required(&writer.view(), &corpus, 0..20);
@@ -351,7 +351,7 @@ fn a_bad_pair_file_is_counted_until_a_merge_retires_its_segment() {
     *bytes.last_mut().unwrap() ^= 1;
     fs::write(&path, bytes).unwrap();
     let catalog = Catalog::new(50, &[]);
-    let mut writer = IndexWriter::open(&dir.0, &Catalog::new(40, &[]).view()).unwrap();
+    let mut writer = open_writer(&dir.0, &Catalog::new(40, &[]).view()).unwrap();
     assert_eq!(writer.view().degraded_pairs(), 1);
     follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
     assert_eq!(writer.view().manifest.segments.len(), 5);
@@ -388,7 +388,7 @@ fn failed_merge_pair_write_fails_the_merge_and_keeps_the_old_view() {
     assert_eq!(writer.view().manifest, old.manifest);
     assert_eq!(writer.view().degraded_pairs(), 0);
     drop(writer);
-    let writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let writer = open_writer(&dir.0, &catalog.view()).unwrap();
     assert_eq!(writer.view().manifest.segments, old.manifest.segments);
     assert_eq!(writer.view().degraded_pairs(), 0);
     required(&writer.view(), &corpus, 0..40);
@@ -452,7 +452,7 @@ fn missing_obsolete_swapped_and_corrupt_pair_files_are_absent_without_a_reset() 
             assert!(view.pair_filter(doc).unwrap().is_none(), "mode {mode}");
         }
         required(&view, &corpus, entries[1].first..=entries[1].last);
-        let writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+        let writer = open_writer(&dir.0, &catalog.view()).unwrap();
         assert!(!writer.reset_at_open(), "mode {mode}");
         assert_eq!(writer.view().manifest.segments, entries, "mode {mode}");
         assert_eq!(writer.view().degraded_pairs(), degraded, "mode {mode}");
@@ -484,7 +484,7 @@ fn merge_and_retry_complete_over_a_corrupt_chunk_with_its_documents_absent() {
     let entry = writer.view().manifest.segments[0];
     drop(writer);
     let damaged = corrupt_first_chunk(&dir, &entry, &corpus);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     assert!(!writer.reset_at_open());
     assert_eq!(writer.view().degraded_pairs(), 0, "open reads no chunk");
     assert_eq!(writer.view().pair_filter(damaged).unwrap(), None);
@@ -502,13 +502,13 @@ fn merge_and_retry_complete_over_a_corrupt_chunk_with_its_documents_absent() {
     let corpus = Corpus::new(62, 9);
     let mut catalog = Catalog::new(9, &[]);
     catalog.unreadable.insert(5);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
     let entry = writer.view().manifest.segments[0];
     drop(writer);
     let damaged = corrupt_first_chunk(&dir, &entry, &corpus);
     assert_ne!(damaged, 5);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     writer
         .retry_unreadable(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
             bytes.extend_from_slice(&corpus.text(doc));
@@ -528,7 +528,7 @@ fn retry_inserts_filters_into_a_range_dropped_by_merge() {
     let corpus = Corpus::new(732, 6);
     let mut catalog = Catalog::new(6, &[]);
     catalog.unreadable.extend(0..6);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
     writer
         .merge_all(&catalog.view(), &Budget::unbounded())
@@ -572,7 +572,7 @@ fn over_bound_filter_is_absent_and_merge_carries_neighbor_filters() {
         bytes.extend_from_slice(if doc == 1 { &huge } else { b"amber basalt" });
         Ok(())
     };
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     writer
         .follow(&catalog.view(), &Budget::unbounded(), &mut { read })
         .unwrap();
@@ -596,12 +596,12 @@ fn retry_with_missing_owner_filter_recovers_new_entry_and_keeps_others_absent() 
     let corpus = Corpus::new(102, 3);
     let mut catalog = Catalog::new(3, &[]);
     catalog.unreadable.insert(1);
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
     let entry = writer.view().manifest.segments[0];
     drop(writer);
     fs::remove_file(dir.0.join(entry.pair_file_name())).unwrap();
-    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     writer
         .retry_unreadable(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
             bytes.extend_from_slice(&corpus.text(doc));
@@ -612,4 +612,193 @@ fn retry_with_missing_owner_filter_recovers_new_entry_and_keeps_others_absent() 
     for doc in [0, 2] {
         assert_eq!(writer.view().pair_filter(doc).unwrap(), None);
     }
+}
+
+/// The `.pair` files in `dir`.
+fn pair_files(dir: &Dir) -> Vec<String> {
+    let mut names: Vec<String> = dir
+        .files()
+        .into_iter()
+        .filter(|name| name.ends_with(".pair"))
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// D150 C: a writer as opened writes no pair file. Follow, retry and merge
+/// all leave none, every entry says so, every document reads as absent,
+/// and nothing is counted degraded; the postings are the same as with them.
+#[test]
+fn pair_files_are_off_until_the_writer_is_told() {
+    let dir = Dir::new("pairs-off");
+    let corpus = Corpus::new(50, 40);
+    let mut catalog = Catalog::new(40, &[5]);
+    catalog.unreadable.insert(12);
+    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    follow_all(&mut writer, &catalog, &corpus, &budget(40)).unwrap();
+    catalog.unreadable.clear();
+    let recovered = writer
+        .retry_unreadable(&catalog.view(), &Budget::unbounded(), &mut |doc, bytes| {
+            bytes.extend_from_slice(&corpus.text(doc));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(recovered, 1);
+    let before_merge = writer.view().manifest().segments.len();
+    assert!(before_merge > 1, "several segments");
+    writer
+        .merge_all(&catalog.view(), &Budget::unbounded())
+        .unwrap();
+    for view in [
+        writer.view(),
+        Arc::new(View::open(&dir.0, &catalog.view()).unwrap().unwrap()),
+    ] {
+        assert!(pair_files(&dir).is_empty());
+        assert!(view.manifest().segments.iter().all(|s| !s.has_pair_file()));
+        for doc in 0..40 {
+            assert_eq!(view.pair_filter(doc).unwrap(), None, "DocId {doc}");
+        }
+        assert_eq!(view.degraded_pairs(), 0);
+        assert_eq!(dir.files(), named(&view));
+        assert_eq!(answers(&view, &catalog), catalog.truth(&corpus));
+    }
+}
+
+/// D150 C, on to off: the filters already written stay and are read, but
+/// no new segment gets a file, and a retry or merge that rewrites a segment
+/// writes its replacement without one, dropping its filters with it.
+#[test]
+fn turning_pair_files_off_keeps_existing_ones_until_their_segment_is_rewritten() {
+    let dir = Dir::new("pairs-on-off");
+    let corpus = Corpus::new(51, 60);
+    let mut first = Catalog::new(30, &[]);
+    first.unreadable.insert(4);
+    let mut writer = open_writer(&dir.0, &first.view()).unwrap();
+    follow_all(&mut writer, &first, &corpus, &budget(60)).unwrap();
+    let on = writer.view().manifest().segments.clone();
+    assert!(on.len() > 2 && on.iter().all(SegmentEntry::has_pair_file));
+    drop(writer);
+
+    let second = Catalog::new(60, &[]);
+    let mut writer = IndexWriter::open(&dir.0, &second.view()).unwrap();
+    follow_all(&mut writer, &second, &corpus, &budget(60)).unwrap();
+    let view = writer.view();
+    for entry in &view.manifest().segments {
+        assert_eq!(entry.has_pair_file(), entry.last < 30, "{entry:?}");
+    }
+    required(&view, &corpus, (0..30).filter(|&d| d != 4));
+    for doc in 30..60 {
+        assert_eq!(view.pair_filter(doc).unwrap(), None, "DocId {doc}");
+    }
+    assert_eq!(pair_files(&dir).len(), on.len());
+
+    // The retry rewrites DocId 4's owner without a pair file: the owner's
+    // other documents lose their filters with it, which is safe (absent).
+    let owner = *on.iter().find(|s| (s.first..=s.last).contains(&4)).unwrap();
+    writer
+        .retry_unreadable(&second.view(), &Budget::unbounded(), &mut |doc, bytes| {
+            bytes.extend_from_slice(&corpus.text(doc));
+            Ok(())
+        })
+        .unwrap();
+    let view = writer.view();
+    for doc in owner.first..=owner.last {
+        assert_eq!(view.pair_filter(doc).unwrap(), None, "DocId {doc}");
+    }
+    required(
+        &view,
+        &corpus,
+        (0..30).filter(|&d| d < owner.first || d > owner.last),
+    );
+    assert_eq!(pair_files(&dir).len(), on.len() - 1);
+
+    writer
+        .merge_all(&second.view(), &Budget::unbounded())
+        .unwrap();
+    assert!(pair_files(&dir).is_empty());
+    assert_eq!(dir.files(), named(&writer.view()));
+    assert_eq!(answers(&writer.view(), &second), second.truth(&corpus));
+}
+
+/// D150 C, off to on: segments written while off stay without a pair file
+/// and no document is read again for one. New segments get files, and a
+/// merge with at least one input holding a file writes one, carrying the
+/// filters it has and leaving the rest absent.
+#[test]
+fn turning_pair_files_on_covers_new_segments_without_reading_old_documents() {
+    let dir = Dir::new("pairs-off-on");
+    let corpus = Corpus::new(52, 60);
+    let first = Catalog::new(30, &[]);
+    let mut writer = IndexWriter::open(&dir.0, &first.view()).unwrap();
+    follow_all(&mut writer, &first, &corpus, &budget(60)).unwrap();
+    assert!(pair_files(&dir).is_empty());
+    let off = writer.view().manifest().segments.len();
+    drop(writer);
+
+    let second = Catalog::new(60, &[]);
+    let mut writer = open_writer(&dir.0, &second.view()).unwrap();
+    let asked = follow_all(&mut writer, &second, &corpus, &budget(60)).unwrap();
+    assert!(
+        asked.iter().all(|&doc| doc >= 30),
+        "old documents are not read"
+    );
+    let view = writer.view();
+    for entry in &view.manifest().segments {
+        assert_eq!(entry.has_pair_file(), entry.first >= 30, "{entry:?}");
+    }
+    for doc in 0..30 {
+        assert_eq!(view.pair_filter(doc).unwrap(), None, "DocId {doc}");
+    }
+    required(&view, &corpus, 30..60);
+
+    // A merge of old with new segments carries the new filters and builds
+    // none for the old documents.
+    let plan = writer
+        .prepare_merge(&second.view(), &Budget::unbounded(), true)
+        .unwrap()
+        .unwrap();
+    assert!(plan.entries().len() > off);
+    writer
+        .merge_selected(&second.view(), &Budget::unbounded(), plan)
+        .unwrap();
+    let view = writer.view();
+    assert_eq!(view.manifest().segments.len(), 1);
+    assert!(view.manifest().segments[0].has_pair_file());
+    for doc in 0..30 {
+        assert_eq!(view.pair_filter(doc).unwrap(), None, "DocId {doc}");
+    }
+    required(&view, &corpus, 30..60);
+    assert_eq!(dir.files(), named(&view));
+    assert_eq!(answers(&view, &second), second.truth(&corpus));
+}
+
+/// A store built off and switched on, then merged before it indexes
+/// anything new: no input has a pair file, so the merge writes none, reads
+/// no document, and answers as before.
+#[test]
+fn merging_only_segments_without_pair_files_writes_none_with_the_setting_on() {
+    let dir = Dir::new("pairs-on-merge-none");
+    let corpus = Corpus::new(53, 40);
+    let catalog = Catalog::new(40, &[]);
+    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    follow_all(&mut writer, &catalog, &corpus, &budget(10)).unwrap();
+    assert!(writer.view().manifest().segments.len() > 1);
+    let before = answers(&writer.view(), &catalog);
+    drop(writer);
+
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
+    let plan = writer
+        .prepare_merge(&catalog.view(), &Budget::unbounded(), true)
+        .unwrap()
+        .unwrap();
+    writer
+        .merge_selected(&catalog.view(), &Budget::unbounded(), plan)
+        .unwrap();
+    let view = writer.view();
+    assert_eq!(view.manifest().segments.len(), 1);
+    assert!(!view.manifest().segments[0].has_pair_file());
+    assert!(pair_files(&dir).is_empty());
+    assert_eq!(dir.files(), named(&view));
+    assert_eq!(answers(&view, &catalog), before);
+    assert_eq!(before, catalog.truth(&corpus));
 }

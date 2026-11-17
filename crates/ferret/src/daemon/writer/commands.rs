@@ -155,12 +155,22 @@ fn run_explicit(
     request: &Request,
     options: &mut IndexOptions,
 ) -> CommandReply {
+    // The settings file may have changed since this host attached: an
+    // explicit index or rebuild applies it, as a one-shot command would.
+    let warning = match request.op {
+        Op::Index | Op::IndexRebuild => match engine.apply_settings(&host.index) {
+            Ok(warning) => warning,
+            Err(error) => Some(format!("index settings not applied: {error}")),
+        },
+        _ => None,
+    };
     if request.op == Op::IndexRebuild {
         let content = content::follow_explicit(host, engine, crate::engine::Pass::Rebuild);
         return CommandReply {
             result: Ok(ferret_crawl::Report::default()),
             content,
             arm_fallback: false,
+            warning,
         };
     }
     let result = change_roots(engine, scheduler, request, options);
@@ -193,6 +203,7 @@ fn run_explicit(
         result,
         content,
         arm_fallback,
+        warning,
     }
 }
 

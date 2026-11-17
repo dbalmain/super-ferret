@@ -74,6 +74,8 @@ impl Extracted {
 
 /// One reader's state, reused from document to document.
 struct Extractor {
+    /// Whether to build each document's pair filter.
+    filters: bool,
     keys: KeySet,
     scratch: Scratch,
     bytes: Vec<u8>,
@@ -82,8 +84,9 @@ struct Extractor {
 }
 
 impl Extractor {
-    fn new() -> Self {
+    fn new(filters: bool) -> Self {
         Self {
+            filters,
             keys: KeySet::new(),
             scratch: Scratch::default(),
             bytes: Vec::new(),
@@ -111,6 +114,7 @@ impl Extractor {
         let (text, ends, hashes) = (&mut out.text, &mut out.ends, &mut out.hashes);
         // One tokenize pass serves the term index and the pair filter.
         let pairs = PairFilter::with_terms(
+            self.filters,
             &self.bytes,
             &mut self.scratch,
             &mut out.pair_keys,
@@ -144,25 +148,27 @@ impl Extractor {
 /// it returns false. One reader works on this thread; more each get a
 /// thread of their own, running at most [`AHEAD`] documents each, and
 /// [`HELD`] bytes in all, ahead of `consume`, whose reads are wasted if it
-/// stops early.
+/// stops early. With `filters`, each extraction holds its pair filter.
 pub(crate) fn in_order<'a, E>(
     docs: impl Iterator<Item = u32> + Send,
+    filters: bool,
     readers: &mut [&mut Reader<'a>],
     consume: impl FnMut(u32, Result<&Extracted, Fault>) -> Result<bool, E>,
 ) -> Result<(), E> {
-    holding(docs, readers, HELD, consume)
+    holding(docs, filters, readers, HELD, consume)
 }
 
 /// [`in_order`], with readers holding at most `bound` bytes of extractions
 /// ahead of `consume`.
 fn holding<'a, E>(
     docs: impl Iterator<Item = u32> + Send,
+    filters: bool,
     readers: &mut [&mut Reader<'a>],
     bound: usize,
     mut consume: impl FnMut(u32, Result<&Extracted, Fault>) -> Result<bool, E>,
 ) -> Result<(), E> {
     if let [read] = readers {
-        let mut extractor = Extractor::new();
+        let mut extractor = Extractor::new(filters);
         let mut extracted = Extracted::default();
         for doc in docs {
             let result = extractor.extract(*read, doc, &mut extracted);
@@ -190,7 +196,7 @@ fn holding<'a, E>(
         for read in readers.iter_mut() {
             let sender = sender.clone();
             let (claims, moved) = (&claims, &moved);
-            scope.spawn(move || read_claims(read, claims, moved, &sender));
+            scope.spawn(move || read_claims(read, filters, claims, moved, &sender));
         }
         drop(sender);
         consume_in_order(&receiver, &claims, &moved, consume)
@@ -203,6 +209,7 @@ type Sent = (usize, u32, Result<Extracted, Fault>);
 /// A reader thread: extracts each document it claims and sends it on.
 fn read_claims<I: Iterator<Item = u32>>(
     read: &mut Reader<'_>,
+    filters: bool,
     claims: &Mutex<Claims<I>>,
     moved: &Condvar,
     sender: &mpsc::Sender<Sent>,
@@ -210,7 +217,7 @@ fn read_claims<I: Iterator<Item = u32>>(
     // Ends every claim when this reader finishes, or unwinds: the writer
     // then sees the channel close, and the scope re-raises a panic.
     let _stop = Stop(claims, moved);
-    let mut extractor = Extractor::new();
+    let mut extractor = Extractor::new(filters);
     while let Some((seq, doc)) = Claims::claim(claims, moved) {
         let mut extracted = Extracted::default();
         let result = extractor
@@ -333,7 +340,7 @@ mod tests {
         let mut readers: [&mut Reader<'_>; READERS] = [&mut first, &mut second];
         let mut consumed = 0;
         let mut furthest = 0;
-        holding(0..DOCS, &mut readers, 1, |doc, extracted| {
+        holding(0..DOCS, true, &mut readers, 1, |doc, extracted| {
             assert_eq!(doc, consumed);
             assert!(extracted.is_ok_and(|e| e.bytes() > 1));
             std::thread::sleep(Duration::from_micros(200));
@@ -376,7 +383,7 @@ mod tests {
         let (mut first, mut second) = (read, read);
         let mut readers: [&mut Reader<'_>; 2] = [&mut first, &mut second];
         let mut consumed = Vec::new();
-        holding(0..DOCS, &mut readers, HELD, |doc, extracted| {
+        holding(0..DOCS, true, &mut readers, HELD, |doc, extracted| {
             assert_eq!(extracted.is_err(), doc == FAILS, "document {doc}");
             consumed.push(doc);
             Ok::<_, ()>(true)

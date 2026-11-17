@@ -8024,6 +8024,36 @@ A synthetic POSIX transition on today's date also showed that GNU's `-daystart`
 retains the run-start DST offset at midnight; resolving midnight afresh gives
 different selections.
 
+**Clock regression (2026-11-15), corrected in review round 1:** The zone
+differential fixes both clocks, using `Plan::parse_started` for ferret and a
+test-only realtime preload for GNU. At 2026-11-14T22:05Z in the synthetic
+zone, GNU keeps the reference DST flag during calendar subtraction, then
+normalises. The original resolver instead selected the target date's actual
+DST side. Earlier passes were a fixture-sampling gap, confirmed by injecting
+17:30Z and 21:40Z into the original test executable.
+
+The elapsed-day diagnosis in b4c0f568 was incorrect. It happened to agree
+throughout the first, seasonal-only sweep, which did not cross any change
+to a standard offset. At fixed 2026-11-14T22:05Z, Asuncion's `800 days ago`
+is one hour later than elapsed subtraction; Almaty's `1000 days ago` is one
+hour earlier.
+Apia rejects `yesterday` when it lands in the skipped 2011-12-30 civil date.
+The resolver retains the DST flag for day/week/month/year arithmetic.
+GNU probes in 6-day, 23-hour strides, earlier before later, up to 381 samples
+in each direction. With no matching flag it assumes a one-hour adjustment.
+Choosing the nearest type instead differs at Asuncion's October 15 relabel.
+
+Clock arguments seed a later overlap from the reference instant. Calendar
+arguments retain their conversion's pre-normalisation offset, which can
+differ from the reference after a standard-offset change. Explicit ISO
+arguments seed it from their local wall conversion, deferred so explicit
+offsets still avoid loading the zone. Hourly windows now cover political
+offset changes too. The `-ls` recent window remains exactly 180 days before
+through one hour after the captured query time, inclusive. The main UTC
+corpus anchors its clock to fresh fixture ctime and assigns relative mtimes;
+positive time rows must select a regular file. D148 records a separate GNU
+`now` anomaly found by the wider sweep.
+
 The original UTC differential corpus remains under UTC in a fresh process.
 Additional processes compare real find parsing, evaluation and actions under
 UTC, Sydney, New York, Kolkata, Adelaide, explicit POSIX rules, colon paths,
@@ -8638,7 +8668,7 @@ extracted like the content index (D143).
 
 ## D148 — Whether to copy GNU's shifted `now` in a standard-time overlap
 
-**Status: Open; review round 1, 2026-11-15.** The original timezone brief
+**Status: Answered B, 2026-11-17; acted on.** The original timezone brief
 requires an options brief instead of choosing a GNU bug to copy.
 
 **Question:** Should ferret copy GNU find 4.11.0 when an unambiguous reference
@@ -8688,6 +8718,27 @@ No option has been implemented; the failing differential remains visible.
 
 > Dave (2026-11-17, in chat): Let's not copy bugs. Agree with your
 > recommendation. **Answer: B.**
+
+**Acted on (2026-11-18, branch `tz`, commit "own GNU's shifted clock
+instants as D148 exceptions", widened by "own the offset a D148 clock
+argument seeds"):** no product change; ferret already kept `now`, `today`
+and hour/minute/second units on the supplied instant, and seeds a following
+local date from that instant's offset. GNU seeds it from its shifted
+reading, so `now , 2024-02-29 23:30` in Almaty resolves 23:30 at +06
+(17:30Z) in ferret and at +05 (18:30Z) in GNU. The zone differential owns
+24 exceptions, `D148_EXCEPTIONS` in `find/tests/timezones.rs`, at
+2024-02-29T17:00Z in Asia/Almaty, 2014-10-25T21:00Z in Europe/Moscow and
+2007-12-09T07:00Z in America/Caracas: `now`, `today`, `1 second ago` and
+`24 hours ago` alone, and each followed by that zone's repeated local hour
+(23:30, 01:30, 02:45). Each must still differ: ferret must match GNU's own
+`-newermt @cutoff`, and GNU must match that cutoff moved by +1 h (Almaty,
+Moscow) or -30 min (Caracas). Every other sampled comparison agrees:
+203,839 of 203,863, asserted by `differential_against_pinned_gnu`.
+
+`now , <local date>` and `@<same instant> , <local date>` can resolve the
+date differently in ferret. That is GNU's own seeding, not this exception:
+at 2024-01-15T12:00Z in New York, GNU 4.11.0 resolves `2024-11-03 01:30`
+as EST after `now` and as EDT after `@1705320000`, and ferret matches both.
 
 ## D149 — Whether one name representation may regress at high cardinality
 
@@ -8878,6 +8929,25 @@ forces a reindex.
 > Depending on how many people or agents use phrase queries, move to B or A
 > later. Dave opts in on his own index. Record phrase-query use so that call
 > has numbers.
+
+**Acted on (2026-11-18): C, on branch `d150`.** The pair file is off
+unless the index's settings file (`settings` in the index directory, D77)
+holds `phrase_filter = on`. `ferret index` writes that line commented out
+when it creates the file. The writer reads the setting when it opens the
+content index, and a running daemon reads it again at each `ferret
+index` or `--rebuild` it serves, so changing it needs no reindex; an
+unusable value is a warning there and in `ferret healthcheck`, and leaves
+the files off. On to off: no new pair file is written; existing files
+stay and are still read, since a file that exists is sound, until a merge
+or retry rewrites their segment without one. Off to on: follow and retry
+build filters for the documents they index, and a merge carries filters
+when any input has a file. Documents indexed while off stay without a
+filter, which reads as Maybe (Rule 3), until they are indexed again or
+`ferret index --rebuild` runs. Neither direction makes a merge read a
+document. A binary older than this rejects a settings file holding the
+key and uses default settings. The query-log fields that measure use need
+an edit to `crates/ferret/src/search.rs`, which the build brief kept out
+of scope; they follow as a separate patch.
 
 ## D151 — Where shared thread code lives
 

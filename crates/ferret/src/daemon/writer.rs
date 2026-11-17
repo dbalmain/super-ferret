@@ -39,6 +39,8 @@ pub(super) struct CommandReply {
     content: Result<(), String>,
     /// A deferred command with no watch must arm the fallback backstop again.
     arm_fallback: bool,
+    /// Why the index settings could not be applied, for the client's stderr.
+    warning: Option<String>,
 }
 pub(super) enum Message {
     Command(Box<Command>),
@@ -482,6 +484,9 @@ pub(super) fn execute(host: &Host, request: &Request, destination: &Destination)
         rendered.exit as u8
     };
     let mut stderr = rendered.diagnostics;
+    if let Some(warning) = &reply.warning {
+        stderr.push_str(&format!("ferret: warning: {warning}\n"));
+    }
     if let Err(error) = &reply.content {
         stderr.push_str("ferret: content index: ");
         stderr.push_str(error);

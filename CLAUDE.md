@@ -29,6 +29,8 @@ and `ferret-bench steady-content-follow`; fault-pass timing stays an ignored
 crawl test because it calls private `content_faults`, and the runner excludes
 it by name. Measured on 2026-11-07 on the Ryzen 9 9955HX: **10 passed in
 145.194 s** of serial test wall time; release compilation is additional.
+Since the D148 timezone sweep (2026-11-18) the GNU differential alone takes
+about 215 s, and the gate about 335-345 s.
 The ordinary gate has 11 ignored tests.
 
 The dev shell supplies the pinned GNU findutils 4.11.0 differential oracle via

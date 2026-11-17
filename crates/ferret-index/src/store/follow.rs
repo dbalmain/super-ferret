@@ -17,7 +17,12 @@ impl IndexWriter {
     ) -> Result<Followed, Error> {
         self.reconcile(catalog)?;
         let live = catalog.live;
-        let mut pass = Pass::new(self.current.manifest.clone(), live, budget.buffer);
+        let mut pass = Pass::new(
+            self.current.manifest.clone(),
+            live,
+            budget.buffer,
+            self.pair_filters,
+        );
         // The pass holds the trigram buffer, so that it can publish each
         // segment it completes while it reads on.
         let mut trigrams = std::mem::take(&mut self.trigrams);
@@ -28,34 +33,41 @@ impl IndexWriter {
             let mut writing: Option<(ScopedJoinHandle<'_, Result<WrittenPair, Error>>, u32)> = None;
             let trigrams = &mut trigrams;
             let order = live.range(pass.manifest.frontier, live.bound());
-            crate::extract::in_order(order, readers, |doc, extracted| -> Result<bool, Error> {
-                match pass.next(&extracted, trigrams, budget, writing.is_some()) {
-                    Next::Stop(stopped) => return Ok(pass.stop(stopped, doc)),
-                    Next::HandOff => {
-                        if let Some(range) = pass.range.take() {
-                            if let Some(written) = writing.take() {
-                                self.publish_written(&mut pass, live, written)?;
-                            }
-                            let held = pass.inverter.terms();
-                            let drained = pass.seal(range, trigrams, budget.buffer)?;
-                            // The next segment is likely the size of this
-                            // one, whose table is gone now that it has drained.
-                            pass.inverter.reserve(held);
-                            let (dir, pace) = (&dir, budget.pace);
-                            #[cfg(test)]
-                            let inherit = seams();
-                            let handle = scope.spawn(move || {
+            let filters = self.pair_filters;
+            crate::extract::in_order(
+                order,
+                filters,
+                readers,
+                |doc, extracted| -> Result<bool, Error> {
+                    match pass.next(&extracted, trigrams, budget, writing.is_some()) {
+                        Next::Stop(stopped) => return Ok(pass.stop(stopped, doc)),
+                        Next::HandOff => {
+                            if let Some(range) = pass.range.take() {
+                                if let Some(written) = writing.take() {
+                                    self.publish_written(&mut pass, live, written)?;
+                                }
+                                let held = pass.inverter.terms();
+                                let drained = pass.seal(range, trigrams, budget.buffer)?;
+                                // The next segment is likely the size of this
+                                // one, whose table is gone now that it has
+                                // drained.
+                                pass.inverter.reserve(held);
+                                let (dir, pace) = (&dir, budget.pace);
                                 #[cfg(test)]
-                                inherit();
-                                drained.write(dir, pace)
-                            });
-                            writing = Some((handle, doc));
+                                let inherit = seams();
+                                let handle = scope.spawn(move || {
+                                    #[cfg(test)]
+                                    inherit();
+                                    drained.write(dir, pace)
+                                });
+                                writing = Some((handle, doc));
+                            }
                         }
+                        Next::Read => {}
                     }
-                    Next::Read => {}
-                }
-                pass.add(doc, extracted, trigrams)
-            })?;
+                    pass.add(doc, extracted, trigrams)
+                },
+            )?;
             if let Some(written) = writing.take() {
                 self.publish_written(&mut pass, live, written)?;
             }
@@ -143,13 +155,19 @@ impl IndexWriter {
     }
 }
 
+/// A segment's documents and their pair filters, in DocId order; `None`
+/// when the writer's pair filters are off and the segment gets no pair file.
+pub(super) type Filters = Option<Vec<(u32, Option<PairFilter>)>>;
+
 /// A follow pass's progress: the manifest it will publish, what it has
 /// done, and the segment it is filling.
 struct Pass {
     manifest: Manifest,
     followed: Followed,
     inverter: Inverter,
-    pairs: Vec<(u32, Option<PairFilter>)>,
+    /// Each document's filter; `None` when the writer's pair filters are
+    /// off, and the segment gets no pair file.
+    pairs: Filters,
     pair_bytes: usize,
     /// The current segment's range and document count.
     range: Option<(u32, u32)>,
@@ -173,7 +191,7 @@ enum Next {
 impl Pass {
     /// A pass over `live` from `manifest`, whose unreadable documents the
     /// catalog has since dropped are pruned.
-    fn new(mut manifest: Manifest, live: &DocSet, buffer: usize) -> Self {
+    fn new(mut manifest: Manifest, live: &DocSet, buffer: usize, filters: bool) -> Self {
         let before = manifest.unreadable.len();
         manifest.unreadable.retain(|&doc| live.contains(doc));
         let followed = Followed {
@@ -190,7 +208,7 @@ impl Pass {
             manifest,
             followed,
             inverter: Inverter::new(buffer),
-            pairs: Vec::new(),
+            pairs: filters.then(Vec::new),
             pair_bytes: 0,
             range: None,
             docs: 0,
@@ -270,9 +288,11 @@ impl Pass {
                 for (hash, term) in extracted.terms() {
                     self.inverter.add_hashed(doc, hash, term)?;
                 }
-                self.pair_bytes += extracted.pairs.as_ref().map_or(0, PairFilter::len)
-                    + size_of::<(u32, Option<PairFilter>)>();
-                self.pairs.push((doc, extracted.pairs.clone()));
+                if let Some(pairs) = &mut self.pairs {
+                    self.pair_bytes += extracted.pairs.as_ref().map_or(0, PairFilter::len)
+                        + size_of::<(u32, Option<PairFilter>)>();
+                    pairs.push((doc, extracted.pairs.clone()));
+                }
                 self.followed.docs += 1;
                 self.docs += 1;
                 self.followed.bytes += extracted.len;
@@ -310,7 +330,7 @@ impl Pass {
             range,
             terms,
             trigrams,
-            pairs: std::mem::take(&mut self.pairs),
+            pairs: self.pairs.as_mut().map(std::mem::take),
         })
     }
 }
@@ -322,7 +342,7 @@ struct Drained {
     range: (u32, u32),
     terms: Writer,
     trigrams: Writer,
-    pairs: Vec<(u32, Option<PairFilter>)>,
+    pairs: Filters,
 }
 
 impl Drained {
@@ -369,7 +389,7 @@ pub(super) fn write_drained(
     docs: u32,
     (first, last): (u32, u32),
     pace: &(dyn Fn(usize) -> io::Result<()> + Sync),
-    (terms, trigrams, pairs): (Writer, Writer, Vec<(u32, Option<PairFilter>)>),
+    (terms, trigrams, pairs): (Writer, Writer, Filters),
 ) -> Result<WrittenPair, Error> {
     let finish = |writer: Writer, file: &File| -> Result<Sizes, Error> {
         let mut out = BufWriter::new(Paced { file, pace });
@@ -390,21 +410,23 @@ pub(super) fn write_drained(
         (
             |file| finish(terms, file),
             |file| finish(trigrams, file),
-            |file| {
-                let mut pairs = pairs.into_iter().peekable();
-                Ok(crate::pair::storage::write(
-                    file,
-                    (first, last),
-                    |doc| {
-                        if pairs.peek().is_some_and(|p| p.0 == doc) {
-                            Ok(pairs.next().and_then(|p| p.1))
-                        } else {
-                            Ok(None)
-                        }
-                    },
-                    pace,
-                )?)
-            },
+            pairs.map(|pairs| {
+                move |file: &File| {
+                    let mut pairs = pairs.into_iter().peekable();
+                    Ok(crate::pair::storage::write(
+                        file,
+                        (first, last),
+                        |doc| {
+                            if pairs.peek().is_some_and(|p| p.0 == doc) {
+                                Ok(pairs.next().and_then(|p| p.1))
+                            } else {
+                                Ok(None)
+                            }
+                        },
+                        pace,
+                    )?)
+                }
+            }),
         ),
     )
 }

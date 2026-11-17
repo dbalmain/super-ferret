@@ -9,6 +9,13 @@
 //!   Seeded with the physical cores counted at creation; absent when they could
 //!   not be counted. A search still caps it at `available_parallelism` (see
 //!   `engine::search_threads`).
+//! - `phrase_filter`: `on` or `off`, default `off` (D150 C). On, the content
+//!   index writes a phrase pair file beside each new or merged segment
+//!   (docs/PAIRFILTER.md), and phrase queries probe it before reading a
+//!   candidate. Read when the writer opens the content index and again at each
+//!   `ferret index` a running daemon serves (`Engine::apply_settings`);
+//!   changing it needs no reindex, since it only decides what is written from
+//!   then on. An unusable file is warned about and leaves it off.
 //!
 //! An unknown key, a repeated key or a value that does not parse makes the
 //! whole file invalid, so a typo in a hand edit is reported rather than
@@ -37,6 +44,8 @@ pub struct Settings {
     /// The most threads a search verifies content on, before the
     /// `available_parallelism` cap.
     pub search_threads: Option<usize>,
+    /// Whether the content index writes phrase pair files.
+    pub phrase_filter: bool,
 }
 
 /// Why a settings file could not be used.
@@ -66,6 +75,7 @@ impl Settings {
     pub fn detect(cpu_dir: &Path) -> Self {
         Self {
             search_threads: physical_cores(cpu_dir),
+            phrase_filter: false,
         }
     }
 
@@ -123,6 +133,15 @@ impl Settings {
                         )));
                     }
                 },
+                "phrase_filter" => match value {
+                    "on" => settings.phrase_filter = true,
+                    "off" => settings.phrase_filter = false,
+                    _ => {
+                        return Err(fail(format!(
+                            "phrase_filter must be `on` or `off`, not `{value}`"
+                        )));
+                    }
+                },
                 _ => return Err(fail(format!("unknown setting `{key}`"))),
             }
         }
@@ -154,6 +173,17 @@ impl Settings {
                  # search_threads = 16\n",
             ),
         }
+        text.push_str(
+            "\n# Phrase pair files: `on` makes the content index store a filter of\n\
+             # each document's adjacent words, so multi-word text: queries read\n\
+             # fewer files, for about 40% more index bytes. Applies to segments\n\
+             # written from the next `ferret index` or daemon start; no reindex.\n",
+        );
+        text.push_str(if self.phrase_filter {
+            "phrase_filter = on\n"
+        } else {
+            "# phrase_filter = on\n"
+        });
         text
     }
 

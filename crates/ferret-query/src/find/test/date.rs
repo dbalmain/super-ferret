@@ -11,12 +11,37 @@ use crate::find::zone::{
 pub(in crate::find) struct DateContext {
     pub offset: i32,
     pub local_time: bool,
+    guess: Option<OffsetGuess>,
+}
+
+enum OffsetGuess {
+    Instant(i64),
+    Wall(i64),
 }
 
 impl DateContext {
     fn zone(&mut self) -> &'static crate::find::zone::Zone {
         self.local_time = true;
-        local()
+        let zone = local();
+        match self.guess.take() {
+            Some(OffsetGuess::Instant(stamp)) => self.offset = zone.offset(stamp),
+            Some(OffsetGuess::Wall(wall)) => {
+                // Explicit offsets bypass local conversion themselves, but
+                // GNU's successful local wall guess still seeds a later date.
+                let _ = zone.resolve(wall, &mut self.offset);
+            }
+            None => {}
+        }
+        zone
+    }
+
+    fn elapsed(&mut self, now_ns: i128, delta: i64) -> i128 {
+        // Clock units seed a later local date from the reference instant's
+        // offset. Defer the zone read until a local conversion needs it.
+        self.guess = i64::try_from(now_ns.div_euclid(1_000_000_000))
+            .ok()
+            .map(OffsetGuess::Instant);
+        now_ns - i128::from(delta) * 1_000_000_000
     }
 }
 
@@ -28,14 +53,10 @@ pub(super) fn parse_date(
 ) -> Option<i128> {
     let text = std::str::from_utf8(value.as_bytes()).ok()?.trim();
     let now_ns = now.duration_since(UNIX_EPOCH).ok()?.as_nanos() as i128;
-    let timestamp_ns = if text == "now" {
-        return Some(now_ns);
-    } else if text == "today" || text == "yesterday" {
-        if text == "today" {
-            now_ns
-        } else {
-            relative_stamp("1 day", now_ns, context)?
-        }
+    let timestamp_ns = if text == "now" || text == "today" {
+        context.elapsed(now_ns, 0)
+    } else if text == "yesterday" {
+        relative_stamp("1 day", now_ns, context)?
     } else if let Some(epoch) = text.strip_prefix('@') {
         epoch.parse::<i64>().ok()? as i128 * 1_000_000_000
     } else if let Some(relative) = text.strip_prefix("now-") {
@@ -43,11 +64,7 @@ pub(super) fn parse_date(
     } else if let Some(relative) = text.strip_prefix('-') {
         relative_stamp(relative, now_ns, context)?
     } else if let Some(relative) = text.strip_suffix(" ago") {
-        if let Some(stamp) = relative_stamp(relative, now_ns, context) {
-            stamp
-        } else {
-            calendar_months_ago(relative, now, context)?
-        }
+        relative_stamp(relative, now_ns, context)?
     } else {
         parse_local_absolute(text, now, context)? as i128 * 1_000_000_000
     };
@@ -55,47 +72,59 @@ pub(super) fn parse_date(
 }
 
 fn relative_stamp(value: &str, now_ns: i128, context: &mut DateContext) -> Option<i128> {
-    let delta = relative_seconds(value)?;
-    if value.split_whitespace().nth(1)?.trim_end_matches('s') != "day" {
-        return Some(now_ns - i128::from(delta) * 1_000_000_000);
-    }
-    let seconds = i64::try_from(now_ns.div_euclid(1_000_000_000)).ok()?;
-    let zone = context.zone();
-    context.offset = zone.offset(seconds);
-    let wall = zone.wall(seconds).checked_sub(delta)?;
-    Some(
-        i128::from(zone.resolve(wall, &mut context.offset)?) * 1_000_000_000
-            + now_ns.rem_euclid(1_000_000_000),
-    )
-}
-
-fn relative_seconds(value: &str) -> Option<i64> {
     let mut parts = value.split_whitespace();
     let amount: i64 = parts.next()?.parse().ok()?;
-    let unit = parts.next()?;
+    let unit = parts.next()?.trim_end_matches('s');
     if parts.next().is_some() {
         return None;
     }
-    let unit = unit.trim_end_matches('s');
-    let multiplier = match unit {
-        "second" | "sec" => 1,
-        "minute" | "min" => 60,
-        "hour" | "hr" => 3600,
-        "day" => 86400,
+    let (days, months) = match unit {
+        "second" | "sec" => return Some(context.elapsed(now_ns, amount)),
+        "minute" | "min" => return Some(context.elapsed(now_ns, amount.checked_mul(60)?)),
+        "hour" | "hr" => return Some(context.elapsed(now_ns, amount.checked_mul(3600)?)),
+        "day" => (amount, 0),
+        "week" => (amount.checked_mul(7)?, 0),
+        "month" => (0, amount),
+        "year" => (0, amount.checked_mul(12)?),
         _ => return None,
     };
-    amount.checked_mul(multiplier)
+    let reference = i64::try_from(now_ns.div_euclid(1_000_000_000)).ok()?;
+    let zone = context.zone();
+    let wall = zone.wall(reference);
+    let target = if months == 0 {
+        wall.checked_sub(days.checked_mul(86400)?)?
+    } else {
+        let (year, month, day) = civil_date(wall.div_euclid(86400));
+        let month = year
+            .checked_mul(12)?
+            .checked_add(i64::from(month) - 1)?
+            .checked_sub(months)?;
+        // Like mktime, an overflowing day rolls into the following month.
+        days_from_civil(month.div_euclid(12), month.rem_euclid(12) as u32 + 1, day)
+            .checked_mul(86400)?
+            .checked_add(wall.rem_euclid(86400))?
+    };
+    // Calendar units retain the reference DST flag, not its numeric offset.
+    // The latter changes for political reasons as well as seasonal DST.
+    let stamp = zone.resolve_calendar(target, reference)?;
+    // The last calendar conversion can use a different standard offset from
+    // the reference. Its requested (pre-normalisation) offset seeds mktime.
+    context.offset = i32::try_from(target.checked_sub(stamp)?).ok()?;
+    context.guess = None;
+    Some(i128::from(stamp) * 1_000_000_000 + now_ns.rem_euclid(1_000_000_000))
 }
 
 fn parse_local_absolute(value: &str, now: SystemTime, context: &mut DateContext) -> Option<i64> {
     // Explicit ISO offsets and Z bypass the process zone.
     if let Some((date, clock)) = value.split_once('T') {
         if clock.ends_with('Z') {
-            return parse_absolute(
+            let wall = parse_absolute(
                 &format!("{date} {}", clock.strip_suffix('Z')?),
                 now,
                 context,
-            );
+            )?;
+            context.guess = Some(OffsetGuess::Wall(wall));
+            return Some(wall);
         }
         if clock
             .char_indices()
@@ -130,6 +159,7 @@ fn parse_absolute(value: &str, now: SystemTime, context: &mut DateContext) -> Op
             let mut parts = offset[1..].split(':');
             let hours: i64 = parts.next()?.parse().ok()?;
             let minutes: i64 = parts.next()?.parse().ok()?;
+            context.guess = Some(OffsetGuess::Wall(base));
             sign * (hours * 3600 + minutes * 60)
         } else {
             0
@@ -221,38 +251,4 @@ fn civil_year(now: SystemTime, context: &mut DateContext) -> Option<i64> {
     let month = mp + if mp < 10 { 3 } else { -9 };
     year += i64::from(month <= 2);
     Some(year)
-}
-
-fn calendar_months_ago(value: &str, now: SystemTime, context: &mut DateContext) -> Option<i128> {
-    let mut parts = value.split_whitespace();
-    let count: i64 = parts.next()?.parse().ok()?;
-    if parts.next()?.trim_end_matches('s') != "month" || parts.next().is_some() {
-        return None;
-    }
-    let seconds = context
-        .zone()
-        .wall(now.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64);
-    let days = seconds.div_euclid(86_400);
-    let seconds_in_day = seconds.rem_euclid(86_400);
-    let (year, month, day) = civil_date(days);
-    let month_index = year
-        .checked_mul(12)?
-        .checked_add(month as i64 - 1)?
-        .checked_sub(count)?;
-    let new_year = month_index.div_euclid(12);
-    let new_month = month_index.rem_euclid(12) as u32 + 1;
-    let max_day = match new_month {
-        2 if new_year % 4 == 0 && (new_year % 100 != 0 || new_year % 400 == 0) => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    };
-    let new_day = day.min(max_day);
-    Some(
-        context.zone().resolve(
-            days_from_civil(new_year, new_month, new_day) * 86_400 + seconds_in_day,
-            &mut context.offset,
-        )? as i128
-            * 1_000_000_000,
-    )
 }

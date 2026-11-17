@@ -739,17 +739,14 @@ fn timestamp(seconds: i64, nanos: i64, directive: Option<u8>, out: &mut Vec<u8>)
     Ok(())
 }
 
-pub(super) fn list(entry: &Entry, out: &mut Vec<u8>) -> io::Result<()> {
+pub(super) fn list(entry: &Entry, out: &mut Vec<u8>, now: SystemTime) -> io::Result<()> {
     let stat = entry.stat()?;
     let zone = super::zone::local();
     zone.check_supported()?;
     let d = Date::new(zone.wall(stat.mtime()?));
     let mut date = Vec::new();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-    if stat.mtime()? > now + 3600 || stat.mtime()? < now - 15_778_476 {
+    let now = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    if stat.mtime()? > now + 3600 || stat.mtime()? < now - 15_552_000 {
         write!(
             &mut date,
             "{} {:2}  {:04}",

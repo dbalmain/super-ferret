@@ -320,6 +320,68 @@ impl Zone {
         Some(stamp)
     }
 
+    /// Calendar arithmetic retains mktime's reference DST flag. A different
+    /// standard offset is resolved at the target date; a DST mismatch may
+    /// normalise the wall clock. Gaps between two types with the same flag
+    /// (including a skipped civil day) cannot satisfy the supplied flag.
+    pub fn resolve_calendar(&self, wall: i64, reference: i64) -> Option<i64> {
+        let reference = self.at(reference);
+        let mut guess = reference.seconds;
+        let resolved = self.resolve(wall, &mut guess);
+        if let Some(stamp) = resolved {
+            if self.at(stamp).daylight == reference.daylight {
+                return Some(stamp);
+            }
+            // An overlap can have a valid candidate on the requested side.
+            for offset in self
+                .offsets
+                .iter()
+                .chain(self.future.iter().flat_map(Posix::offsets))
+            {
+                let stamp = wall.checked_sub(i64::from(offset.seconds))?;
+                if self.wall(stamp) == wall && self.at(stamp).daylight == reference.daylight {
+                    return Some(stamp);
+                }
+            }
+            return if let Some(offset) = self.daylight_offset(stamp, reference.daylight) {
+                wall.checked_sub(i64::from(offset.seconds))
+            } else {
+                // GNU assumes a one-hour DST adjustment when its bounded
+                // search cannot find the requested flag near the target.
+                stamp.checked_add(if reference.daylight { -3600 } else { 3600 })
+            };
+        }
+        let first = self.at(wall.checked_sub(i64::from(reference.seconds))?);
+        let second = self.at(wall.checked_sub(i64::from(first.seconds))?);
+        if first.daylight == second.daylight {
+            return None;
+        }
+        let offset = if first.daylight == reference.daylight {
+            first
+        } else {
+            second
+        };
+        wall.checked_sub(i64::from(offset.seconds))
+    }
+
+    fn daylight_offset(&self, stamp: i64, daylight: bool) -> Option<&Offset> {
+        // GNU probes in 6-day, 23-hour strides, earlier before later. Picking
+        // the nearest matching type instead differs around Asuncion's 2024
+        // change from seasonal daylight time to permanent standard time.
+        for step in 1..=381 {
+            let distance = (6 * 86400 + 23 * 3600) * step;
+            for delta in [-distance, distance] {
+                if let Some(probe) = stamp.checked_add(delta) {
+                    let offset = self.at(probe);
+                    if offset.daylight == daylight {
+                        return Some(offset);
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// GNU's day boundary may lie outside the i64 Unix-second range.
     pub fn day_end(&self, stamp: i64) -> i128 {
         let offset = i128::from(self.offset(stamp));

@@ -25,7 +25,7 @@ pub(super) enum Action {
     Exec(Exec),
     Delete,
     Output(Target, Format),
-    List(Target),
+    List(Target, std::time::SystemTime),
 }
 
 /// A shared, lazily-opened output file. `None` until `Target::open` runs
@@ -393,10 +393,11 @@ pub(super) fn evaluate(
                 })?;
             Ok(true)
         }
-        Action::List(target) => {
+        Action::List(target, now) => {
             register_file(state, target);
             state.buffer.clear();
-            super::printf::list(entry, &mut state.buffer).map_err(EvaluationError::Metadata)?;
+            super::printf::list(entry, &mut state.buffer, *now)
+                .map_err(EvaluationError::Metadata)?;
             target
                 .write(&state.buffer, effects)
                 .map_err(EvaluationError::Output)?;

@@ -51,6 +51,8 @@ pub(crate) fn follow(catalog: &Catalog, output: &Path) -> crate::Result<(IndexWr
         live: &live,
     };
     let mut writer = IndexWriter::open(output, &view)?;
+    // Pair files are opt-in (D150 C); this measures them.
+    writer.set_pair_filters(true);
     let mut path = Vec::new();
     let mut changed = 0u64;
     let mut unreadable = 0u64;

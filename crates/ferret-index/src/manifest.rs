@@ -78,6 +78,9 @@ pub struct SegmentEntry {
     pub trigram_keys: u64,
     pub trigram_pairs: u64,
     pub trigram_digest: [u8; 16],
+    /// The pair file's length; 0 when the segment was written without one
+    /// (the writer's pair filters were off, D150), since a written file is
+    /// never empty.
     pub pair_bytes: u64,
     pub pair_digest: [u8; 16],
 }
@@ -96,6 +99,11 @@ impl SegmentEntry {
     /// The adjacent-unit filter file of this segment group.
     pub fn pair_file_name(&self) -> String {
         format!("seg-{}-{}-{}.pair", self.first, self.last, self.number)
+    }
+
+    /// Whether the segment was written with a pair file.
+    pub fn has_pair_file(&self) -> bool {
+        self.pair_bytes != 0
     }
 
     /// Combined bytes used by resource accounting and merge selection.

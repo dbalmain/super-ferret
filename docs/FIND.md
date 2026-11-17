@@ -242,6 +242,19 @@ host GNU find only tries `/usr/share/zoneinfo`, which is absent: use
 `TZDIR=/etc/zoneinfo` to give both commands the same named zone. No Nix store
 path is embedded.
 
+Relative days (including `yesterday`), weeks, months and years use calendar
+arithmetic on the local wall clock, retaining the reference instant's DST
+flag during conversion. The result is normalised, including overflowing
+month-end days. Changes to standard offsets can make a day differ from 24
+elapsed hours; a missing civil date can make conversion fail. Hours, minutes
+and seconds are elapsed durations. Relative dates, age tests, `-daystart`
+and `-ls`/`-fls` share the query's captured start time.
+`now`, `today` and clock units keep that instant, and the offset it seeds
+for a later local date, where GNU 4.11.0 shifts it in a backward
+standard-offset overlap; see D148.
+The listing actions print a clock for timestamps from exactly 180 days before
+that instant through one hour after it, inclusive; otherwise they print a year.
+
 Leap-bearing TZif files, including `/etc/zoneinfo/right/*`, are unsupported. A
 plan needing local time fails with exit 1 and a "leap-second TZif zones are
 unsupported" diagnostic before walking or printing; it does not fall back to

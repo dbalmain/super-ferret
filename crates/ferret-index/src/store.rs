@@ -299,6 +299,8 @@ pub struct IndexWriter {
     trigrams: TrigramInverter,
     publishing: bool,
     reset_at_open: bool,
+    /// Whether segments written from now on get a pair file (D150 C).
+    pair_filters: bool,
 }
 
 impl IndexWriter {
@@ -358,6 +360,7 @@ impl IndexWriter {
             trigrams: TrigramInverter::with_capacity(PairBuffer::CAPACITY),
             publishing: false,
             reset_at_open: opened.is_none(),
+            pair_filters: false,
         };
         match opened {
             Some(view) => writer.current = Arc::new(view),
@@ -365,6 +368,20 @@ impl IndexWriter {
         }
         remove_unnamed(dir, &writer.current.manifest)?;
         Ok(writer)
+    }
+
+    /// Whether segments written from now on get a phrase pair file
+    /// (docs/PAIRFILTER.md); off until set (D150 C, opt-in). It decides only
+    /// what is written, so either change needs no reindex. On, a follow or
+    /// retry builds each new document's filter, and a merge carries its
+    /// inputs' filters when at least one input has a pair file; a document
+    /// indexed while it was off stays without a filter until it is indexed
+    /// again. Off, nothing builds or writes a pair file, and a merge or retry
+    /// output has none, so existing files stay until their segments are
+    /// rewritten. A query reads whatever files exist either way, and a
+    /// segment without one reads as absent (Rule 3).
+    pub fn set_pair_filters(&mut self, on: bool) {
+        self.pair_filters = on;
     }
 
     /// Whether open replaced an absent, incompatible or unusable index.
@@ -579,7 +596,7 @@ impl IndexWriter {
         (terms, trigrams, pairs): (
             impl FnOnce(&File) -> Result<Sizes, Error>,
             impl FnOnce(&File) -> Result<Sizes, Error> + Send,
-            impl FnOnce(&File) -> Result<Sizes, Error>,
+            Option<impl FnOnce(&File) -> Result<Sizes, Error>>,
         ),
     ) -> Result<WrittenPair, Error> {
         let pair = Self::prepare_pair(
@@ -595,6 +612,7 @@ impl IndexWriter {
     }
 
     /// Streams and validates a group without installing its final names.
+    /// `pairs` is `None` for a group written without a pair file.
     fn prepare_pair(
         dir: &Path,
         number: u64,
@@ -605,7 +623,7 @@ impl IndexWriter {
         (terms, trigrams, pairs): (
             impl FnOnce(&File) -> Result<Sizes, Error>,
             impl FnOnce(&File) -> Result<Sizes, Error> + Send,
-            impl FnOnce(&File) -> Result<Sizes, Error>,
+            Option<impl FnOnce(&File) -> Result<Sizes, Error>>,
         ),
     ) -> Result<WrittenPair, Error> {
         let open = |tri: bool, file: File, sizes: Sizes| -> Result<_, Error> {
@@ -646,15 +664,19 @@ impl IndexWriter {
         hit(Point::TermSynced)?;
         let (_, trigram_file, trigram_sizes) = trigram_written?;
         hit(Point::TrigramSynced)?;
-        let (_, pair_file, pair_sizes) = write_output(dir, number, "pair", stopped, pairs)?;
+        let (pair_file, pair_bytes) = match pairs {
+            Some(pairs) => {
+                let (_, file, sizes) = write_output(dir, number, "pair", stopped, pairs)?;
+                let file = PairFile::open(file)?.ok_or(ReadError::Head)?;
+                if file.range() != (first, last) || file.source().metadata()?.len() != sizes.total()
+                {
+                    return Err(ReadError::Head.into());
+                }
+                (Some(Arc::new(file)), sizes.total())
+            }
+            None => (None, 0),
+        };
         hit(Point::FilterSynced)?;
-        let pair_file = PairFile::open(pair_file)?.ok_or(ReadError::Head)?;
-        if pair_file.range() != (first, last)
-            || pair_file.source().metadata()?.len() != pair_sizes.total()
-        {
-            return Err(ReadError::Head.into());
-        }
-        let pair_file = Arc::new(pair_file);
         let segment = open(false, file, sizes)?;
         let trigram = open(true, trigram_file, trigram_sizes)?;
         let entry = SegmentEntry {
@@ -670,13 +692,13 @@ impl IndexWriter {
             trigram_keys: trigram_sizes.terms,
             trigram_pairs: trigram_sizes.pairs,
             trigram_digest: trigram.digest(),
-            pair_bytes: pair_sizes.total(),
-            pair_digest: pair_file.digest(),
+            pair_bytes,
+            pair_digest: pair_file.as_ref().map_or([0; 16], |file| file.digest()),
         };
         if stopped() {
             return Err(Error::Cancelled);
         }
-        Ok((entry, segment, trigram, Some(pair_file)))
+        Ok((entry, segment, trigram, pair_file))
     }
 
     /// Only the publishing thread installs names, with no workers outstanding.
@@ -695,10 +717,12 @@ impl IndexWriter {
         hit(Point::TermRenamed)?;
         fs::rename(trigram_temp, dir.join(entry.trigram_file_name()))?;
         hit(Point::PairRenamed)?;
-        fs::rename(
-            dir.join(format!("tmp-{}.pair", entry.number)),
-            dir.join(entry.pair_file_name()),
-        )?;
+        if entry.has_pair_file() {
+            fs::rename(
+                dir.join(format!("tmp-{}.pair", entry.number)),
+                dir.join(entry.pair_file_name()),
+            )?;
+        }
         hit(Point::FilterRenamed)?;
         File::open(dir)?.sync_all()?;
         hit(Point::SegmentWritten)?;

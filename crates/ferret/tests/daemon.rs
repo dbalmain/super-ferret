@@ -824,6 +824,79 @@ fn unchanged_queries_do_not_reopen_and_real_index_publication_is_adopted() {
     );
 }
 
+/// D150 C: a resident daemon applies a changed `phrase_filter` at the next
+/// routed `ferret index`, with no restart and no reindex, and the client is
+/// warned about a value the daemon cannot use. Each step indexes a new
+/// root, which the watch has not seen, so only the routed command writes it.
+#[test]
+fn routed_index_applies_a_changed_phrase_filter_setting() {
+    let tree = Tree::new();
+    tree.start(&[]);
+    let (mut reader, _) = tree.connect();
+    let refreshes = |reader: &mut BufReader<UnixStream>| {
+        number(
+            &block(reader, b"{\"id\":\"s\",\"op\":\"status\"}\n"),
+            "refreshes",
+        )
+    };
+    let pair_files = || {
+        fs::read_dir(tree.base.join("index/index"))
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|e| e == "pair")
+            })
+            .count()
+    };
+    let settings = tree.base.join("index/settings");
+    let text = fs::read_to_string(&settings).unwrap();
+    assert!(text.contains("\n# phrase_filter = on\n"), "{text}");
+    let index_root = |root: &str, words: &str| {
+        fs::create_dir_all(tree.base.join(root)).unwrap();
+        fs::write(tree.base.join(root).join("words.txt"), words).unwrap();
+        tree.run(&["index", root])
+    };
+
+    fs::write(
+        &settings,
+        text.replace("# phrase_filter = on", "phrase_filter = yes"),
+    )
+    .unwrap();
+    let before = refreshes(&mut reader);
+    let output = index_root("first", "alpha beta\n");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("ferret: warning: ")
+            && stderr.contains("phrase_filter must be `on` or `off`, not `yes`")
+            && stderr.contains("phrase pair files stay off"),
+        "{stderr}"
+    );
+    assert_ne!(refreshes(&mut reader), before, "the command was routed");
+    assert_eq!(pair_files(), 0);
+
+    fs::write(
+        &settings,
+        text.replace("# phrase_filter = on", "phrase_filter = on"),
+    )
+    .unwrap();
+    let before = refreshes(&mut reader);
+    let output = index_root("second", "gamma delta\n");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(!stderr.contains("warning"), "{stderr}");
+    assert_ne!(refreshes(&mut reader), before, "the command was routed");
+    assert!(pair_files() > 0, "the routed index wrote a pair file");
+    let found = tree.run(&["search", "text:gamma delta"]);
+    assert!(
+        String::from_utf8_lossy(&found.stdout).contains("second/words.txt"),
+        "{found:?}"
+    );
+}
+
 #[test]
 // The daemon's explicit-index path surfaces
 // the partial status, the failed root and its fault exactly as a local run.
