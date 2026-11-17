@@ -209,6 +209,43 @@ fn index_find_remove_find() {
     assert!(paths(&env.run(&[os("roots"), os("list")])).is_empty());
 }
 
+/// A refused crawl or index thread costs speed, not the index: the run
+/// publishes every file and warns once for the pass, however many threads
+/// were refused (D152). The debug-build hook refuses one kind of thread past
+/// a count, through the spawn a real refusal fails in.
+#[test]
+#[cfg(debug_assertions)]
+fn a_refused_index_thread_degrades_and_warns_once() {
+    for refuse in ["ferret-crawl=0", "ferret-crawl=1", "ferret-index=0"] {
+        let env = Env::new(&format!("refused-{refuse}"));
+        env.seed_ignore_file();
+        let mut files: Vec<_> = (0..24)
+            .map(|i| {
+                env.write(
+                    &format!("d{}/{i}.txt", i % 6),
+                    format!("red {i}\n").as_bytes(),
+                )
+            })
+            .collect();
+        files.sort();
+        let indexed = env
+            .command(&[os("index"), env.tree().as_os_str()])
+            .env("FERRET_TEST_REFUSE_THREADS", refuse)
+            .output()
+            .unwrap();
+        assert_eq!(code(&indexed), 0, "{refuse}: {}", stderr(&indexed));
+        assert_eq!(
+            stderr(&indexed),
+            "ferret: warning: index: the system refused a thread; the pass ran on fewer: \
+             Resource temporarily unavailable (os error 11)\n",
+            "{refuse}"
+        );
+        let mut found = paths(&env.run(&[os("search"), os(".txt")]));
+        found.sort();
+        assert_eq!(found, files, "{refuse}");
+    }
+}
+
 #[test]
 fn bare_index_refreshes_every_root_and_a_relative_root_is_made_absolute() {
     let env = Env::new("bare");

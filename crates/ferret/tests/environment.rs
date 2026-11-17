@@ -97,7 +97,7 @@ fn environment_inventory_matches_runtime_readers() {
     let seams = [
         ("ferret-catalog/src/lib.rs", "fault_environment"),
         ("ferret-index/src/store.rs", "hit"),
-        ("ferret-query/src/threads.rs", "refused_for_tests"),
+        ("ferret-threads/src/lib.rs", "from_env"),
     ];
     let mut allowed = vec![workspace.join("crates/ferret/src/environment.rs")];
     for (file, name) in seams {

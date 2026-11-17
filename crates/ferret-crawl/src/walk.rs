@@ -30,9 +30,11 @@ use std::ffi::OsStr;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 use std::{io, thread};
 
 use ferret_policy::{Config, Decision, DirRules, PatternError};
+use ferret_threads::{lock, spawn_up_to};
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat, open as open_path, statat};
 use rustix::io::Errno;
 
@@ -189,7 +191,9 @@ pub trait EventVisitor {
         false
     }
 
-    /// Called on the executing worker, including a single-worker walk.
+    /// Called on the executing worker, including a single-worker walk; not
+    /// when the system refused every worker thread and the walk runs on the
+    /// calling thread (D152).
     fn worker_started(&mut self) {}
 
     fn policy_input(&mut self, _parent: BorrowedFd<'_>, _name: &OsStr) {}
@@ -240,7 +244,9 @@ pub fn default_workers() -> usize {
 /// before threads start, only its fault visitor is returned. Directories in
 /// `options.boundaries` are reported as [`Event::Boundary`] and not entered.
 /// See [`walk`] for what is read and when, and [`EventVisitor`] for the
-/// directory lifecycle.
+/// directory lifecycle. Threads the system refuses leave the walk to fewer
+/// workers, or to the calling thread alone, and are noted for
+/// [`ferret_threads::noting`] (D152).
 pub fn walk_parallel<V: EventVisitor + Send>(
     root: &Path,
     global: Option<&str>,
@@ -258,18 +264,32 @@ pub fn walk_parallel<V: EventVisitor + Send>(
     let root_id = first.root_id;
     let shared = Shared::new(root_job);
     if count == 1 && !first.visit.dedicated_worker() {
+        first.visit.worker_started();
         return vec![run_worker(first, &shared)];
     }
+    // The first walker holds the root's observations; a refused start drops
+    // its closure, so the walker waits here to be taken back.
+    let first = Mutex::new(Some(first));
     thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(count);
-        handles.push(scope.spawn(|| run_guarded(first, &shared)));
-        for _ in 1..count {
-            let visitor = make_visitor();
-            let mut walker = Walker::new(root, boundaries, visitor);
-            walker.root_id = root_id;
-            handles.push(scope.spawn(|| run_guarded(walker, &shared)));
+        let (first, shared) = (&first, &shared);
+        let workers = (0..count).map(|i| {
+            let walker = (i > 0).then(|| Walker {
+                root_id,
+                ..Walker::new(root, boundaries, make_visitor())
+            });
+            move || match walker.or_else(|| lock(first).take()) {
+                Some(walker) => run_guarded(walker, shared),
+                None => unreachable!("only the first worker takes the first walker"),
+            }
+        });
+        let started = spawn_up_to(scope, "ferret-crawl", workers);
+        if started.handles.is_empty()
+            && let Some(walker) = lock(first).take()
+        {
+            return vec![run_worker(walker, shared)];
         }
-        handles
+        started
+            .handles
             .into_iter()
             .map(|handle| match handle.join() {
                 Ok(visitor) => visitor,

@@ -6,8 +6,10 @@
 
 use std::ops::{ControlFlow, Range};
 
+use ferret_threads::cores;
+
 use super::{Names, PAD, Postings, Record, UNIT_SHIFT, corrupt};
-use crate::fan_out::{cores, fan_out};
+use crate::fan_out;
 use crate::format::DecodeError;
 
 /// Images with fewer rows than this are checked on the calling thread.

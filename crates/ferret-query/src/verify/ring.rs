@@ -2,8 +2,8 @@
 //! post each finished position to its batch's slot of a bounded ring, which
 //! the calling thread takes in order.
 
+use std::sync::Condvar;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
-use std::sync::{Condvar, PoisonError};
 
 use super::*;
 use crate::budget::Budget;
@@ -176,14 +176,21 @@ impl<T: Placed> Pool<T> {
         self.roomless.fetch_add(1, Ordering::SeqCst);
         let mut guard = lock(&self.room);
         while !fits() && !self.halted() {
-            guard = self
-                .room_signal
-                .wait(guard)
-                .unwrap_or_else(PoisonError::into_inner);
+            guard = wait(&self.room_signal, guard);
         }
         drop(guard);
         self.roomless.fetch_sub(1, Ordering::SeqCst);
         !self.halted()
+    }
+
+    /// Tells the calling thread, when a worker unwinds, that it panicked, so
+    /// the caller stops waiting.
+    pub(super) fn lost_on_panic(&self) -> impl Drop {
+        on_panic(|| {
+            self.lost.store(true, Ordering::SeqCst);
+            drop(lock(&self.ready));
+            self.ready_signal.notify_all();
+        })
     }
 
     /// Posts position `at` of batch `index`, whose row's path is `paths`;
@@ -245,38 +252,13 @@ impl<T: Placed> Pool<T> {
             self.awaited.store(index + 1, Ordering::SeqCst);
             let moved = || posted.load(Ordering::SeqCst) != seen;
             while !moved() && !self.lost.load(Ordering::SeqCst) {
-                guard = self
-                    .ready_signal
-                    .wait(guard)
-                    .unwrap_or_else(PoisonError::into_inner);
+                guard = wait(&self.ready_signal, guard);
             }
             self.awaited.store(0, Ordering::SeqCst);
             drop(guard);
             if !moved() {
                 return None;
             }
-        }
-    }
-}
-
-/// Stops the pool when the calling thread leaves the scope, by any path.
-pub(super) struct StopOnDrop<'p, T: Placed = Item>(pub(super) &'p Pool<T>);
-
-impl<T: Placed> Drop for StopOnDrop<'_, T> {
-    fn drop(&mut self) {
-        self.0.halt();
-    }
-}
-
-/// Tells the calling thread a worker panicked, so it stops waiting.
-pub(super) struct LostOnPanic<'p, T: Placed = Item>(pub(super) &'p Pool<T>);
-
-impl<T: Placed> Drop for LostOnPanic<'_, T> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            self.0.lost.store(true, Ordering::SeqCst);
-            drop(lock(&self.0.ready));
-            self.0.ready_signal.notify_all();
         }
     }
 }

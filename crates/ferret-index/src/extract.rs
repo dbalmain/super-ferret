@@ -4,9 +4,10 @@
 //! with several readers writes the same segment as a pass with one.
 
 use std::collections::BTreeMap;
-use std::sync::{Condvar, Mutex, mpsc};
+use std::sync::{Condvar, Mutex, PoisonError, mpsc};
 
 use ferret_text::{Scratch, cap};
+use ferret_threads::{lock, on_drop, wait};
 
 use crate::pair::PairFilter;
 use crate::segment::{KeySet, TermTable, term_hash};
@@ -168,15 +169,7 @@ fn holding<'a, E>(
     mut consume: impl FnMut(u32, Result<&Extracted, Fault>) -> Result<bool, E>,
 ) -> Result<(), E> {
     if let [read] = readers {
-        let mut extractor = Extractor::new(filters);
-        let mut extracted = Extracted::default();
-        for doc in docs {
-            let result = extractor.extract(*read, doc, &mut extracted);
-            if !consume(doc, result.map(|()| &extracted))? {
-                break;
-            }
-        }
-        return Ok(());
+        return one_reader(docs, filters, read, consume);
     }
     let claims = Mutex::new(Claims {
         docs,
@@ -189,18 +182,49 @@ fn holding<'a, E>(
     });
     let moved = Condvar::new();
     let (sender, receiver) = mpsc::channel();
-    std::thread::scope(|scope| {
-        // Releases waiting readers however the writer leaves, a failed spawn
-        // or a panic included, so the scope can join them.
-        let _stop = Stop(&claims, &moved);
-        for read in readers.iter_mut() {
+    let consumed = std::thread::scope(|scope| {
+        // Releases waiting readers however the writer leaves, a panic
+        // included, so the scope can join them.
+        let _stop = stop_on_drop(&claims, &moved);
+        let workers = readers.iter_mut().map(|read| {
             let sender = sender.clone();
             let (claims, moved) = (&claims, &moved);
-            scope.spawn(move || read_claims(read, filters, claims, moved, &sender));
-        }
+            move || read_claims(read, filters, claims, moved, &sender)
+        });
+        let started = ferret_threads::spawn_up_to(scope, "ferret-extract", workers);
         drop(sender);
-        consume_in_order(&receiver, &claims, &moved, consume)
-    })
+        // With no reader thread, nothing was claimed: this thread reads.
+        (!started.handles.is_empty())
+            .then(|| consume_in_order(&receiver, &claims, &moved, &mut consume))
+    });
+    match consumed {
+        Some(consumed) => consumed,
+        None => {
+            let docs = claims
+                .into_inner()
+                .unwrap_or_else(PoisonError::into_inner)
+                .docs;
+            one_reader(docs, filters, readers[0], consume)
+        }
+    }
+}
+
+/// [`holding`] with one reader, on this thread.
+fn one_reader<E>(
+    docs: impl Iterator<Item = u32>,
+    filters: bool,
+    read: &mut Reader<'_>,
+    mut consume: impl FnMut(u32, Result<&Extracted, Fault>) -> Result<bool, E>,
+) -> Result<(), E> {
+    let mut extractor = Extractor::new(filters);
+    let mut extracted = Extracted::default();
+    for doc in docs {
+        let result = extractor.extract(read, doc, &mut extracted);
+        if !consume(doc, result.map(|()| &extracted))? {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// One extraction, sent with its claim's sequence number.
@@ -216,7 +240,7 @@ fn read_claims<I: Iterator<Item = u32>>(
 ) {
     // Ends every claim when this reader finishes, or unwinds: the writer
     // then sees the channel close, and the scope re-raises a panic.
-    let _stop = Stop(claims, moved);
+    let _stop = stop_on_drop(claims, moved);
     let mut extractor = Extractor::new(filters);
     while let Some((seq, doc)) = Claims::claim(claims, moved) {
         let mut extracted = Extracted::default();
@@ -227,7 +251,7 @@ fn read_claims<I: Iterator<Item = u32>>(
         // when it reaches this document.
         let stop = matches!(result, Err(Fault::Stop));
         if let Ok(extracted) = &result {
-            claims.lock().unwrap_or_else(|e| e.into_inner()).held += extracted.bytes();
+            lock(claims).held += extracted.bytes();
         }
         if sender.send((seq, doc, result)).is_err() || stop {
             break;
@@ -258,7 +282,7 @@ fn consume_in_order<I, E>(
         };
         next += 1;
         {
-            let mut claims = claims.lock().unwrap_or_else(|e| e.into_inner());
+            let mut claims = lock(claims);
             claims.consumed = next;
             claims.held -= result.as_ref().map_or(0, Extracted::bytes);
             moved.notify_all();
@@ -270,13 +294,11 @@ fn consume_in_order<I, E>(
 }
 
 /// Stops all claims when dropped.
-struct Stop<'a, I>(&'a Mutex<Claims<I>>, &'a Condvar);
-
-impl<I> Drop for Stop<'_, I> {
-    fn drop(&mut self) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).stop = true;
-        self.1.notify_all();
-    }
+fn stop_on_drop<I>(claims: &Mutex<Claims<I>>, moved: &Condvar) -> impl Drop {
+    on_drop(move || {
+        lock(claims).stop = true;
+        moved.notify_all();
+    })
 }
 
 /// The documents readers have yet to claim, how far the writer has consumed
@@ -300,11 +322,11 @@ impl<I: Iterator<Item = u32>> Claims<I> {
     /// `None` when there are no more or the writer stopped. Every claimed
     /// document is delivered, so the writer never waits on one this refuses.
     fn claim(claims: &Mutex<Self>, moved: &Condvar) -> Option<(usize, u32)> {
-        let mut claims = claims.lock().unwrap_or_else(|e| e.into_inner());
+        let mut claims = lock(claims);
         while !claims.stop
             && (claims.next >= claims.consumed + claims.window || claims.held >= claims.bound)
         {
-            claims = moved.wait(claims).unwrap_or_else(|e| e.into_inner());
+            claims = wait(moved, claims);
         }
         if claims.stop {
             return None;

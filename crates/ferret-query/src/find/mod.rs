@@ -13,9 +13,9 @@ mod test;
 mod walk;
 mod zone;
 
-use crate::threads::lock;
 use ferret_catalog::{Fields, Tree};
 use ferret_glob::Glob;
+use ferret_threads::lock;
 use std::ffi::OsString;
 use std::io;
 use std::path::Path;

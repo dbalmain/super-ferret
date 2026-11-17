@@ -95,11 +95,14 @@ pub fn rebuild(context: &Context) -> Exit {
         return exit;
     }
     let started = Instant::now();
-    let result = (|| {
+    let (result, shortfall) = ferret_threads::noting(|| {
         let session = ferret_catalog::WriterSession::open(&context.index)
             .map_err(|error| error.to_string())?;
         build_content(session, &context.index, Pass::Rebuild).map_err(|error| error.to_string())
-    })();
+    });
+    if let Some(shortfall) = &shortfall {
+        warn(&shortfall_warning(shortfall));
+    }
     if result.is_ok() {
         crate::daemon::spawn_resident(&context.index);
     }
@@ -332,16 +335,18 @@ fn run(context: &Context, command: &str, change: RootChange<'_>, refresh: Refres
         ..crate::environment::get().index_options()
     };
     let creating = creates_catalog(&context.index);
-    let completed = index_change_then(&context.index, change, refresh, &options, |session| {
-        if creating {
-            write_settings(&context.index);
-        }
-        let pass = if command == "index" {
-            Pass::Full
-        } else {
-            Pass::Follow
-        };
-        build_content(session, &context.index, pass).map_err(|error| error.to_string())
+    let (completed, shortfall) = ferret_threads::noting(|| {
+        index_change_then(&context.index, change, refresh, &options, |session| {
+            if creating {
+                write_settings(&context.index);
+            }
+            let pass = if command == "index" {
+                Pass::Full
+            } else {
+                Pass::Follow
+            };
+            build_content(session, &context.index, pass).map_err(|error| error.to_string())
+        })
     });
     // `index_change_then` drops its writer lock before returning, including
     // on the paths that publish nothing. Spawning earlier races ferretd for
@@ -358,7 +363,10 @@ fn run(context: &Context, command: &str, change: RootChange<'_>, refresh: Refres
     };
     let total = started.elapsed();
 
-    let rendered = render(&result);
+    let mut rendered = render(&result);
+    if let Some(shortfall) = &shortfall {
+        append_warning(&mut rendered.diagnostics, &shortfall_warning(shortfall));
+    }
     let exit = report(&rendered, content);
     let outcome = rendered.outcome;
 
@@ -491,6 +499,15 @@ fn unpublished_coverage(faults: &[ferret_crawl::CoverageFault], diagnostics: &mu
         text.push_str("  a root that is gone can be dropped with `ferret roots remove DIR`\n");
     }
     diagnostics.push_str(&text);
+}
+/// The warning for an index pass that started fewer threads than it asked
+/// for, and did their work on the threads it had (D152). It names no
+/// counts: each pool counts only its own threads, not the pass's.
+pub(crate) fn shortfall_warning(shortfall: &ferret_threads::Shortfall) -> String {
+    format!(
+        "index: the system refused a thread; the pass ran on fewer: {}",
+        shortfall.cause
+    )
 }
 fn append_error(output: &mut String, message: &str) {
     let _ = writeln!(output, "ferret: {message}");

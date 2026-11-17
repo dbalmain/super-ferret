@@ -183,7 +183,7 @@ fn sort_terms(terms: &mut [(Key, Docs)]) {
             .cmp(&b.0.prefix())
             .then_with(|| a.0.as_slice().cmp(b.0.as_slice()))
     };
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(PARTS));
+    let threads = ferret_threads::cores().min(PARTS);
     if threads == 1 || terms.len() < PARTS_FROM {
         terms.sort_unstable_by(compare);
         return;
@@ -226,7 +226,10 @@ fn sort_terms(terms: &mut [(Key, Docs)]) {
             }
             let (part, tail) = std::mem::take(&mut rest).split_at_mut(part);
             rest = tail;
-            scope.spawn(move || part.sort_unstable_by(compare));
+            // A refused thread sorts its part here; the scope joins the rest.
+            ferret_threads::fork(scope, "ferret-index", move || {
+                part.sort_unstable_by(compare)
+            });
         }
     });
 }

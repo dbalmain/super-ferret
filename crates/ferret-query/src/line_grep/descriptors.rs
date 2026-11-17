@@ -1,7 +1,7 @@
 //! Admission for grep's descriptor-using operations. The host charges both
 //! listing/policy steps and complete reads, including their context spools.
 
-use crate::threads::lock;
+use ferret_threads::lock;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 

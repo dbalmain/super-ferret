@@ -50,7 +50,7 @@ mod merging;
 mod paced;
 mod retry;
 mod view;
-use files::{available_threads, open_pairs, remove_unnamed, write_output};
+use files::{open_pairs, remove_unnamed, write_output};
 #[cfg(test)]
 use paced::input_trace;
 pub use view::View;
@@ -313,7 +313,7 @@ impl IndexWriter {
     ///
     /// Segments open as [`View::open`] opens them.
     pub fn open(dir: &Path, catalog: &CatalogView) -> Result<Self, Error> {
-        Self::open_with(dir, catalog, available_threads())
+        Self::open_with(dir, catalog, ferret_threads::cores())
     }
 
     /// [`IndexWriter::open`] with segments opened as
@@ -646,7 +646,7 @@ impl IndexWriter {
         let (term_written, trigram_written) = std::thread::scope(|scope| {
             #[cfg(test)]
             let inherit = input_trace::inherit();
-            let trigram = scope.spawn(|| {
+            let trigram = ferret_threads::fork(scope, "ferret-index", || {
                 #[cfg(test)]
                 {
                     inherit();
@@ -654,11 +654,7 @@ impl IndexWriter {
                 write_output(dir, number, "tri", stopped, trigrams)
             });
             let term = write_output(dir, number, "seg", stopped, terms);
-            let trigram = match trigram.join() {
-                Ok(result) => result,
-                Err(panic) => std::panic::resume_unwind(panic),
-            };
-            (term, trigram)
+            (term, trigram.join())
         });
         let (_, file, sizes) = term_written?;
         hit(Point::TermSynced)?;
@@ -860,7 +856,7 @@ pub(crate) enum Point {
 pub(crate) fn hit(point: Point) -> io::Result<()> {
     #[cfg(test)]
     if STOP.with_borrow(|stop| {
-        let mut stop = stop.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stop = ferret_threads::lock(stop);
         stop.take_if(|stop| *stop == point).is_some()
     }) {
         return Err(io::Error::other(InjectedStop(point)));

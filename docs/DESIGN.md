@@ -44,15 +44,16 @@ cycles. This block is enforced: `crates/ferret/tests/layering.rs` fails when a
 crate's `Cargo.toml` disagrees with it.
 
 ```text
-ferret         → ferret-query, ferret-crawl, ferret-catalog, ferret-index, ferret-verify, ferret-policy
-ferret-query   → ferret-index (the candidate seam only), ferret-catalog, ferret-verify, ferret-text, ferret-glob, rustix, memchr (line ends when streaming a document)
-ferret-crawl   → ferret-policy, ferret-catalog, rustix, blake3
-ferret-index   → ferret-text, intpack (git dependency pinned by rev — D59), blake3 (segment checksums)
-ferret-catalog → blake3 (checkpoint integrity), intpack (git dependency pinned by rev — D59)
+ferret         → ferret-query, ferret-crawl, ferret-catalog, ferret-index, ferret-verify, ferret-policy, ferret-threads
+ferret-query   → ferret-index (the candidate seam only), ferret-catalog, ferret-verify, ferret-text, ferret-glob, ferret-threads, rustix, memchr (line ends when streaming a document)
+ferret-crawl   → ferret-policy, ferret-catalog, ferret-threads, rustix, blake3
+ferret-index   → ferret-text, ferret-threads, intpack (git dependency pinned by rev — D59), blake3 (segment checksums)
+ferret-catalog → ferret-threads, blake3 (checkpoint integrity), intpack (git dependency pinned by rev — D59)
 ferret-verify  → ferret-text (the phrase matcher tokenizes documents — S2), regex, regex-syntax (the regex-to-trigram derivation — S3), memchr (line ends around a required run's hits)
 ferret-policy  → ferret-glob
 ferret-glob    → (std only)
 ferret-text    → (std only)
+ferret-threads → rustix (the descriptor-table reservation)
 ferret-bench   → anything; nothing depends on it
 ```
 
@@ -63,6 +64,7 @@ ferret-bench   → anything; nothing depends on it
 | `ferret-catalog` | names, inodes, documents, storage, name dictionary and catalog row postings (D54, S1b)                                                 | content tokens and document postings |
 | `ferret-glob`    | compiling and matching one glob in a named dialect (gitignore, rg override, find, search); the bracket grammar each reads (D147 C) | paths, components, `**`, ignore files |
 | `ferret-text`    | the tokenizer and identifier splitting (D9); versioned                                                                                 | files, ids                           |
+| `ferret-threads` | starting threads that may be refused, poison-tolerant locks, drop/panic guards, `fan_out`; the per-pass refusal collector (D151, D152) | what a task is; every queue and scheduler |
 | `ferret-index`   | segments over doc ids; each structure is a `Source` of the candidate seam                                                              | source/document files, paths, inodes |
 | `ferret-verify`  | matching a query atom against bytes a host has read (the crawl bracket, adapted by `ferret`); GNU find regex dialects                  | how candidates were found            |
 | `ferret-query`   | query syntax, planning, execution, result rows; find's parser, walk and actions; grep's argv, line records and verification scheduling | any structure's on-disk format       |
@@ -531,6 +533,16 @@ with no lock. At most 128 waiting listings keep a descriptor. The rest reopen
 from the root one checked step at a time, which bounds the walker at 128 + 4N
 descriptors. `walk` is the same code with one worker. By default N is the
 available parallelism capped at 16 (D24).
+
+A thread the system refuses costs speed, not the index (D152 B), as in grep:
+the walk goes on with the workers that started, or on the calling thread; each
+`ferret-index` fork (a pair's trigram write, a follow's drain and segment
+write, a merge job, a sort part) runs on the caller; extraction reads with the
+readers that started. A pool stops at its first refused start, since the next
+would most likely be refused too. Each notes a `Shortfall` for `ferret_threads::noting`,
+which the host wraps around a pass to warn once: an explicit `ferret index` or
+rebuild on stderr or in the daemon's reply, background daemon passes once per
+process on its log, since a follow slice is a pass.
 
 What the walker hands the catalog, besides decisions and stats: each directory
 it enters carries a small token the visitor chose, returned from that

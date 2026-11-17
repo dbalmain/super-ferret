@@ -23,7 +23,6 @@ pub mod bulk;
 mod checkpoint;
 mod compact;
 mod dormant;
-mod fan_out;
 mod format;
 mod generation;
 mod input;
@@ -40,12 +39,17 @@ mod seek;
 mod session;
 pub mod transaction;
 
-/// Locks `mutex`, taking the guard even if a panicking holder poisoned it,
-/// as every lock in this crate does.
-pub(crate) fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+/// Every lock in this crate takes its guard even if a panicking holder
+/// poisoned it.
+pub(crate) use ferret_threads::lock;
+
+/// [`ferret_threads::fan_out`], on helpers named for this crate.
+pub(crate) fn fan_out<I: Send, T: Send>(
+    items: Vec<I>,
+    threads: usize,
+    work: impl Fn(I) -> T + Sync,
+) -> Vec<T> {
+    ferret_threads::fan_out("ferret-catalog", items, threads, work)
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::{Effects, WalkError};
-use crate::threads::lock;
+use ferret_threads::lock;
 
 const MEMORY_LIMIT: usize = 64 * 1024;
 static NEXT: AtomicU64 = AtomicU64::new(0);

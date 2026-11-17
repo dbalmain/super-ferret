@@ -12,7 +12,7 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::budget::Budget;
-use crate::threads::{Shortfall, lock, spawn_named, wait};
+use ferret_threads::{Shortfall, lock, on_drop, on_panic, spawn, spawn_up_to, wait};
 
 /// What file groups share of a worker pool: the input-byte budget and a
 /// stop flag that wakes its waiters.
@@ -51,27 +51,6 @@ impl Gate {
 
     fn release(&self, size: u64) {
         self.budget.release(size);
-    }
-}
-
-/// Halts the gate when the run's scope ends, however it ends.
-struct HaltOnDrop<'g>(&'g Gate);
-
-impl Drop for HaltOnDrop<'_> {
-    fn drop(&mut self) {
-        self.0.halt();
-    }
-}
-
-// A panicking file worker may still own a byte reservation. Stop and wake
-// its peers before the scope joins, rather than waiting on those leaked bytes.
-struct StopOnPanic<'p>(&'p Gate);
-
-impl Drop for StopOnPanic<'_> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            self.0.halt();
-        }
     }
 }
 
@@ -327,16 +306,6 @@ impl<Task> Feed<Task> {
     }
 }
 
-/// Closes the feed when its holder leaves, by any path: the producer's end
-/// wakes the sleeping workers, and a worker's exit stops the producer.
-struct CloseOnDrop<'f, Task>(&'f Feed<Task>);
-
-impl<Task> Drop for CloseOnDrop<'_, Task> {
-    fn drop(&mut self) {
-        self.0.close();
-    }
-}
-
 /// A group whose capture holds this many bytes or more is handed to the caller
 /// alone; smaller groups travel together up to this many bytes in all. Keeps
 /// the capture bound to within one batch per worker.
@@ -483,8 +452,11 @@ pub fn completion_groups_with_handoff<Task: Send, State, Group: Send>(
     let held: Vec<Mutex<Held<Group>>> = (0..threads).map(|_| Mutex::default()).collect();
     let (sender, receiver) = std::sync::mpsc::sync_channel::<Vec<Group>>(threads);
     std::thread::scope(|scope| {
-        let _stop = HaltOnDrop(&gate);
-        let _close = CloseOnDrop(&feed);
+        // Halts the gate and closes the feed however the run ends. Closing
+        // wakes sleeping workers when the producer ends, and stops the
+        // producer when a worker leaves.
+        let _stop = on_drop(|| gate.halt());
+        let _close = on_drop(|| feed.close());
         let make = &make;
         let work = &work;
         let feed = &feed;
@@ -493,13 +465,17 @@ pub fn completion_groups_with_handoff<Task: Send, State, Group: Send>(
         let stopped = move || gate.halted() || requested();
         let weight = &weight;
         let held = &held;
-        let mut refused = None;
-        let started = (0..threads)
-            .take_while(|&i| {
+        let started = spawn_up_to(
+            scope,
+            "ferret-verify",
+            (0..threads).map(|i| {
                 let sender = sender.clone();
-                let started = spawn_named(scope, i, "ferret-verify", move || {
-                    let _panic = StopOnPanic(gate);
-                    let _close = CloseOnDrop(feed);
+                move || {
+                    // A panicking worker may still own a byte reservation: stop
+                    // and wake its peers before the scope joins, rather than
+                    // waiting on those leaked bytes.
+                    let _panic = on_panic(|| gate.halt());
+                    let _close = on_drop(|| feed.close());
                     let mut state = make();
                     let lane = Lane {
                         slot: &held[i],
@@ -525,16 +501,16 @@ pub fn completion_groups_with_handoff<Task: Send, State, Group: Send>(
                         }
                     }
                     lane.flush(stopped());
-                });
-                started.map_err(|error| refused = Some(error)).is_ok()
-            })
-            .count();
+                }
+            }),
+        );
+        let (started, mut refused) = (started.handles.len(), started.refused.map(|s| s.cause));
         drop(sender);
         let source = &source;
         let fed = started > 0
-            && spawn_named(scope, threads, "ferret-producer", move || {
-                let _panic = StopOnPanic(gate);
-                let _close = CloseOnDrop(feed);
+            && spawn(scope, "ferret-producer", move || {
+                let _panic = on_panic(|| gate.halt());
+                let _close = on_drop(|| feed.close());
                 feed.produce(&mut *lock(source), &stopped);
             })
             .map_err(|error| refused.get_or_insert(error))
@@ -700,7 +676,7 @@ pub fn lane_groups<'g, Group: Send + 'g>(
     let held: Vec<Mutex<Held<Group>>> = (0..threads).map(|_| Mutex::default()).collect();
     let (sender, receiver) = std::sync::mpsc::sync_channel::<Vec<Group>>(threads);
     std::thread::scope(|scope| {
-        let _stop = HaltOnDrop(&gate);
+        let _stop = on_drop(|| gate.halt());
         let gate = &gate;
         let held = &held;
         let stopped = move || gate.halted() || stopped();
@@ -712,8 +688,8 @@ pub fn lane_groups<'g, Group: Send + 'g>(
             })
             .collect();
         drop(sender);
-        let started = spawn_named(scope, threads, "ferret-walk", move || {
-            let _panic = StopOnPanic(gate);
+        let started = spawn(scope, "ferret-walk", move || {
+            let _panic = on_panic(|| gate.halt());
             run(lanes, &stopped);
         })
         .map(drop);

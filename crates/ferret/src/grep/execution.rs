@@ -342,7 +342,7 @@ impl<'a> Execution<'a> {
             Some(Ok(groups::Walk::Done)) => None,
             // The calling thread searches the operands alone (D108).
             Some(Ok(groups::Walk::Refused(cause))) => {
-                if let Err(error) = host.report_shortfall(&ferret_query::Shortfall {
+                if let Err(error) = host.report_shortfall(&ferret_threads::Shortfall {
                     running: 1,
                     asked: threads,
                     cause,

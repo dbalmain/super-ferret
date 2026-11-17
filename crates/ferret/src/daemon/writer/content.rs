@@ -144,8 +144,10 @@ fn start_merge(
             .spawn(move || {
                 let _operation = operation;
                 ferret_crawl::lower_index_priority(crate::environment::get().nice())?;
-                merge(&host, &engine, &pin, &scheduler, &|| {
-                    cancelled.load(Ordering::Acquire)
+                super::background_pass(|| {
+                    merge(&host, &engine, &pin, &scheduler, &|| {
+                        cancelled.load(Ordering::Acquire)
+                    })
                 })
             })?,
     );

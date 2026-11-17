@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use super::files::{FAIL_OPEN_SPAWN_AT, OPEN_SPAWNS};
 use super::paced::{PacedInput, RECENT_PAGES};
 use super::*;
 use crate::manifest;
@@ -1398,27 +1397,37 @@ fn segment_open_follows_the_thread_count_and_survives_a_refused_spawn() {
             .map(|s| s.digest())
             .collect::<Vec<_>>()
     };
+    // Refusing the threads from `fail_at` on.
+    let refusing = |fail_at: Option<usize>| {
+        let hooks = fail_at.map_or_else(ferret_threads::Hooks::default, |k| {
+            ferret_threads::Hooks::refusing("ferret-open", k)
+        });
+        Arc::new(hooks)
+    };
+    let started = |hooks: &ferret_threads::Hooks| hooks.asked();
     for (threads, spawned) in [(0, 0), (1, 0), (2, 2), (3, 2), (4, 4), (64, 4)] {
-        OPEN_SPAWNS.set(0);
+        let hooks = refusing(None);
+        let _hooks = hooks.set();
         let view = View::open_with_threads(&dir.0, &catalog.view(), threads)
             .unwrap()
             .unwrap();
         let opened = digests(view.segments(), view.trigrams());
-        assert_eq!((OPEN_SPAWNS.get(), opened), (spawned, expected.clone()));
+        assert_eq!((started(&hooks), opened), (spawned, expected.clone()));
     }
     for fail_at in [0, 1, 3] {
-        FAIL_OPEN_SPAWN_AT.set(Some(fail_at));
-        OPEN_SPAWNS.set(0);
+        let hooks = refusing(Some(fail_at));
+        let _hooks = hooks.set();
         let (segments, trigrams, _, _) = open_pairs(&dir.0, &manifest, 4).unwrap();
         let opened = digests(&segments, &trigrams);
-        assert_eq!((OPEN_SPAWNS.get(), opened), (fail_at, expected.clone()));
+        // The refused start was asked for too.
+        assert_eq!((started(&hooks), opened), (fail_at + 1, expected.clone()));
     }
     // A bad head in the last chunk is reported, whoever opens that chunk.
     let mut broken = manifest.clone();
     broken.segments[3].bytes += 1;
     let refusals = [None, Some(0), Some(1), Some(3)];
     for (threads, fail_at) in [2, 4].into_iter().flat_map(|t| refusals.map(|f| (t, f))) {
-        FAIL_OPEN_SPAWN_AT.set(fail_at);
+        let _hooks = refusing(fail_at).set();
         let error = open_pairs(&dir.0, &broken, threads).err();
         assert!(
             matches!(error, Some(Error::Segment(ReadError::Head))),
@@ -1429,14 +1438,13 @@ fn segment_open_follows_the_thread_count_and_survives_a_refused_spawn() {
     // NotFound is what makes View::open retry from a newer manifest.
     fs::remove_file(dir.0.join(entries[1].file_name())).unwrap();
     for (threads, fail_at) in [2, 4].into_iter().flat_map(|t| refusals.map(|f| (t, f))) {
-        FAIL_OPEN_SPAWN_AT.set(fail_at);
+        let _hooks = refusing(fail_at).set();
         let error = open_pairs(&dir.0, &broken, threads).err();
         assert!(
             matches!(&error, Some(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound),
             "{threads} threads, refused at {fail_at:?}: {error:?}"
         );
     }
-    FAIL_OPEN_SPAWN_AT.set(None);
 }
 
 /// A corpus of short postings lists: each document holds 25 words of 3,000,
@@ -1887,6 +1895,70 @@ fn a_pass_of_many_segments_writes_what_a_pass_per_segment_does() {
     }
 }
 
+/// A refused thread leaves a pass's readers, segment writes and drains to
+/// the threads that started, or to the calling thread: the pass writes the
+/// same files and notes one shortfall (D152).
+#[test]
+fn a_pass_with_refused_threads_writes_the_same_files() {
+    let corpus = Corpus::new(1231, 80);
+    let mut catalog = Catalog::new(80, &[3, 40, 41, 79]);
+    catalog.unreadable = [0, 7, 50].into();
+    let many = Budget {
+        buffer: 0,
+        segments: usize::MAX,
+        ..Budget::unbounded()
+    };
+    let expected = follow_with_readers("refused-none", 4, &catalog, &corpus, &many);
+    // (thread refused, starts of that name before it, the first shortfall)
+    for (thread, refused, noted) in [
+        ("ferret-extract", 0, (0, 4)),
+        ("ferret-extract", 2, (2, 4)),
+        ("ferret-index", 0, (0, 1)),
+    ] {
+        let hooks = ferret_threads::Hooks::refusing(thread, refused);
+        let _hooks = Arc::new(hooks).set();
+        let name = format!("refused-{thread}-{refused}");
+        let (followed, shortfall) =
+            ferret_threads::noting(|| follow_with_readers(&name, 4, &catalog, &corpus, &many));
+        assert_eq!(followed, expected, "{name}");
+        let shortfall = shortfall.expect("a refused thread is noted");
+        assert_eq!((shortfall.running, shortfall.asked), noted, "{name}");
+    }
+}
+
+/// A merge wave whose threads are refused runs each job on the calling
+/// thread, with the answers and order of a wave that ran them in parallel.
+#[test]
+fn a_merge_wave_with_refused_threads_runs_on_the_caller() {
+    let corpus = Corpus::new(137, 400);
+    let catalog = Catalog::new(400, &[]);
+    let mut merged = Vec::new();
+    for refused in [false, true] {
+        let hooks = if refused {
+            ferret_threads::Hooks::refusing("ferret-index", 0)
+        } else {
+            ferret_threads::Hooks::default()
+        };
+        let hooks = Arc::new(hooks.with_cores(8));
+        let _hooks = hooks.set();
+        let dir = Dir::new(&format!("refused-wave-{refused}"));
+        let mut writer = closing_segments(&dir, &corpus);
+        let plans = writer
+            .prepare_merges(&catalog.view(), &Budget::unbounded())
+            .unwrap();
+        assert_eq!(plans.len(), 4);
+        let (result, shortfall) = ferret_threads::noting(|| {
+            writer.merge_selected_batch(&catalog.view(), &Budget::unbounded(), plans)
+        });
+        assert_eq!(result.unwrap(), 4);
+        assert_eq!(shortfall.is_some(), refused, "{refused}");
+        assert_eq!(raw(&writer.view()), catalog.truth(&corpus));
+        assert_eq!(dir.files(), named(&writer.view()));
+        merged.push(writer.view().manifest().segments.clone());
+    }
+    assert_eq!(merged[0], merged[1]);
+}
+
 /// Each segment a many-segment pass completes is published as it lands, so
 /// a pass that fails later keeps them, publishes no document past them, and
 /// leaves no unnamed file.
@@ -2107,7 +2179,7 @@ fn closing_wave_preserves_answers_order_and_cleans_failed_outputs() {
             .prepare_merges(&catalog.view(), &Budget::unbounded())
             .unwrap();
         let count = plans.len();
-        assert_eq!(count, (available_threads() / 2).clamp(1, 4));
+        assert_eq!(count, (ferret_threads::cores() / 2).clamp(1, 4));
         let firsts: Vec<_> = plans.iter().map(|p| p.entries()[0].first).collect();
         if let Some(point) = point {
             stop_at(point);

@@ -115,7 +115,6 @@ mod query;
 mod read;
 mod run;
 mod scan;
-mod threads;
 mod verify;
 
 #[cfg(test)]
@@ -132,7 +131,6 @@ pub use plan::{
 pub use query::{GREP_PREFIX, ParseError, Query, Strategy};
 pub use read::{CheckedReader, ReadFault, ReadOperation, ReadOutcome, retry_read};
 pub use run::{Row, RunError, RunOptions, Stats};
-pub use threads::{Shortfall, reserve_descriptor_table};
 pub use verify::{Fork, KEPT_BUFFER, Readers};
 
 /// Shared bounded scheduling for completed grep file groups.

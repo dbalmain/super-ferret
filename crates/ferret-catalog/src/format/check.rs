@@ -2,8 +2,10 @@
 
 use std::sync::OnceLock;
 
+use ferret_threads::cores;
+
 use super::*;
-use crate::fan_out::{cores, fan_out};
+use crate::fan_out;
 use crate::packed::RUN;
 
 /// What one section's check found that a later check reuses, so that no

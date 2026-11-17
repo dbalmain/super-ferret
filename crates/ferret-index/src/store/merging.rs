@@ -18,7 +18,7 @@ impl IndexWriter {
     ) -> Result<Vec<MergePlan>, Error> {
         // Each merge has a term and trigram thread. Four pairs cap simultaneous
         // dictionaries, posting buffers and input page windows on large hosts.
-        let limit = (available_threads() / 2).clamp(1, 4);
+        let limit = (ferret_threads::cores() / 2).clamp(1, 4);
         let Some(first) = self.prepare_merge(catalog, budget, false)? else {
             return Ok(Vec::new());
         };
@@ -112,7 +112,8 @@ impl IndexWriter {
             for (plan, mut run) in jobs {
                 #[cfg(test)]
                 let inherit = seams();
-                handles.push(scope.spawn(move || {
+                // A refused thread runs its job here, before the next starts.
+                handles.push(ferret_threads::fork(scope, "ferret-index", move || {
                     #[cfg(test)]
                     inherit();
                     let output = if run.docs == 0 {
@@ -129,10 +130,7 @@ impl IndexWriter {
             // join its siblings before guard removes their unnamed files.
             handles
                 .into_iter()
-                .map(|handle| match handle.join() {
-                    Ok(output) => output,
-                    Err(panic) => std::panic::resume_unwind(panic),
-                })
+                .map(ferret_threads::Forked::join)
                 .collect::<Vec<_>>()
         });
         let outputs = outputs

@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 
-use crate::threads::lock;
+use ferret_threads::lock;
 
 /// Document bytes the workers may hold at once, by catalogued size.
 pub const IN_FLIGHT_BYTES: u64 = 64 << 20;

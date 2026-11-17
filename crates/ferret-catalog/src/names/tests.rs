@@ -252,11 +252,8 @@ fn a_build_is_the_same_bytes_on_any_number_of_threads() {
     }
     // Helpers that cannot start leave their work to the threads that did.
     for fail_from in [0, 1, 3] {
-        let seams = crate::fan_out::seam::Seams {
-            fail_from: Some(fail_from),
-            ..Default::default()
-        };
-        let _seams = seams.set();
+        let hooks = ferret_threads::Hooks::refusing("ferret-catalog", fail_from);
+        let _hooks = std::sync::Arc::new(hooks).set();
         assert!(one == image(&rows, 8), "from {fail_from}");
     }
     // More threads than rows leaves parts and chunks empty.
