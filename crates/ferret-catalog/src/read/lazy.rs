@@ -226,6 +226,7 @@ impl LazyCatalog {
                 true => self.dormant_base.clone(),
                 false => Default::default(),
             },
+            name_frame: OnceLock::new(),
         }
     }
 

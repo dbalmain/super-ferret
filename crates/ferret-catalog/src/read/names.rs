@@ -9,7 +9,9 @@ impl Catalog {
     /// (D149): what a name search reads. Overlay names are not in it. Needs
     /// `Names`.
     pub fn name_table(&self) -> crate::Names<'_> {
-        crate::Names::view(self.section(Section::NameTable))
+        let image = self.section(Section::NameTable);
+        let frame = self.name_frame.get_or_init(|| crate::Names::frame(image));
+        crate::Names::framed(image, frame)
     }
 
     /// Every name with its id, in id order. Needs `Names`.

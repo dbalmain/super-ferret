@@ -260,6 +260,8 @@ pub struct Catalog {
     overlay: Option<Arc<Overlay>>,
     name_references: Arc<OnceLock<Vec<u32>>>,
     dormant_base: Arc<OnceLock<crate::dormant::State>>,
+    /// The name table's frame, found at its first view.
+    name_frame: OnceLock<crate::names::Frame>,
 }
 
 enum Source {
@@ -544,6 +546,7 @@ impl Catalog {
             overlay: None,
             name_references: Default::default(),
             dormant_base: Default::default(),
+            name_frame: OnceLock::new(),
             source: Arc::new(Source::Whole(bytes)),
         })
     }

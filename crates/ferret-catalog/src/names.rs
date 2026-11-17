@@ -144,15 +144,6 @@ impl<'a> Packed<'a> {
         })
     }
 
-    /// An array [`Packed::open`] has checked.
-    fn view(bytes: &'a [u8]) -> Result<Self, DecodeError> {
-        Ok(Self {
-            width: u64_at(bytes, 0) as u32,
-            len: u64_at(bytes, 8) as usize,
-            data: &bytes[16..],
-        })
-    }
-
     #[inline]
     fn get(&self, i: usize) -> u64 {
         debug_assert!(i < self.len);
@@ -166,6 +157,15 @@ struct Record {
     shared: usize,
     suffix: usize,
     end: usize,
+}
+
+/// Where a checked image's parts end, and each packed part's width and
+/// length: what a view needs, worked out once per catalog, so that reading
+/// a name does not split the image again.
+#[derive(Clone, Copy)]
+pub(crate) struct Frame {
+    ends: [usize; PARTS],
+    shapes: [(u32, usize); PARTS],
 }
 
 /// A view of a checked names image: the checkpoint's name table.
@@ -200,10 +200,46 @@ impl<'a> Names<'a> {
     /// name search starts here, so it splits the image without checking it
     /// again.
     pub(crate) fn view(image: &'a [u8]) -> Self {
+        Self::framed(image, &Self::frame(image))
+    }
+
+    /// The frame of an image [`Names::open`] has checked.
+    pub(crate) fn frame(image: &[u8]) -> Frame {
         let (parts, _) =
-            Self::split(image).unwrap_or_else(|| unreachable!("names checked at load"));
-        Self::from_parts(image, parts, Packed::view)
-            .unwrap_or_else(|_| unreachable!("names checked at load"))
+            Names::split(image).unwrap_or_else(|| unreachable!("names checked at load"));
+        let mut frame = Frame {
+            ends: [0; PARTS],
+            shapes: [(0, 0); PARTS],
+        };
+        let mut at = HEADER;
+        for (i, part) in parts.iter().enumerate() {
+            at += part.len();
+            frame.ends[i] = at;
+            if part.len() >= 16 {
+                frame.shapes[i] = (u64_at(part, 0) as u32, u64_at(part, 8) as usize);
+            }
+        }
+        frame
+    }
+
+    /// Views `image`, whose frame is `frame`, with no checks.
+    pub(crate) fn framed(image: &'a [u8], frame: &Frame) -> Self {
+        let mut parts = [&image[..0]; PARTS];
+        let mut at = HEADER;
+        for (part, &end) in parts.iter_mut().zip(&frame.ends) {
+            *part = &image[at..end];
+            at = end;
+        }
+        let packed = |i: usize, bytes: &'a [u8]| {
+            let (width, len) = frame.shapes[i];
+            Ok(Packed {
+                width,
+                len,
+                data: &bytes[16..],
+            })
+        };
+        Self::from_parts(image, parts, packed)
+            .unwrap_or_else(|_: DecodeError| unreachable!("names checked at load"))
     }
 
     /// The image's parts, if they fit in it, and where the last ends.
@@ -226,7 +262,7 @@ impl<'a> Names<'a> {
     fn from_parts(
         image: &'a [u8],
         parts: [&'a [u8]; PARTS],
-        packed: impl Fn(&'a [u8]) -> Result<Packed<'a>, DecodeError>,
+        packed: impl Fn(usize, &'a [u8]) -> Result<Packed<'a>, DecodeError>,
     ) -> Result<Self, DecodeError> {
         let word = |at: usize| u32_at(image, at);
         let [
@@ -243,12 +279,12 @@ impl<'a> Names<'a> {
             rows: word(0),
             distinct: word(4),
             records,
-            units: packed(units)?,
-            starts: packed(starts)?,
-            counts_at: packed(counts_at)?,
+            units: packed(1, units)?,
+            starts: packed(2, starts)?,
+            counts_at: packed(3, counts_at)?,
             counts,
-            keys: packed(keys)?,
-            offsets: packed(offsets)?,
+            keys: packed(5, keys)?,
+            offsets: packed(6, offsets)?,
             payload,
             size: image.len(),
         })
@@ -260,7 +296,7 @@ impl<'a> Names<'a> {
             return Err(corrupt());
         }
         let (parts, at) = Self::split(image).ok_or_else(corrupt)?;
-        let names = Self::from_parts(image, parts, Packed::open)?;
+        let names = Self::from_parts(image, parts, |_, bytes| Packed::open(bytes))?;
         let (records, blocks) = (names.records, u32_at(image, 8));
         let (rows, distinct) = (names.rows, names.distinct);
         let word = |at: usize| u32_at(image, at);
