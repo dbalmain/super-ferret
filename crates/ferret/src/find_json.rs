@@ -1,7 +1,6 @@
 //! JSON find framing and effects, shared by the CLI's `--json find` and the
 //! socket host. Stdout uses the evaluator's transaction gate; stderr
 //! streams independently during capture.
-#![allow(clippy::disallowed_methods)] // pipe I/O helpers for a child process, not pass workers
 
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -196,6 +195,8 @@ impl Effects for FrameOutput<'_> {
         // Both pipes must drain concurrently: a child can fill stderr before
         // producing a single stdout byte. Join before wait/end, even on errors.
         let (stdout, stderr) = std::thread::scope(|scope| {
+            // A pipe drain for a child process, not a pass worker.
+            #[allow(clippy::disallowed_methods)]
             let stderr = scope.spawn(|| -> io::Result<()> {
                 if let Some(mut pipe) = child.stderr.take() {
                     let mut bytes = vec![0; PART];
@@ -511,6 +512,7 @@ pub(crate) fn diagnostic_to(
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)] // tests start plain threads
 mod tests {
     use super::*;
     use std::io::BufReader;

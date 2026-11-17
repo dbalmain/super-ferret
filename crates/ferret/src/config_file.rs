@@ -10,7 +10,6 @@
 //!
 //! [`open_append`] applies the same rule to a file ferret appends to, the
 //! query log.
-#![allow(clippy::disallowed_methods)] // tests start plain threads
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
@@ -111,6 +110,7 @@ pub(crate) fn not_regular() -> io::Error {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)] // tests start plain threads
 mod tests {
     use super::*;
     use std::os::fd::AsRawFd;
