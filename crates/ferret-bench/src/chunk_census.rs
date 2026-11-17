@@ -74,7 +74,9 @@ pub(crate) fn run(dir: &Path, index_dir: &Path) -> crate::Result<()> {
         docs: &docs,
     };
 
-    println!("heuristic estimate: every figure below is a census, not a bound (S3.md)");
+    println!(
+        "heuristic estimate: every figure below is a census, not a bound (super-ferret-archive docs/S3.md § Experiment: D66 C)"
+    );
     println!("live_documents: {}", live.len());
 
     let phrases = content_query::pick_phrases(&catalog, &live, content_query::PER_CLASS)?;
