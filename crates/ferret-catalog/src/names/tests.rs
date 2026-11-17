@@ -263,6 +263,45 @@ fn a_build_is_the_same_bytes_on_any_number_of_threads() {
     assert!(image(few, 1) == image(few, 16));
 }
 
+/// The image of `names` with the keys of rows `a` and `b` swapped: each
+/// key is still a record start, but no longer the record of the name whose
+/// postings hold its row.
+fn swap_keys(names: &[Vec<u8>], a: usize, b: usize) -> Vec<u8> {
+    let mut bytes = image(names, 1);
+    let len = |i: usize| crate::format::u64_at(&bytes, 16 + 8 * i) as usize;
+    let at = super::HEADER + (0..5).map(len).sum::<usize>();
+    let (from, to) = (at, at + len(5));
+    let mut keys: Vec<u64> = {
+        let names = Names::open(&bytes, names.len() as u32).expect("written");
+        (0..names.rows as usize)
+            .map(|row| names.keys.get(row))
+            .collect()
+    };
+    keys.swap(a, b);
+    let mut part = Vec::new();
+    super::Packed::write(keys.into_iter(), &mut part);
+    bytes[from..to].copy_from_slice(&part);
+    bytes
+}
+
+#[test]
+fn verify_finds_a_row_posted_under_a_name_its_key_is_not() {
+    let names: Vec<Vec<u8>> = ["foo.rs", "bar", "foo.rs", "baz"]
+        .map(|name| name.as_bytes().to_vec())
+        .into();
+    // Rows 0 and 1 hold different names; rows 0 and 2 the same one, so
+    // swapping their keys changes nothing.
+    for (a, b, holds) in [(0, 1, false), (0, 2, true), (1, 3, false)] {
+        let bytes = swap_keys(&names, a, b);
+        let table = Names::open(&bytes, names.len() as u32).expect("the frame is intact");
+        let want = match holds {
+            true => Ok(()),
+            false => Err(crate::DecodeError::Corrupt("names")),
+        };
+        assert_eq!(table.verify(), want, "rows {a} and {b} swapped");
+    }
+}
+
 #[test]
 fn an_empty_image_opens_with_no_names() {
     let image = image(&[], 1);

@@ -1,11 +1,14 @@
 //! The names checks: [`Names::check_frame`], what every open pays for, a
-//! pass over the blocks; and [`Names::verify`], every record, that names
-//! strictly ascend and that each key is a record start, so a key's order is
-//! its name's.
+//! pass over the blocks; and [`Names::verify`], every record and posting:
+//! that names strictly ascend, that each key is a record start, so a key's
+//! order is its name's, and that each row is posted once, under its key's
+//! name.
 
 use std::ops::Range;
 
-use super::{END, Names, PAD, UNIT_SHIFT, corrupt, take_varint};
+use std::ops::ControlFlow;
+
+use super::{END, Names, PAD, Postings, UNIT_SHIFT, corrupt, take_varint};
 use crate::fan_out::{cores, fan_out};
 use crate::format::DecodeError;
 
@@ -47,9 +50,12 @@ impl Names<'_> {
 
     /// Everything [`Names::check_frame`] leaves: each record inside its
     /// block, names strictly ascending, NUL-free and non-empty, the counts
-    /// summing to the rows, and each key a record start. Reads all of the
-    /// records, on up to [`THREADS`] threads.
-    pub(crate) fn verify(&self) -> Result<(), DecodeError> {
+    /// summing to the rows, each key a record start, and each row posted
+    /// once, under the name its key points at. Reads all of the records, on
+    /// up to [`THREADS`] threads, then all of the postings. A posting block
+    /// that passes the frame check but is malformed may panic in intpack's
+    /// decoder (module doc).
+    pub fn verify(&self) -> Result<(), DecodeError> {
         self.check_frame()?;
         let blocks = self.blocks();
         let records = self.records.len() - PAD;
@@ -89,7 +95,44 @@ impl Names<'_> {
                 key < records && starts[key / 64] >> (key % 64) & 1 == 1
             })
         });
-        ok(keyed.into_iter().all(|k| k))
+        ok(keyed.into_iter().all(|k| k))?;
+        self.check_postings()
+    }
+
+    /// Walks the postings once, name by name: each name's rows ascend, lie
+    /// below the row count, appear under no other name, and have that
+    /// name's record as their key. With the counts summing to the rows,
+    /// every row is then posted exactly once.
+    fn check_postings(&self) -> Result<(), DecodeError> {
+        let rows = self.rows as usize;
+        let mut seen = vec![0u64; rows.div_ceil(64)];
+        let mut postings = Postings::new(self);
+        let (mut counts, mut posted) = (Vec::new(), Vec::new());
+        let mut at = 0;
+        for block in 0..self.blocks() {
+            self.block_counts(block, &mut counts);
+            let mut result = Ok(());
+            self.records(block, |slot, p, _| {
+                let count = counts.get(slot).copied().unwrap_or(0) as usize;
+                posted.clear();
+                postings.rows(at, at + count, &mut posted);
+                at += count;
+                result = ok(posted.len() == count
+                    && posted.is_sorted_by(|a, b| a < b)
+                    && posted.iter().all(|&row| {
+                        let (word, bit) = (row as usize / 64, row % 64);
+                        let fresh = seen[word] >> bit & 1 == 0;
+                        seen[word] |= 1 << bit;
+                        fresh && self.keys.get(row as usize) as usize == p
+                    }));
+                match result {
+                    Ok(()) => ControlFlow::Continue(()),
+                    Err(_) => ControlFlow::Break(()),
+                }
+            });
+            result?;
+        }
+        ok(at == rows)
     }
 
     /// Checks the blocks of `range`, whose records' start bits are `bits`,

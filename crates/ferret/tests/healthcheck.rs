@@ -454,6 +454,7 @@ fn full_finds_payload_damage_the_fast_tier_leaves_to_it() {
     let text = json_lines(&output);
     assert!(text.contains("\"check\":\"query_log.history\""));
     assert!(text.contains("\"check\":\"policy.scoped\""));
+    assert!(text.contains("\"check\":\"catalog.names\",\"severity\":\"info\""));
 }
 
 /// A damaged pair-file chunk is read only by --full, which counts it into

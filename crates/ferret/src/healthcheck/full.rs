@@ -1,5 +1,6 @@
-//! The full tier (D141 B): every stored content-index byte, the query log's
-//! complete lines and the ignore inputs of catalogued directories. It still
+//! The full tier (D141 B): every stored content-index byte, every record and
+//! posting of the catalog's name table, the query log's complete lines and
+//! the ignore inputs of catalogued directories. It still
 //! reads no source-file content and discovers no uncatalogued directory.
 
 use std::collections::HashSet;
@@ -51,7 +52,10 @@ pub(super) fn check(
         ),
     }
     match catalog {
-        Some(catalog) => scoped(catalog, report),
+        Some(catalog) => {
+            names(catalog, report);
+            scoped(catalog, report);
+        }
         None => report.finding(
             "policy.scoped",
             Severity::Info,
@@ -125,6 +129,37 @@ fn payload(dir: &Path, view: &View, report: &mut Report) {
             format!("{swept} stored payload bytes checked chunk by chunk and decoded"),
             "",
         );
+    }
+}
+
+/// The name table's full check, which the open leaves out (D149): names in
+/// order, keys on records, each row posted once under its key's name.
+fn names(catalog: &Catalog, report: &mut Report) {
+    let table = catalog.name_table();
+    let result = quietly(|| {
+        std::panic::catch_unwind(|| table.verify())
+            .unwrap_or(Err(ferret_catalog::DecodeError::Corrupt("names")))
+    });
+    match result {
+        Ok(()) => report.finding(
+            "catalog.names",
+            Severity::Info,
+            "passed",
+            None,
+            format!(
+                "{} name table bytes checked record by record",
+                table.bytes()
+            ),
+            "",
+        ),
+        Err(error) => report.finding(
+            "catalog.names",
+            Severity::Error,
+            "failed",
+            None,
+            error.to_string(),
+            "preserve the index; ferret index DIR rebuilds the catalog",
+        ),
     }
 }
 

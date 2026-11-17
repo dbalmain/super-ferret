@@ -41,9 +41,11 @@
 //! checksummed, and a forged file that passes the checksums is not a threat
 //! this local index defends against; in particular, a posting stream that
 //! passes the open's framing is decoded by intpack, which may panic on a
-//! malformed block. [`Names::verify`] checks the rest,
-//! every record and that names strictly ascend and hold no NUL; the writer
-//! runs it on what it wrote in debug builds.
+//! malformed block. [`Names::verify`] reads every record and posting: that
+//! names strictly ascend and hold no NUL, that each key is a record start,
+//! and that each row is posted once, under its key's name. The writer runs
+//! it on what it wrote in debug builds, and `ferret healthcheck --full` on
+//! the catalog.
 
 use std::ops::ControlFlow;
 

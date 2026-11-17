@@ -233,13 +233,18 @@ pub(crate) fn run(context: &Context, full: bool, json: bool) -> Exit {
             &mut report,
         );
     } else {
-        for check in ["content.payload", "query_log.history", "policy.scoped"] {
+        for check in [
+            "content.payload",
+            "catalog.names",
+            "query_log.history",
+            "policy.scoped",
+        ] {
             report.finding(
                 check,
                 Severity::Info,
                 "skipped",
                 None,
-                "fast tier skips stored content payloads, log history and scoped policies",
+                "fast tier skips stored content payloads, name order, log history and scoped policies",
                 "use --full for stored bytes; neither tier reads source-file content",
             );
         }
