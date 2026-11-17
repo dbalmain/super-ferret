@@ -2620,6 +2620,33 @@ fn the_phrase_filter_setting_turns_pair_files_on_without_a_reindex() {
     assert_eq!(got, expected);
 }
 
+/// An unusable `phrase_filter` value warns on `ferret index`, which then
+/// writes no pair file.
+#[test]
+fn an_invalid_phrase_filter_warns_and_leaves_pair_files_off() {
+    let env = Env::new("phrase-filter-invalid");
+    env.write("a.txt", b"alpha beta\n");
+    assert_eq!(code(&env.run(&[os("index"), env.tree().as_os_str()])), 0);
+    let settings = env.index().join("settings");
+    let text = fs::read_to_string(&settings).unwrap();
+    fs::write(
+        &settings,
+        text.replace("# phrase_filter = on", "phrase_filter = yes"),
+    )
+    .unwrap();
+    env.write("b.txt", b"gamma delta\n");
+    let output = env.run(&[os("index"), env.tree().as_os_str()]);
+    let message = stderr(&output);
+    assert_eq!(code(&output), 0, "{message}");
+    assert!(
+        message.contains("ferret: warning: ")
+            && message.contains("phrase_filter must be `on` or `off`, not `yes`")
+            && message.contains("phrase pair files stay off"),
+        "{message}"
+    );
+    assert_eq!(pair_files(&env), 0);
+}
+
 /// A file named `OR` is reached through `name:` (folded) or `case:`
 /// (exact); the bare operator is a usage error.
 #[test]

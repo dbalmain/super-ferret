@@ -8925,8 +8925,10 @@ forces a reindex.
 unless the index's settings file (`settings` in the index directory, D77)
 holds `phrase_filter = on`. `ferret index` writes that line commented out
 when it creates the file. The writer reads the setting when it opens the
-content index (`ferret index`, or the daemon at start), so changing it
-needs no reindex. On to off: no new pair file is written; existing files
+content index, and a running daemon reads it again at each `ferret
+index` or `--rebuild` it serves, so changing it needs no reindex; an
+unusable value is a warning there and in `ferret healthcheck`, and leaves
+the files off. On to off: no new pair file is written; existing files
 stay and are still read, since a file that exists is sound, until a merge
 or retry rewrites their segment without one. Off to on: follow and retry
 build filters for the documents they index, and a merge carries filters

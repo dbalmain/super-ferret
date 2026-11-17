@@ -398,7 +398,7 @@ verifier's own stream; filters are stored per segment (manifest v4),
 carried through merge and retry, read as absent when missing or bad, and
 probed only on the adjacent-unit arm. Phrase p90 on the live index fell
 from 156 to 40 ms warm and 937 to 206 ms evicted, for +45.9% index bytes
-and +33% one-reader follow time. D150 (always on) is open; built as A.
+and +33% one-reader follow time. Built as A, always on; D150 C made it opt-in.
 
 **Opt-in (2026-11-18, D150 C, branch `d150`).** The pair file is written
 only when the index's settings hold `phrase_filter = on`; the default is

@@ -771,3 +771,34 @@ fn turning_pair_files_on_covers_new_segments_without_reading_old_documents() {
     assert_eq!(dir.files(), named(&view));
     assert_eq!(answers(&view, &second), second.truth(&corpus));
 }
+
+/// A store built off and switched on, then merged before it indexes
+/// anything new: no input has a pair file, so the merge writes none, reads
+/// no document, and answers as before.
+#[test]
+fn merging_only_segments_without_pair_files_writes_none_with_the_setting_on() {
+    let dir = Dir::new("pairs-on-merge-none");
+    let corpus = Corpus::new(53, 40);
+    let catalog = Catalog::new(40, &[]);
+    let mut writer = IndexWriter::open(&dir.0, &catalog.view()).unwrap();
+    follow_all(&mut writer, &catalog, &corpus, &budget(10)).unwrap();
+    assert!(writer.view().manifest().segments.len() > 1);
+    let before = answers(&writer.view(), &catalog);
+    drop(writer);
+
+    let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
+    let plan = writer
+        .prepare_merge(&catalog.view(), &Budget::unbounded(), true)
+        .unwrap()
+        .unwrap();
+    writer
+        .merge_selected(&catalog.view(), &Budget::unbounded(), plan)
+        .unwrap();
+    let view = writer.view();
+    assert_eq!(view.manifest().segments.len(), 1);
+    assert!(!view.manifest().segments[0].has_pair_file());
+    assert!(pair_files(&dir).is_empty());
+    assert_eq!(dir.files(), named(&view));
+    assert_eq!(answers(&view, &catalog), before);
+    assert_eq!(before, catalog.truth(&corpus));
+}

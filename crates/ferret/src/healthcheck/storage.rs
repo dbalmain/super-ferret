@@ -349,7 +349,12 @@ fn inventory(dir: &Path, view: Option<&View>, report: &mut Report) {
     let selected: Vec<PathBuf> = view
         .into_iter()
         .flat_map(|v| v.manifest().segments.iter())
-        .flat_map(|s| [s.file_name(), s.trigram_file_name(), s.pair_file_name()])
+        .flat_map(|s| {
+            let pair = s.has_pair_file().then(|| s.pair_file_name());
+            [s.file_name(), s.trigram_file_name()]
+                .into_iter()
+                .chain(pair)
+        })
         .map(|n| dir.join(crate::engine::CONTENT_DIR).join(n))
         .collect();
     for directory in [dir.to_owned(), dir.join(crate::engine::CONTENT_DIR)] {

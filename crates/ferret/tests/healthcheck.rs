@@ -318,6 +318,60 @@ fn fast_reports_the_corrupt_section_that_local_find_skips() {
     assert!(text.contains("catalog.size"));
 }
 
+/// An unusable `phrase_filter` value is a settings warning that names the
+/// key and says the phrase filter is off until it is corrected.
+#[test]
+fn an_invalid_phrase_filter_is_a_settings_warning() {
+    let fixture = Fixture::new("bad-phrase-filter");
+    fixture.index();
+    let settings = fixture.0.join("data/ferret/settings");
+    let text = fs::read_to_string(&settings).unwrap();
+    fs::write(
+        &settings,
+        text.replace("# phrase_filter = on", "phrase_filter = yes"),
+    )
+    .unwrap();
+    let text = json_lines(&fixture.run(&["healthcheck", "--json"]));
+    let finding = text
+        .lines()
+        .find(|line| line.contains("\"check\":\"config.settings\""))
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(finding.contains("\"severity\":\"warning\""), "{finding}");
+    assert!(
+        finding.contains("phrase_filter must be `on` or `off`, not `yes`"),
+        "{finding}"
+    );
+    assert!(finding.contains("phrase pair files off"), "{finding}");
+}
+
+/// Without phrase pair files (D150's default), a `.pair` file named for a
+/// selected segment is not selected: the inventory counts it as a
+/// candidate, as the writer's cleanup would remove it.
+#[test]
+fn a_pair_file_beside_a_segment_without_one_is_unselected() {
+    let fixture = Fixture::new("stray-pair");
+    fixture.index();
+    let content = fixture.0.join("data/ferret/index");
+    let segment = fs::read_dir(&content)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "seg"))
+        .unwrap();
+    let text = json_lines(&fixture.run(&["healthcheck", "--json"]));
+    assert_eq!(
+        text.matches("\"0 temporary/unselected").count(),
+        2,
+        "{text}"
+    );
+    fs::write(segment.with_extension("pair"), b"stray").unwrap();
+    let text = json_lines(&fixture.run(&["healthcheck", "--json"]));
+    assert_eq!(
+        text.matches("\"1 temporary/unselected").count(),
+        1,
+        "{text}"
+    );
+}
+
 /// A pair file that fails its checks is a warning naming the count and what
 /// clears it; a selected pair file is never an unselected candidate.
 #[test]

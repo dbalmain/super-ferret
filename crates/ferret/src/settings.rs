@@ -12,9 +12,10 @@
 //! - `phrase_filter`: `on` or `off`, default `off` (D150 C). On, the content
 //!   index writes a phrase pair file beside each new or merged segment
 //!   (docs/PAIRFILTER.md), and phrase queries probe it before reading a
-//!   candidate. Read when the writer opens the content index (`ferret index`,
-//!   or the daemon at start); changing it needs no reindex, since it only
-//!   decides what is written from then on (`IndexWriter::set_pair_filters`).
+//!   candidate. Read when the writer opens the content index and again at each
+//!   `ferret index` a running daemon serves (`Engine::apply_settings`);
+//!   changing it needs no reindex, since it only decides what is written from
+//!   then on. An unusable file is warned about and leaves it off.
 //!
 //! An unknown key, a repeated key or a value that does not parse makes the
 //! whole file invalid, so a typo in a hand edit is reported rather than

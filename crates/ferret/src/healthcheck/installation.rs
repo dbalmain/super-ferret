@@ -186,7 +186,8 @@ fn settings(context: &Context, report: &mut Report) {
             "failed",
             Some(&context.index.join(crate::settings::FILE)),
             error.to_string(),
-            "correct index settings; search currently falls back to defaults",
+            "correct index settings; until then every setting takes its default: \
+             search threads as detected, phrase pair files off",
         ),
     }
 }
