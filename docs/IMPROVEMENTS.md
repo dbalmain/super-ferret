@@ -885,10 +885,19 @@ warnings.
 - Consider reusing `ferret-verify`'s `scan::Finder` for content verification;
   the earlier source comment proposed this, but it is not a scheduled change.
 - Consider a lazy document-to-name inverse for content following and search;
-  those paths currently build `DocNames` when needed.
+  those paths currently build `DocNames` when needed. Measured 2026-11-18:
+  the build takes 220 ms at 12.6M names (7.2M documents), 24 ms at 1.7M
+  names, where it is about 30% of an 81 ms one-shot content search. The
+  read-only catalog has no inode-to-name or document-to-inode route, so any
+  lazy form still passes every name; the per-name `doc` and liveness reads,
+  not the child-column decode, dominate. A persisted inverse is the
+  remaining option.
 
 - `follow_locked` builds DocNames with a never predicate despite having
-  `budget.stopped` in scope; making that build cancellable is separate work.
+  `budget.stopped` in scope. Passing it would be wrong: the daemon's follow
+  predicate also stops at 100 ms, which a 220 ms build at 12.6M names would
+  hit every slice, so the build would never publish and following would
+  never progress.
 
 - `crates/ferret/src/grep/` is about 7,000 lines in the host, and
   `grep/groups/` (job, publish, capture, render) solves the problem

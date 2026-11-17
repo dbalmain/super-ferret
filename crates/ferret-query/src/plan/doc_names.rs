@@ -129,7 +129,7 @@ impl DocNames {
     }
 
     /// As [`DocNames::new`], `Ok(None)` once `stopped` answers true. It is
-    /// asked at entry, after loading, after every [`DocSet::CHECK_EVERY`]
+    /// asked at entry, after every [`DocSet::CHECK_EVERY`]
     /// names the name pass reads, every [`DocSet::CHECK_EVERY`] ids of the
     /// prefix pass, on each side of copying the offsets, and every
     /// [`DocSet::CHECK_EVERY`] names the fill places. A host that
@@ -138,9 +138,6 @@ impl DocNames {
         catalog: &Catalog,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Option<Self>, OpenError> {
-        if stopped() {
-            return Ok(None);
-        }
         if stopped() {
             return Ok(None);
         }
