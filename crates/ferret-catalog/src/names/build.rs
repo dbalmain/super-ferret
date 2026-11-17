@@ -518,15 +518,22 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
     for &end in &blocks.ends {
         image[HEADER + end] = END;
     }
-    let mut spans = Vec::new();
+    // Each chunk's names, and its records' start and end.
+    let pieces: Vec<_> = (0..chunk_starts.len())
+        .map(|c| {
+            let (from, base) = chunk_starts[c];
+            let (to, end) = chunk_starts
+                .get(c + 1)
+                .copied()
+                .unwrap_or((distinct_count, records));
+            (from..to, base, end)
+        })
+        .collect();
+    let mut spans = Vec::with_capacity(pieces.len());
     let mut rest = &mut image[HEADER..HEADER + records];
-    for (c, &(from, base)) in chunk_starts.iter().enumerate() {
-        let (to, end) = chunk_starts
-            .get(c + 1)
-            .copied()
-            .unwrap_or((distinct_count, records));
+    for (ids, base, end) in &pieces {
         let (span, tail) = std::mem::take(&mut rest).split_at_mut(end - base);
-        spans.push((span, base, from..to));
+        spans.push((span, *base, ids.clone()));
         rest = tail;
     }
     fan_out(spans, threads, |(span, base, ids)| {
@@ -545,16 +552,23 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
     drop((names, distinct));
     let (payload, offsets) = postings(&ids, distinct_count);
 
-    // Each name's key, read back from the records.
-    let mut places = Places::from(0);
-    let key: Vec<u32> = shared
-        .iter()
-        .map(|&shared| {
-            let at = places.at(shared == HEAD);
+    // Each name's key, read back from the records, by chunk again.
+    let mut key = vec![0u32; distinct_count];
+    let mut spans = Vec::with_capacity(pieces.len());
+    let mut rest = &mut key[..];
+    for (ids, base, _) in pieces {
+        let (span, tail) = std::mem::take(&mut rest).split_at_mut(ids.len());
+        spans.push((span, base, ids));
+        rest = tail;
+    }
+    fan_out(spans, threads, |(keys, base, ids)| {
+        let mut places = Places::from(base);
+        for (key, id) in keys.iter_mut().zip(ids) {
+            let at = places.at(shared[id] == HEAD);
             places.next += read_len(&image[HEADER + at..]);
-            at as u32
-        })
-        .collect();
+            *key = at as u32;
+        }
+    });
     drop(shared);
 
     // Each row's key, by row chunk.
