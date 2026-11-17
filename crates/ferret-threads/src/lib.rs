@@ -24,8 +24,14 @@ mod tests;
 
 // ── locks and guards ──
 
-/// Locks `mutex`, taking the guard even if a panicking holder poisoned it:
-/// a pool holds no lock across user code, so what it guards is consistent.
+/// Locks `mutex`, taking the guard even if a panicking holder poisoned it.
+/// The caller owns the consistency of what it guards: this helper cannot
+/// know whether a holder panicked halfway through an update. Most pools
+/// hold their locks only over their own bookkeeping, but some call user
+/// code under one (extraction pulls from its document iterator under the
+/// claims lock; the find scheduler calls `lend` under its queue lock), and
+/// such a caller must leave its state valid at every point user code can
+/// panic.
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -296,6 +302,15 @@ pub fn fan_out<I: Send, T: Send>(
 
 /// Runs `f`, returning with its result the first [`Shortfall`] noted while it
 /// ran, on this thread or on any thread started from it through this crate.
+///
+/// The collector is fixed when a thread starts: a thread inherits the one
+/// its starter had then, so a thread already running when `noting` begins
+/// elsewhere does not report into it (a long-lived worker wraps each job in
+/// its own `noting`). An inner `noting` replaces the outer collector for its
+/// extent: what it collects comes back through its own result and is not
+/// seen by the outer one. Every thread `f` starts must finish inside `f`,
+/// as a scope's threads do; a refusal noted after `noting` returns lands in
+/// a collector already drained, and is lost.
 pub fn noting<R>(f: impl FnOnce() -> R) -> (R, Option<Shortfall>) {
     let refusals = Arc::new(Mutex::new(None));
     let result = {
