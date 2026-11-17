@@ -173,7 +173,7 @@ fn birth_fields_and_declared_live_counts_are_checked_before_access() {
         assert!(view.project(&[Section::Size]).is_err(), "case {case}");
         assert!(!view.is_loaded(Section::Size));
         assert!(!view.is_loaded(Section::Names));
-        assert!(!view.is_loaded(Section::NameHeap));
+        assert!(!view.is_loaded(Section::NameTable));
     }
 }
 #[test]

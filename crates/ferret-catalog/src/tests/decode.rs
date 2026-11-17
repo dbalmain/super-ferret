@@ -169,7 +169,7 @@ fn exercise(loaded: &dyn Fn(Section) -> bool, catalog: &Catalog) -> usize {
     let has = |sections: &[Section]| sections.iter().all(|&s| loaded(s));
     let mut touched = 0;
     let mut path = Vec::new();
-    if has(&[Names, NameHeap]) {
+    if has(&[Names, NameTable]) {
         let paths = has(&[DirNames, Roots, Strings]);
         for (id, bytes) in catalog.names() {
             if paths {
@@ -179,7 +179,7 @@ fn exercise(loaded: &dyn Fn(Section) -> bool, catalog: &Catalog) -> usize {
             let name = catalog.name(id);
             touched += bytes.len()
                 + path.len()
-                + usize::from(catalog.lookup(name.parent, bytes).is_some());
+                + usize::from(bytes.with(|b| catalog.lookup(name.parent, b)).is_some());
         }
         for dir in 0..catalog.dir_count() {
             touched += catalog.children(InoId(dir)).count();
@@ -230,7 +230,7 @@ fn exercise(loaded: &dyn Fn(Section) -> bool, catalog: &Catalog) -> usize {
         }
     }
     for dir in (0..catalog.dir_count()).map(InoId) {
-        if has(&[DirNames, Names, NameHeap, Roots, Strings]) {
+        if has(&[DirNames, Names, NameTable, Roots, Strings]) {
             path.clear();
             catalog.dir_path(dir, &mut path);
             touched += path.len();
@@ -322,10 +322,9 @@ fn lazy(dir: &Path, sections: &[Section]) -> Option<(LazyCatalog, Catalog)> {
 fn assert_lookups_agree(catalog: &Catalog, context: &str) {
     for (id, bytes) in catalog.names() {
         assert_eq!(
-            catalog.lookup(catalog.name(id).parent, bytes),
+            bytes.with(|b| catalog.lookup(catalog.name(id).parent, b)),
             Some(id),
-            "{context}: lookup of {:?} disagrees with iteration",
-            String::from_utf8_lossy(bytes)
+            "{context}: lookup of {bytes:?} disagrees with iteration",
         );
     }
 }
@@ -488,7 +487,7 @@ fn a_corrupt_section_fails_only_the_load_that_reads_it() {
     let catalog = LazyCatalog::open(&scratch.path).unwrap().unwrap();
     let names = [
         Section::Names,
-        Section::NameHeap,
+        Section::NameTable,
         Section::DirNames,
         Section::Roots,
     ];
@@ -544,7 +543,7 @@ fn a_blocked_column_whose_table_misplaces_a_block_is_rejected_on_load() {
     let layout = format::decode_table(&bytes, bytes.len() as u64).unwrap();
     let scratch = Scratch::new("decode-blocked-lazy");
     let blocked = COLUMNS.into_iter().filter(|c| c.coding().is_blocked());
-    assert_eq!(blocked.clone().count(), 13);
+    assert_eq!(blocked.clone().count(), 12);
     for column in blocked {
         let placed = layout.columns[column as usize];
         let entry = section_start(&bytes, column.section()) + placed.start + 8;
@@ -591,7 +590,7 @@ fn a_section_loads_what_it_is_checked_against() {
         loaded,
         [
             Section::Names,
-            Section::NameHeap,
+            Section::NameTable,
             Section::DirNames,
             Section::Roots,
             Section::Strings
@@ -663,9 +662,10 @@ fn a_name_that_makes_a_directory_its_own_descendant_is_rejected() {
 
 #[test]
 fn siblings_out_of_order_are_rejected() {
-    // Root /s holds c, d and sub. Rewriting c to g leaves every offset,
-    // parent and terminator valid, but the siblings read g, d, sub, and
-    // `lookup(root, "d")` would binary-search past d and miss it.
+    // Root /s holds c, d and sub. Rewriting c to g leaves every record well
+    // formed, but the siblings read g, d, sub, and `lookup(root, "d")` would
+    // binary-search past d and miss it. The name table's names must ascend,
+    // so its own check refuses it.
     let scratch = Scratch::new("decode-order");
     let catalog = commit(&scratch.path, |txn| {
         let mut w = txn.batch();
@@ -678,13 +678,24 @@ fn siblings_out_of_order_are_rejected() {
     assert_eq!(catalog.name(NameId(0)).bytes, b"c");
 
     let mut bytes = std::fs::read(super::snapshot(&scratch.path)).unwrap();
-    let heap_start = section_start(&bytes, Section::NameHeap);
-    assert_eq!(bytes[heap_start], b'c');
-    bytes[heap_start] = b'g';
-    assert_eq!(
-        Catalog::from_bytes(resigned(bytes)).err(),
-        Some(DecodeError::Corrupt("name order"))
-    );
+    // The name table's first record: shares 0, length 1, `c`.
+    let head = record(&bytes, 0);
+    assert_eq!(bytes[head..head + 3], [0, 1, b'c']);
+    bytes[head + 2] = b'g';
+    assert_corrupt(bytes, "names");
+}
+
+/// Where row `row`'s record starts in the name table of `bytes`.
+fn record(bytes: &[u8], row: usize) -> usize {
+    let table = section_start(bytes, Section::NameTable);
+    let end = table + section_len(bytes, Section::NameTable);
+    let names = crate::names::Names::view(&bytes[table..end]);
+    table + crate::names::HEADER + names.order(NameId(row as u32)) as usize
+}
+
+fn section_len(bytes: &[u8], section: Section) -> usize {
+    let at = HEADER + section as usize * 32 + 8;
+    u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize
 }
 
 /// A snapshot of root `/s` holding the given files, and its bytes.
@@ -709,50 +720,26 @@ fn assert_corrupt(bytes: Vec<u8>, what: &'static str) {
 }
 
 #[test]
-fn a_heap_with_a_nul_inside_a_name_is_rejected() {
-    // One file `ab`: heap `ab\0`. Rewritten to `a\0\0` the single name span
-    // still starts at 0, is non-empty and ends in NUL, so only the count of
-    // NULs against names (two against one) sees the NUL inside it.
+fn a_name_with_a_nul_inside_is_rejected() {
+    // One file `ab`: one record, shares 0, length 2. Rewritten to `a\0` it
+    // is still well formed and alone, so only the NUL check sees it.
     let mut bytes = files_under_root("decode-nul-inside", &[b"ab"]);
-    let heap = section_start(&bytes, Section::NameHeap);
-    assert_eq!(&bytes[heap..heap + 3], b"ab\0");
-    bytes[heap + 1] = 0;
-    assert_corrupt(bytes, "name order");
-}
-
-#[test]
-fn a_first_name_that_does_not_start_the_heap_is_rejected() {
-    // Files `ab` and `cd`: heap `ab\0cd\0`, offsets 0 and 3. Offset 0 set to 1
-    // is still below offset 1, inside the heap, and names `b` with its NUL
-    // last, so only the first-offset-is-zero rule rejects it. Accepted, the
-    // heap byte 0 belongs to no name and a scan could misidentify it.
-    let mut bytes = files_under_root("decode-first-offset", &[b"ab", b"cd"]);
-    set_raw(&mut bytes, Column::NameOffset, 0, 1);
+    let at = record(&bytes, 0);
+    assert_eq!(bytes[at..at + 4], [0, 2, b'a', b'b']);
+    bytes[at + 3] = 0;
     assert_corrupt(bytes, "names");
 }
 
 #[test]
-fn a_name_not_ending_in_nul_is_rejected() {
-    // Files `abc` and `de`: heap `abc\0de\0`, offsets 0 and 4. Offset 1 set to
-    // 5 makes the first span `abc\0d`, ending in `d`, and the second `e`. The
-    // heap is untouched so the NUL count holds, both names are non-empty, and
-    // they are in order, so only the terminator check rejects it.
-    let mut bytes = files_under_root("decode-nul-last", &[b"abc", b"de"]);
-    set_raw(&mut bytes, Column::NameOffset, 1, 5);
-    assert_corrupt(bytes, "name order");
-}
-
-#[test]
 fn an_empty_name_is_rejected() {
-    // Files `a` and `bc`: heap `a\0bc\0`, offsets 0 and 2. The heap becomes
-    // `\0bcd\0` and offset 1 is set to 1: two NULs for two names, each span
-    // ending in NUL and in order, but the first span is just the NUL.
+    // Files `a` and `bc` in one block. The second record's length set to 0
+    // leaves its bytes to be read as the next record's, so an empty name
+    // is refused before anything after it is read.
     let mut bytes = files_under_root("decode-empty-name", &[b"a", b"bc"]);
-    let heap = section_start(&bytes, Section::NameHeap);
-    assert_eq!(&bytes[heap..heap + 5], b"a\0bc\0");
-    bytes[heap..heap + 5].copy_from_slice(b"\0bcd\0");
-    set_raw(&mut bytes, Column::NameOffset, 1, 1);
-    assert_corrupt(bytes, "name order");
+    let at = record(&bytes, 1);
+    assert_eq!(bytes[at..at + 4], [0, 2, b'b', b'c']);
+    bytes[at + 1] = 0;
+    assert_corrupt(bytes, "names");
 }
 
 #[test]
@@ -989,13 +976,10 @@ const ACCESSORS: &[Accessor] = {
                     .map(|(_, width, dict)| (width + dict) as usize)
                     .sum::<usize>()
         }),
-        (&[NameHeap], "name_heap", |c| c.name_heap().len()),
+        (&[NameTable], "name_table", |c| c.name_table().bytes()),
         (&[Names], "names", |c| c.names().map(|(_, b)| b.len()).sum()),
         (&[Names], "name", |c| {
             ids(c).map(|i| c.name(i).bytes.len()).sum()
-        }),
-        (&[Names], "name_start", |c| {
-            ids(c).map(|i| c.name_start(i)).sum()
         }),
         (&[Names], "child", |c| {
             ids(c).map(|i| c.child(i).0 as usize).sum()
@@ -1005,7 +989,7 @@ const ACCESSORS: &[Accessor] = {
         }),
         (&[Names], "lookup", |c| {
             ids(c)
-                .filter(|&i| c.lookup(c.name(i).parent, c.name(i).bytes).is_some())
+                .filter(|&i| c.name(i).bytes.with(|b| c.lookup(c.name(i).parent, b)).is_some())
                 .count()
         }),
         (&[DirNames], "dir_name", |c| {
@@ -1223,31 +1207,31 @@ fn ignored_tags_and_special_rows_validate_before_access() {
     }
 }
 
-/// Sol round 1, P7: converting a catalog large enough to build its
-/// resident names on several threads gives the same names, and for a
-/// corrupt section the same first error as a serial load, whether its
-/// helper threads start or not.
+/// Sol round 1, P7: loading a catalog large enough to check its name table
+/// on several threads gives the same names, and for a corrupt section the
+/// same first error as a serial load, whether its helper threads start or
+/// not.
 #[test]
-fn a_resident_conversion_is_the_same_whatever_threads_start() {
+fn a_load_is_the_same_whatever_threads_start() {
     use crate::fan_out::seam::Seams;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
-    let scratch = Scratch::new("decode-resident-threads");
+    let scratch = Scratch::new("decode-load-threads");
     commit(&scratch.path, |txn| {
         let mut w = txn.batch();
         let root = w.root(b"/r", dir_stat(1));
-        for i in 0..20_000u64 {
-            let name = format!("f{:05}.{}", i * 7919 % 20_000, i % 7);
+        for i in 0..40_000u64 {
+            let name = format!("f{:05}.{}", i * 7919 % 40_000, i % 7);
             let content = Content::Hashed(hash((i % 200) as u8));
             w.file(root, name.as_bytes(), file_stat(10 + i), content);
         }
         txn.add(w);
     });
     let bytes = std::fs::read(super::snapshot(&scratch.path)).unwrap();
-    let corrupt = Scratch::new("decode-resident-threads-corrupt");
-    // What converting `dir` gives with helpers from `fail_from` refused:
-    // the resident names, or the error; and how many spawns were asked.
+    let corrupt = Scratch::new("decode-load-threads-corrupt");
+    // What loading `dir` gives with helpers from `fail_from` refused: the
+    // distinct names, or the error; and how many spawns were asked.
     let convert = |dir: &Path, fail_from: Option<usize>| {
         // Four cores whatever the machine has, so the build is parallel
         // with one available CPU too.
@@ -1259,23 +1243,25 @@ fn a_resident_conversion_is_the_same_whatever_threads_start() {
         let asked = Arc::clone(&seams.asked);
         let _seams = seams.set();
         let converted = match LazyCatalog::open(dir) {
-            Ok(Some(catalog)) => catalog.into_resident(),
+            Ok(Some(catalog)) => catalog.load_all(),
             Ok(None) => panic!("no catalog"),
             Err(e) => Err(e),
         };
         let names = converted
             .map(|catalog| {
-                let names = catalog.resident_names().unwrap();
-                (0..names.distinct_count())
-                    .map(|key| names.distinct_name(key).to_vec())
-                    .collect::<Vec<_>>()
+                let mut names = Vec::new();
+                catalog.name_table().scan(|_, name, _| {
+                    names.push(name.to_vec());
+                    std::ops::ControlFlow::Continue(())
+                });
+                names
             })
             .map_err(|e| format!("{e:?}"));
         (names, asked.load(Ordering::Relaxed))
     };
     let (clean, asked) = convert(&scratch.path, None);
-    assert!(clean.as_ref().unwrap().len() >= 20_000);
-    assert!(asked > 0, "a large catalog builds on several threads");
+    assert!(clean.as_ref().unwrap().len() >= 40_000);
+    assert!(asked > 0, "a large catalog is checked on several threads");
     for fail_from in [0, 1] {
         assert_eq!(convert(&scratch.path, Some(fail_from)).0, clean);
     }
@@ -1307,33 +1293,33 @@ fn a_resident_conversion_is_the_same_whatever_threads_start() {
     assert!(refused > SECTIONS.len() / 2, "{refused} sections refused");
 }
 
-/// A catalog too small to build on several threads converts on the calling
+/// A catalog too small to check on several threads loads on the calling
 /// thread alone.
 #[test]
-fn a_small_resident_conversion_starts_no_thread() {
+fn a_small_load_starts_no_thread() {
     use crate::fan_out::seam::Seams;
     use std::sync::atomic::Ordering;
 
-    let bytes = sample("decode-resident-small");
-    let scratch = Scratch::new("decode-resident-small-lazy");
+    let bytes = sample("decode-load-small");
+    let scratch = Scratch::new("decode-load-small-lazy");
     write_catalog(&scratch.path, &bytes);
     let seams = Seams::default();
     let asked = std::sync::Arc::clone(&seams.asked);
     let _seams = seams.set();
     let catalog = LazyCatalog::open(&scratch.path).unwrap().unwrap();
-    catalog.into_resident().unwrap();
+    catalog.load_all().unwrap();
     assert_eq!(asked.load(Ordering::Relaxed), 0);
 }
 
-/// A names table checked in row ranges on several threads fails as one pass
-/// does. The table is laid out so that each range's edge falls where the
-/// seeding rows matter: a parent change between the two seed rows, then
-/// at the edge itself, then between the seed rows again, with directory
-/// children in every range. Every row near an edge, and the table's ends,
-/// gets each corruption below, and each must be rejected the same way; so
-/// must one NUL too many in each quarter of the heap, which only the NUL
-/// count sees, and pairs of errors in different ranges, where the first in
-/// row order, or a wrong NUL count before either, must win.
+/// A names table and its name table, checked in ranges on several threads,
+/// fail as one pass does. The names table is laid out so that each row
+/// range's edge falls where the seeding rows matter: a parent change
+/// between the two seed rows, then at the edge itself, then between the
+/// seed rows again, with directory children in every range. Every row near
+/// an edge, and the table's ends, gets each corruption below, and each must
+/// be rejected the same way; so must a name made out of order or given a
+/// NUL in each quarter of the name table's blocks, which its own check
+/// takes in ranges, and pairs of errors in different ranges.
 #[test]
 fn a_names_table_checked_in_ranges_fails_as_one_pass_does() {
     use crate::fan_out::seam::Seams;
@@ -1391,21 +1377,6 @@ fn a_names_table_checked_in_ranges_fails_as_one_pass_does() {
     };
     assert_eq!(decode(&bytes, 1), (Ok(()), false));
     assert_eq!(decode(&bytes, 4), (Ok(()), true));
-    // The heap is the names in row order, each with its NUL.
-    let heap = section_start(&bytes, Section::NameHeap);
-    let mut offsets = Vec::new();
-    let mut expected = Vec::new();
-    for (_, name) in &rows {
-        offsets.push(expected.len() as u64);
-        expected.extend_from_slice(name);
-        expected.push(0);
-    }
-    let len = expected.len() as u64;
-    // A heap that splits unevenly in four, so no quarter's NUL count may
-    // round its end down.
-    assert_eq!(len % 4, 1);
-    assert_eq!(&bytes[heap..heap + expected.len()], expected);
-    let at = |row: usize| heap + offsets[row] as usize;
     // Four threads take ranges of 10,048 rows, the 40,000 rounded up to
     // whole runs. A parent changes between rows 10,046 and 10,047, at
     // 20,096, and between 30,142 and 30,143.
@@ -1426,25 +1397,6 @@ fn a_names_table_checked_in_ranges_fails_as_one_pass_does() {
         }
     };
     for row in near {
-        let last = row + 1 == rows.len();
-        let offset = offsets[row];
-        let mut values = vec![
-            offsets[row - 1],
-            offsets[row - 1] + 1,
-            offset - 1,
-            len - 1,
-            len,
-            len + 7,
-            0,
-        ];
-        if !last {
-            values.extend([offset + 1, offsets[row + 1]]);
-        }
-        for value in values {
-            case(format!("row {row} offset {value}"), &|b| {
-                set_value(b, Column::NameOffset, row, value)
-            });
-        }
         let parent = rows[row].0;
         for value in [parent.wrapping_sub(1), parent + 1, 9, u64::from(u32::MAX)] {
             if value == 0 || row + 1 < rows.len() && rows[row + 1].0 > parent {
@@ -1456,65 +1408,40 @@ fn a_names_table_checked_in_ranges_fails_as_one_pass_does() {
                 set_value(b, Column::NameParent, row, value)
             });
         }
-        for byte in [b'a', b'~', 0] {
-            let first = rows[row - 1].0 != rows[row].0;
-            let closing = last || rows[row + 1].0 != rows[row].0;
-            if byte == b'a' && first || byte == b'~' && closing {
-                // The first or last of its directory's names: still in
-                // order.
-                continue;
-            }
-            case(format!("row {row} first byte {byte}"), &|b| {
-                b[at(row)] = byte;
+    }
+    // In each quarter of the name table's records, a name whose last byte
+    // becomes NUL, and one whose last byte becomes `~`, which sorts after
+    // every name that follows it in its block. Each record is the first
+    // after a block's head, so its last byte is its own.
+    let table = section_start(&bytes, Section::NameTable) + crate::names::HEADER;
+    let records = record(&bytes, rows.len() - 1) - table;
+    for quarter in 0..4 {
+        let from = table + quarter * records / 4;
+        let at = (from..)
+            .find(|&at| (at - table) % 512 == 0)
+            .unwrap();
+        let second = at + 2 + usize::from(bytes[at + 1]);
+        let last = second + 2 + usize::from(bytes[second + 1]) - 1;
+        for byte in [0, b'~'] {
+            case(format!("quarter {quarter} last byte {byte}"), &|b| {
+                b[last] = byte;
                 true
             });
         }
-        case(format!("row {row} previous name unterminated"), &|b| {
-            b[at(row) - 1] = b'x';
-            true
-        });
     }
-    // One NUL too many in each quarter of the heap, at the end of a name
-    // ending in 0 that is not the first of its directory: "f10050" becomes
-    // "f1005", still between "f10049" and "f10051".
-    for quarter in 0..4 {
-        let from = quarter * len / 4 + 64;
-        let row = (0..rows.len())
-            .find(|&r| {
-                offsets[r] >= from
-                    && rows[r].1.len() == 6
-                    && rows[r].1[5] == b'0'
-                    && rows[r - 1].0 == rows[r].0
-                    && rows[r + 1].0 == rows[r].0
-            })
-            .unwrap();
-        case(format!("row {row} extra NUL"), &|b| {
-            b[at(row) + 5] = 0;
-            true
-        });
-    }
-    // A sibling-order error in the first range and an offset error in the
-    // second; an offset error in the first and one NUL too many in the last.
-    // A one-thread decode runs the same code, so these say what must win.
+    // A parent error in the first row range and a name-table error in the
+    // last block range, then each alone: the name table is checked first.
     let mut two = bytes.clone();
-    two[at(5)] = b'a';
-    assert!(set_value(
-        &mut two,
-        Column::NameOffset,
-        10_100,
-        offsets[10_000]
-    ));
-    assert_eq!(decode(&two, 4).0, Err(DecodeError::Corrupt("name order")));
-    cases.push(("two: order, then offset".into(), two));
-    let mut two = bytes.clone();
-    assert!(set_value(&mut two, Column::NameOffset, 3, 0));
+    assert!(set_value(&mut two, Column::NameParent, 10_046, 3));
     assert_eq!(decode(&two, 4).0, Err(DecodeError::Corrupt("names")));
-    two[at(35_010) + 5] = 0;
-    assert_eq!(decode(&two, 4).0, Err(DecodeError::Corrupt("name order")));
-    cases.push(("two: offset, then NUL count".into(), two));
+    cases.push(("two: parent alone".into(), two.clone()));
+    let at = record(&bytes, rows.len() - 1);
+    two[at + 2] = 0;
+    assert_eq!(decode(&two, 4).0, Err(DecodeError::Corrupt("names")));
+    cases.push(("two: parent, then a NUL".into(), two));
     // Every corruption the loops above make changes the file; one that
     // stopped doing so would drop out here.
-    assert_eq!(cases.len(), 274);
+    assert_eq!(cases.len(), 69);
     for (label, case) in &cases {
         let (serial, _) = decode(case, 1);
         assert!(serial.is_err(), "{label}: accepted");
@@ -1553,7 +1480,7 @@ fn a_tree_agrees_with_the_whole_catalog_and_holds_only_its_fields() {
         // document section, and never a field the walk did not ask for.
         let mut expected = vec![
             Section::Names,
-            Section::NameHeap,
+            Section::NameTable,
             Section::DirNames,
             Section::Entries,
             Section::Roots,
@@ -1594,7 +1521,8 @@ fn a_tree_agrees_with_the_whole_catalog_and_holds_only_its_fields() {
         assert!(tree.roots().eq(whole.roots()));
         let mut path = Vec::new();
         for (id, bytes) in whole.names() {
-            assert_eq!(tree.lookup(whole.name(id).parent, bytes), Some(id));
+            let parent = whole.name(id).parent;
+            assert_eq!(bytes.with(|b| tree.lookup(parent, b)), Some(id));
             path.clear();
             whole.path(id, &mut path);
             assert_eq!(tree.resolve(&path), whole.resolve(&path));

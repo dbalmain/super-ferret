@@ -69,7 +69,7 @@ fn walk_build_and_empty_overlay_checkpoint_have_identical_bytes() {
     // Updating this golden value is a deliberate checkpoint format change.
     assert_eq!(
         golden.finalize().to_hex().as_str(),
-        "93d3f5c31ebe269f163da29000f2be7d513f979339056ad85632e1fda99eb491"
+        "221631348017427f622021b5e2bef3bbb759fc5b2cd2da2d08f9dd7e85ff8b8b"
     );
 }
 

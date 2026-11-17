@@ -74,7 +74,7 @@ const VALUES: usize = 128;
 /// Parts after the header.
 const PARTS: usize = 8;
 /// The header's bytes.
-const HEADER: usize = 16 + 8 * PARTS;
+pub(crate) const HEADER: usize = 16 + 8 * PARTS;
 
 fn corrupt() -> DecodeError {
     DecodeError::Corrupt("names")

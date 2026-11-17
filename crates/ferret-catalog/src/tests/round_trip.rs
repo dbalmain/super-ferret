@@ -130,17 +130,23 @@ fn batches_commit_and_reopen() {
     assert!(catalog.is_traversed(at(&catalog, "/r/target")));
     assert!(!catalog.is_traversed(at(&catalog, "/r/src")));
 
-    // Names sorted by (parent, name), the heap holding them in that order.
+    // Names sorted by (parent, name), the name table holding each distinct
+    // name once, in byte order.
     let rows: Vec<_> = catalog
         .names()
         .map(|(id, bytes)| (catalog.name(id).parent, bytes.to_vec()))
         .collect();
     assert!(rows.windows(2).all(|w| w[0] < w[1]));
-    let joined: Vec<u8> = rows
-        .iter()
-        .flat_map(|(_, n)| n.iter().copied().chain([0]))
-        .collect();
-    assert_eq!(catalog.name_heap(), joined);
+    let mut distinct: Vec<_> = rows.iter().map(|(_, n)| n.clone()).collect();
+    distinct.sort();
+    distinct.dedup();
+    let mut table = Vec::new();
+    catalog.name_table().scan(|_, name, _| {
+        table.push(name.to_vec());
+        std::ops::ControlFlow::Continue(())
+    });
+    assert_eq!(table, distinct);
+    assert_eq!(catalog.name_table().rows() as usize, rows.len());
     // Lookup by name within a directory.
     let src = at(&catalog, "/r/src");
     assert_eq!(
