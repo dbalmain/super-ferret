@@ -114,7 +114,7 @@ pub(crate) fn write(mut source: impl Source, out: &File, generation: Generation)
 fn head(
     source: &impl Source,
     generation: Generation,
-) -> io::Result<(Head, [Vec<u64>; COLUMNS.len()], Vec<u8>)> {
+) -> io::Result<(Head, [Vec<u64>; COLUMNS.len()], names::Table)> {
     let mut sizes = Sizes::default();
     let mut inodes: u64 = 0;
     for inode in source.inodes() {
@@ -135,9 +135,9 @@ fn head(
         }
         sizes.lens[Section::Revealed as usize] += u64::from(name.revealed) * 4;
     }
-    // The table sorts the names, so it is built whole before the file is
-    // started, which needs its length.
-    let table = names::write(rows).ok_or_else(|| invalid("name table limit"))?;
+    // The table sorts the names, so it is laid out before the file is
+    // started, which needs its length; its records are written later.
+    let table = names::table(rows).ok_or_else(|| invalid("name table limit"))?;
     sizes.lens[Section::NameTable as usize] = table.len() as u64;
     // Full builds have always framed DirName over all possible name ids.
     // Retaining that frame keeps their snapshots byte-identical.
@@ -197,7 +197,7 @@ fn head(
     ))
 }
 
-fn write_names(source: &impl Source, out: &Output, table: Vec<u8>) -> io::Result<()> {
+fn write_names(source: &impl Source, out: &Output, table: names::Table) -> io::Result<()> {
     let (mut parents, mut children) = (
         out.column(Column::NameParent)?,
         out.column(Column::NameChild)?,
@@ -213,8 +213,7 @@ fn write_names(source: &impl Source, out: &Output, table: Vec<u8>) -> io::Result
     parents.finish()?;
     children.finish()?;
     let mut section = out.section(Section::NameTable);
-    section.write_all(&table)?;
-    drop(table);
+    table.write_to(&mut section)?;
     section.finish()?;
     revealed.finish()?;
     Ok(())

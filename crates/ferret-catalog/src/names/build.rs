@@ -54,9 +54,9 @@ const PARALLEL_ROWS: usize = 16_384;
 /// The most threads a write uses.
 const BUILD_THREADS: usize = 8;
 
-/// The names image of `names`, or `None` when its records would pass the
-/// 4 GiB a row key addresses.
-pub(crate) fn write(names: RowNames) -> Option<Vec<u8>> {
+/// The names image of `names`, laid out to be written, or `None` when its
+/// records would pass the 4 GiB a row key addresses.
+pub(crate) fn table(names: RowNames) -> Option<Table> {
     let threads = match names.rows() < PARALLEL_ROWS {
         true => 1,
         false => crate::fan_out::cores().min(BUILD_THREADS),
@@ -423,7 +423,7 @@ impl Blocks {
 /// doc), in the one buffer. Each input is dropped once read: postings
 /// first, then the records, which are the last to need the names, then the
 /// keys.
-fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
+fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Table> {
     let Sorted {
         distinct,
         mut counts,
@@ -547,102 +547,164 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
         return None;
     }
 
-    // Third, by name chunk again: the records, each at its key.
-    let records = blocks.len;
-    let mut image = vec![0u8; HEADER + records + PAD];
-    for &end in &blocks.ends {
-        image[HEADER + end] = END;
-    }
-    let mut spans = Vec::new();
-    let mut rest = &mut image[HEADER..HEADER + records];
-    let mut base = 0;
-    for from in (0..distinct_count).step_by(chunk) {
-        let to = (from + chunk).min(distinct_count);
-        let end = key.get(to).map_or(records, |&key| key as usize);
-        let (span, tail) = std::mem::take(&mut rest).split_at_mut(end - base);
-        spans.push((span, base, from..to));
-        (rest, base) = (tail, end);
-    }
-    fan_out(spans, threads, |(span, base, ids)| {
-        for id in ids {
-            let name = names.get(distinct[id]);
-            let shared = usize::from(shared[id]);
-            put_record(
-                &mut span[key[id] as usize - base..],
-                shared,
-                &name[shared..],
-            );
-        }
-    });
-    drop((names, distinct, shared));
-
     // Each row's key, by row chunk.
-    let chunk = chunks(rows);
-    fan_out(ids.chunks_mut(chunk).collect(), threads, |ids| {
+    fan_out(ids.chunks_mut(chunks(rows)).collect(), threads, |ids| {
         for id in ids {
             *id = key[*id as usize];
         }
     });
-    drop(key);
     let key_of = ids;
 
-    let Blocks {
-        units,
-        starts,
-        counts_at,
-        counts: counts_part,
-        ..
-    } = blocks;
+    // The parts after the records, whole: they are small beside the names.
+    let records = blocks.len;
+    let mut tail = vec![0; PAD];
     let mut lens = [0u64; super::PARTS];
     lens[0] = (records + PAD) as u64;
-    let mut part = |i: usize, image: &mut Vec<u8>, write: &mut dyn FnMut(&mut Vec<u8>)| {
-        let before = image.len();
-        write(image);
-        lens[i] = (image.len() - before) as u64;
+    let mut part = |i: usize, tail: &mut Vec<u8>, write: &mut dyn FnMut(&mut Vec<u8>)| {
+        let before = tail.len();
+        write(tail);
+        lens[i] = (tail.len() - before) as u64;
     };
-    part(1, &mut image, &mut |out| {
-        Packed::write(units.iter().copied(), out)
+    part(1, &mut tail, &mut |out| {
+        Packed::write(blocks.units.iter().copied(), out)
     });
-    part(2, &mut image, &mut |out| {
-        Packed::write(starts.iter().copied(), out)
+    part(2, &mut tail, &mut |out| {
+        Packed::write(blocks.starts.iter().copied(), out)
     });
-    part(3, &mut image, &mut |out| {
-        Packed::write(counts_at.iter().copied(), out)
+    part(3, &mut tail, &mut |out| {
+        Packed::write(blocks.counts_at.iter().copied(), out)
     });
-    part(4, &mut image, &mut |out| {
-        out.extend_from_slice(&counts_part)
+    part(4, &mut tail, &mut |out| {
+        out.extend_from_slice(&blocks.counts)
     });
-    part(5, &mut image, &mut |out| {
+    part(5, &mut tail, &mut |out| {
         Packed::write(key_of.iter().map(|&key| u64::from(key)), out)
     });
     drop(key_of);
-    part(6, &mut image, &mut |out| {
+    part(6, &mut tail, &mut |out| {
         Packed::write(offsets.iter().copied(), out)
     });
-    part(7, &mut image, &mut |out| out.extend_from_slice(&payload));
+    part(7, &mut tail, &mut |out| out.extend_from_slice(&payload));
     drop(payload);
 
+    let mut head = [0; HEADER];
     for (i, word) in [rows as u32, distinct_count as u32, block_count as u32, 0]
         .into_iter()
         .enumerate()
     {
-        image[4 * i..4 * i + 4].copy_from_slice(&word.to_le_bytes());
+        head[4 * i..4 * i + 4].copy_from_slice(&word.to_le_bytes());
     }
     for (i, len) in lens.iter().enumerate() {
-        image[16 + 8 * i..24 + 8 * i].copy_from_slice(&len.to_le_bytes());
+        head[16 + 8 * i..24 + 8 * i].copy_from_slice(&len.to_le_bytes());
     }
-    image.shrink_to_fit();
-    debug_assert!(
-        super::Names::open(&image, rows as u32)
-            .and_then(|names| names.verify())
-            .is_ok(),
-        "the names image written fails its own check"
-    );
-    Some(image)
+    let table = Table {
+        names,
+        distinct,
+        shared,
+        key,
+        ends: blocks.ends,
+        records,
+        head,
+        tail,
+        chunk,
+        threads,
+    };
+    if cfg!(debug_assertions) {
+        let image = table.image();
+        assert_eq!(
+            image.len(),
+            table.len(),
+            "the table's length is its image's"
+        );
+        assert_eq!(
+            super::Names::open(&image, rows as u32).and_then(|names| names.verify()),
+            Ok(()),
+            "the names image written fails its own check"
+        );
+    }
+    Some(table)
+}
+
+/// A names image laid out but not yet written: the records are written
+/// from the names as the image goes out, so it is never held whole.
+pub(crate) struct Table {
+    names: RowNames,
+    /// Each distinct name's first row, its record's shared bytes and its
+    /// key, which is where the record starts.
+    distinct: Vec<u32>,
+    shared: Vec<u8>,
+    key: Vec<u32>,
+    /// Where each unfilled block's END goes.
+    ends: Vec<usize>,
+    /// The records' length.
+    records: usize,
+    head: [u8; HEADER],
+    /// The padding and every part after the records.
+    tail: Vec<u8>,
+    /// Names written by one thread at a time, and the threads.
+    chunk: usize,
+    threads: usize,
+}
+
+impl Table {
+    /// The image's length.
+    pub(crate) fn len(&self) -> usize {
+        HEADER + self.records + self.tail.len()
+    }
+
+    /// Writes the image to `out`, the records a round of name chunks at a
+    /// time, each chunk built on its own thread.
+    pub(crate) fn write_to(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        out.write_all(&self.head)?;
+        let count = self.distinct.len();
+        let chunks: Vec<_> = (0..count)
+            .step_by(self.chunk)
+            .map(|from| from..(from + self.chunk).min(count))
+            .collect();
+        for round in chunks.chunks(self.threads) {
+            for span in fan_out(round.to_vec(), self.threads, |ids| self.span(ids)) {
+                out.write_all(&span)?;
+            }
+        }
+        out.write_all(&self.tail)
+    }
+
+    /// The whole image, in memory.
+    fn image(&self) -> Vec<u8> {
+        let mut image = Vec::with_capacity(self.len());
+        self.write_to(&mut image)
+            .unwrap_or_else(|_| unreachable!("a vec takes any write"));
+        image
+    }
+
+    /// The records of names `ids`, from the first's key to the next name's,
+    /// with the block ends and padding between.
+    fn span(&self, ids: std::ops::Range<usize>) -> Vec<u8> {
+        let base = self.key[ids.start] as usize;
+        let end = self
+            .key
+            .get(ids.end)
+            .map_or(self.records, |&key| key as usize);
+        let mut span = vec![0; end - base];
+        let first = self.ends.partition_point(|&at| at < base);
+        for &at in self.ends[first..].iter().take_while(|&&at| at < end) {
+            span[at - base] = END;
+        }
+        for id in ids {
+            let name = self.names.get(self.distinct[id]);
+            let shared = usize::from(self.shared[id]);
+            put_record(
+                &mut span[self.key[id] as usize - base..],
+                shared,
+                &name[shared..],
+            );
+        }
+        span
+    }
 }
 
 #[cfg(test)]
 pub(super) fn write_with(names: RowNames, threads: usize) -> Option<Vec<u8>> {
     let sorted = sort(&names, threads);
-    encode(names, sorted, threads)
+    Some(encode(names, sorted, threads)?.image())
 }

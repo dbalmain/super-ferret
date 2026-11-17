@@ -59,7 +59,7 @@ mod search;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use build::{RowNames, write};
+pub(crate) use build::{RowNames, Table, table};
 pub use bytes::NameBytes;
 
 /// log2 of [`UNIT`].
