@@ -1375,6 +1375,57 @@ fn a_merge_failing_on_one_side_publishes_nothing() {
     }
 }
 
+/// Review of T1 P1: the last chunk may be short, so the threads that
+/// started can cover every segment before `started * chunk` does. With 3
+/// segments on 2 threads the chunks are 2 + 1, and the rest begins at 3, not
+/// 4; 5 on 4 is 2 + 2 + 1. Every segment count and thread count, with no
+/// refusal and with one at each start, opens every pair in manifest order.
+#[test]
+fn segment_open_takes_a_short_last_chunk_at_every_refusal_point() {
+    let dir = Dir::new("open-short-chunk");
+    let corpus = Corpus::new(1051, 50);
+    let mut writer = open_writer(&dir.0, &Catalog::new(10, &[]).view()).unwrap();
+    for bound in [10, 20, 30, 40, 50] {
+        follow_all(
+            &mut writer,
+            &Catalog::new(bound, &[]),
+            &corpus,
+            &Budget::unbounded(),
+        )
+        .unwrap();
+    }
+    let full = writer.view().manifest().clone();
+    assert_eq!(full.segments.len(), 5);
+    for count in 1..=5 {
+        let mut manifest = full.clone();
+        manifest.segments.truncate(count);
+        let expected: Vec<_> = manifest
+            .segments
+            .iter()
+            .map(|e| (e.digest, e.trigram_digest))
+            .collect();
+        for threads in 2..=count {
+            let chunks = count.div_ceil(count.div_ceil(threads));
+            for fail_at in (0..=chunks).map(Some).chain([None]) {
+                let hooks = Arc::new(fail_at.map_or_else(ferret_threads::Hooks::default, |k| {
+                    ferret_threads::Hooks::refusing("ferret-open", k)
+                }));
+                let _hooks = hooks.set();
+                let (segments, trigrams, _, _) = open_pairs(&dir.0, &manifest, threads).unwrap();
+                let opened: Vec<_> = segments
+                    .iter()
+                    .zip(&trigrams)
+                    .map(|(s, t)| (s.digest(), t.digest()))
+                    .collect();
+                assert_eq!(
+                    opened, expected,
+                    "{count} segments, {threads} threads, refused at {fail_at:?}"
+                );
+            }
+        }
+    }
+}
+
 /// Review of P7: segments open on the host's thread count, capped by the
 /// segment count, and a refused spawn opens the rest on the calling thread,
 /// in manifest order and with the first error a serial open returns.
