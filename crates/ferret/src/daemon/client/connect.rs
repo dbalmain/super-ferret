@@ -234,22 +234,14 @@ impl Handshake<'_> {
     fn can_serve(&self, hello: &Value) -> bool {
         field_text(hello, "build") == Some(BUILD)
             && field_number(hello, "format") == Some(FORMAT)
-            && supports_queries(hello)
+            && ["query-only", "cancel", "drain"]
+                .iter()
+                .all(|required| has_capability(hello, required))
             && (!self.writer || has_capability(hello, "writer"))
     }
 }
 fn has_capability(hello: &Value, capability: &str) -> bool {
     matches!(hello.field("capabilities"), Some(Value::Arr(values)) if values.iter().any(|v| v.text() == Some(capability)))
-}
-fn supports_queries(hello: &Value) -> bool {
-    let Some(Value::Arr(capabilities)) = hello.field("capabilities") else {
-        return false;
-    };
-    ["query-only", "cancel", "drain"].iter().all(|required| {
-        capabilities
-            .iter()
-            .any(|value| value.text() == Some(*required))
-    })
 }
 
 /// Passive observations; only a compatible, ready owner receives `status`.

@@ -132,51 +132,41 @@ pub(crate) fn writer_command(
     )
 }
 pub(crate) fn daemon_status(context: &Context) -> Exit {
-    query(
-        &context.index,
-        &[],
-        Op::Status,
-        false,
-        Options::default(),
-        SystemTime::now(),
-        None,
-    )
-    .unwrap_or_else(|| crate::status::local(context, false))
+    status_query(context, &[], false).unwrap_or_else(|| crate::status::local(context, false))
 }
 
 pub(crate) fn daemon_stats(context: &Context) -> Exit {
-    query(
-        &context.index,
-        &["--stats".into()],
-        Op::Status,
-        false,
-        Options::default(),
-        SystemTime::now(),
-        None,
-    )
-    .unwrap_or_else(|| crate::status::local(context, true))
+    status_query(context, &["--stats".into()], false)
+        .unwrap_or_else(|| crate::status::local(context, true))
 }
 
 /// Text `ferret stats`. Asks a running daemon and does not start one.
 /// The report is the daemon pin's census; no daemon reads the published
 /// catalog locally, same as `stats --json`'s fallback.
 pub(crate) fn daemon_stats_text(context: &Context) -> Exit {
+    let args = [
+        OsString::from("--stats-text"),
+        context.index.as_os_str().to_owned(),
+    ];
+    status_query(context, &args, true).unwrap_or_else(|| crate::stats::run(context))
+}
+
+/// Asks a running daemon for `status` with `args`, printing its `report`
+/// text when `text_report`, else its JSON line.
+fn status_query(context: &Context, args: &[OsString], text_report: bool) -> Option<Exit> {
+    let options = Options {
+        text_report,
+        ..Options::default()
+    };
     query(
         &context.index,
-        &[
-            OsString::from("--stats-text"),
-            context.index.as_os_str().to_owned(),
-        ],
+        args,
         Op::Status,
         false,
-        Options {
-            text_report: true,
-            ..Options::default()
-        },
+        options,
         SystemTime::now(),
         None,
     )
-    .unwrap_or_else(|| crate::stats::run(context))
 }
 
 fn spawn(endpoint: &Endpoint, index: &Path) -> io::Result<()> {
@@ -520,16 +510,7 @@ impl Relay<'_> {
     fn run(mut self, reader: &mut BufReader<UnixStream>, request: &[u8]) -> io::Result<Exit> {
         reader.get_mut().write_all(request)?;
         loop {
-            self.line.clear();
-            if super::query::read_line_bounded(reader, &mut self.line)? == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "daemon closed the connection",
-                ));
-            }
-            let value = protocol::parse_object(&self.line).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "invalid daemon event")
-            })?;
+            let value = event(reader, &mut self.line)?;
             if field_text(&value, "id") != Some(self.op.name()) {
                 return Err(io::Error::other("wrong daemon query tag"));
             }
