@@ -144,6 +144,15 @@ impl<'a> Packed<'a> {
         })
     }
 
+    /// An array [`Packed::open`] has checked.
+    fn view(bytes: &'a [u8]) -> Result<Self, DecodeError> {
+        Ok(Self {
+            width: u64_at(bytes, 0) as u32,
+            len: u64_at(bytes, 8) as usize,
+            data: &bytes[16..],
+        })
+    }
+
     #[inline]
     fn get(&self, i: usize) -> u64 {
         debug_assert!(i < self.len);
@@ -187,30 +196,39 @@ impl<'a> Names<'a> {
         Ok(names)
     }
 
-    /// Views an image [`Names::open`] has checked.
+    /// Views an image [`Names::open`] has checked. Every name read and
+    /// name search starts here, so it splits the image without checking it
+    /// again.
     pub(crate) fn view(image: &'a [u8]) -> Self {
-        Self::parse(image).unwrap_or_else(|_| unreachable!("names checked at load"))
+        let (parts, _) =
+            Self::split(image).unwrap_or_else(|| unreachable!("names checked at load"));
+        Self::from_parts(image, parts, Packed::view)
+            .unwrap_or_else(|_| unreachable!("names checked at load"))
     }
 
-    /// Splits the image into its parts and checks their framing.
-    fn parse(image: &'a [u8]) -> Result<Self, DecodeError> {
-        if image.len() < HEADER {
-            return Err(corrupt());
-        }
-        let word = |at: usize| u32_at(image, at);
-        let (rows, distinct, blocks) = (word(0), word(4), word(8));
+    /// The image's parts, if they fit in it, and where the last ends.
+    fn split(image: &'a [u8]) -> Option<([&'a [u8]; PARTS], usize)> {
         let mut at = HEADER;
         let mut parts = [&image[..0]; PARTS];
         for (i, part) in parts.iter_mut().enumerate() {
-            let len = u64_at(image, 16 + 8 * i);
-            let end = usize::try_from(len)
+            let end = usize::try_from(u64_at(image, 16 + 8 * i))
                 .ok()
                 .and_then(|len| at.checked_add(len))
-                .filter(|&end| end <= image.len())
-                .ok_or_else(corrupt)?;
+                .filter(|&end| end <= image.len())?;
             *part = &image[at..end];
             at = end;
         }
+        Some((parts, at))
+    }
+
+    /// The view of `image`, split into `parts`, each packed array read by
+    /// `packed`.
+    fn from_parts(
+        image: &'a [u8],
+        parts: [&'a [u8]; PARTS],
+        packed: impl Fn(&'a [u8]) -> Result<Packed<'a>, DecodeError>,
+    ) -> Result<Self, DecodeError> {
+        let word = |at: usize| u32_at(image, at);
         let [
             records,
             units,
@@ -221,19 +239,31 @@ impl<'a> Names<'a> {
             offsets,
             payload,
         ] = parts;
-        let names = Self {
-            rows,
-            distinct,
+        Ok(Self {
+            rows: word(0),
+            distinct: word(4),
             records,
-            units: Packed::open(units)?,
-            starts: Packed::open(starts)?,
-            counts_at: Packed::open(counts_at)?,
+            units: packed(units)?,
+            starts: packed(starts)?,
+            counts_at: packed(counts_at)?,
             counts,
-            keys: Packed::open(keys)?,
-            offsets: Packed::open(offsets)?,
+            keys: packed(keys)?,
+            offsets: packed(offsets)?,
             payload,
             size: image.len(),
-        };
+        })
+    }
+
+    /// Splits the image into its parts and checks their framing.
+    fn parse(image: &'a [u8]) -> Result<Self, DecodeError> {
+        if image.len() < HEADER {
+            return Err(corrupt());
+        }
+        let (parts, at) = Self::split(image).ok_or_else(corrupt)?;
+        let names = Self::from_parts(image, parts, Packed::open)?;
+        let (records, blocks) = (names.records, u32_at(image, 8));
+        let (rows, distinct) = (names.rows, names.distinct);
+        let word = |at: usize| u32_at(image, at);
         let framed = at == image.len()
             && word(12) == 0
             && records.len() >= PAD
