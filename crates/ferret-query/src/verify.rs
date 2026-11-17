@@ -109,7 +109,7 @@ const MAX_BATCH: usize = 256;
 /// Finished batches per worker that the ring holds ahead of the calling
 /// thread. Enough that workers rarely wait on a slow batch at the head:
 /// at 4, workers at 16 threads spent about 30 ms each waiting for room in a
-/// 160 ms scan; at 16, almost none (https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCAN.md, step 2).
+/// 160 ms scan; at 16, almost none (<https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCAN.md>, step 2).
 const RING_PER_THREAD: usize = 16;
 
 /// Checked content readers supplied by the host.
