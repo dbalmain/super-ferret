@@ -108,7 +108,7 @@ impl Names<'_> {
         let (mut counts, mut posted) = (Vec::new(), Vec::new());
         let mut at = 0;
         for block in 0..self.blocks() {
-            self.block_counts(block, &mut counts);
+            let _ = self.block_counts(block, &mut counts);
             let mut result = Ok(());
             self.records(block, |slot, p, _| {
                 let count = counts.get(slot).copied().unwrap_or(0) as usize;
@@ -185,9 +185,9 @@ impl Names<'_> {
             // longer than a unit fills its block alone, so every record
             // starts in its block's first unit.
             ok(slots > 0 && (end - at == 1 << UNIT_SHIFT || last == at))?;
-            self.block_counts(block, &mut counts);
+            let whole = self.block_counts(block, &mut counts);
             let valid = |&count: &u32| count >= 1 && count <= self.rows;
-            ok(counts.len() == slots && counts.iter().all(valid))?;
+            ok(whole && counts.len() == slots && counts.iter().all(valid))?;
             let rows: u64 = counts.iter().map(|&count| u64::from(count)).sum();
             ok(self.starts.get(block) + rows == self.starts.get(block + 1))?;
             distinct += slots as u64;

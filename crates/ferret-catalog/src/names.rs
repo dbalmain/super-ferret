@@ -399,7 +399,8 @@ impl<'a> Names<'a> {
 
     /// The rows of each name in `block`, from its counts; a count past
     /// `u32` reads as `u32::MAX`, and a malformed one ends the list.
-    fn block_counts(&self, block: usize, out: &mut Vec<u32>) {
+    /// Returns whether the block's counts were read to their end.
+    fn block_counts(&self, block: usize, out: &mut Vec<u32>) -> bool {
         out.clear();
         let (mut at, end) = (
             self.counts_at.get(block) as usize,
@@ -410,14 +411,15 @@ impl<'a> Names<'a> {
                 out.push(1);
                 ControlFlow::Continue(())
             });
-            return;
+            return true;
         }
         while at < end {
             let Some(count) = take_varint(&self.counts[..end], &mut at) else {
-                return;
+                return false;
             };
             out.push(u32::try_from(count).unwrap_or(u32::MAX));
         }
+        true
     }
 
     /// Calls `f(key, name, rows)` for each distinct name in order until it
@@ -431,7 +433,7 @@ impl<'a> Names<'a> {
     ) {
         let (mut buf, mut counts) = (Vec::with_capacity(256), Vec::new());
         let mut visit = |block: usize, keys: Option<&[NameKey]>| {
-            self.block_counts(block, &mut counts);
+            let _ = self.block_counts(block, &mut counts);
             let at = self.span(block).0;
             let mut want = keys.map(|keys| keys.iter().map(|key| key.slot()).peekable());
             let mut stop = false;
@@ -481,7 +483,7 @@ impl<'a> Names<'a> {
                 // Each name's first posting, then the block's end. A
                 // malformed count is cut to the block's own postings.
                 let (first, last) = (self.starts.get(block), self.starts.get(block + 1));
-                self.block_counts(block, &mut starts);
+                let _ = self.block_counts(block, &mut starts);
                 let mut at = first;
                 for count in &mut starts {
                     let rows = *count;
