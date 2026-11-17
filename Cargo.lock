@@ -124,6 +124,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferret-glob"
+version = "0.0.0"
+
+[[package]]
 name = "ferret-index"
 version = "0.0.0"
 dependencies = [
@@ -135,12 +139,16 @@ dependencies = [
 [[package]]
 name = "ferret-policy"
 version = "0.0.0"
+dependencies = [
+ "ferret-glob",
+]
 
 [[package]]
 name = "ferret-query"
 version = "0.0.0"
 dependencies = [
  "ferret-catalog",
+ "ferret-glob",
  "ferret-index",
  "ferret-text",
  "ferret-verify",

@@ -6,10 +6,12 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use ferret_glob::Glob;
+
 use ferret_verify::FindRegex;
 
 use super::printf::account_names;
-use super::{Entry, Fields, FileKind, glob};
+use super::{Entry, Fields, FileKind};
 
 mod date;
 pub(super) use date::DateContext;
@@ -33,7 +35,7 @@ pub(super) struct Number {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Test {
     Regex(FindRegex),
-    Link(glob::Pattern),
+    Link(Glob),
     Xtype(Vec<FileKind>),
     Reference {
         path: PathBuf,

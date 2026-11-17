@@ -13,6 +13,7 @@ publish = false
 intpack = { git = "https://github.com/dbalmain/intpack", rev = "4d1a64cc005b3d20c0b3abbd0f1440348b29dfc3" }
 ferret-catalog = { path = "crates/ferret-catalog" }
 ferret-crawl = { path = "crates/ferret-crawl" }
+ferret-glob = { path = "crates/ferret-glob" }
 ferret-index = { path = "crates/ferret-index" }
 ferret-policy = { path = "crates/ferret-policy" }
 ferret-query = { path = "crates/ferret-query" }

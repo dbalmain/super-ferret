@@ -13,6 +13,8 @@ mod pattern;
 pub(crate) use fxhash::FxHashMap;
 pub(crate) use pattern::{Pattern, RuleText};
 
+use ferret_glob::Shape;
+
 /// What the last matching rule says about an entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Match {
@@ -62,7 +64,8 @@ pub(crate) struct Gitignore {
     prefixes: Vec<ByteFastMatch>,
     suffixes: Vec<ByteFastMatch>,
     contains: Vec<ByteFastMatch>,
-    fixed_suffixes: Vec<FixedSuffixMatch>,
+    /// Everything else, a leading star with a fixed-width tail (`*.r?`)
+    /// included: [`ferret_glob::Glob`] checks that tail directly.
     general: Vec<Pattern>,
 }
 
@@ -77,12 +80,6 @@ struct FastMatch {
 struct ByteFastMatch {
     bytes: Vec<u8>,
     action: FastMatch,
-}
-
-#[derive(Clone, Debug)]
-struct FixedSuffixMatch {
-    pattern: Pattern,
-    width: usize,
 }
 
 impl Gitignore {
@@ -147,7 +144,6 @@ impl Gitignore {
             &mut best,
             |name, bytes| name.windows(bytes.len()).any(|window| window == bytes),
         );
-        scan_fixed_suffixes(&self.fixed_suffixes, name, is_dir, limit, &mut best);
         scan_patterns(&self.general, name, is_dir, limit, &mut best);
         best.map(|candidate| (candidate.index, candidate.result))
     }
@@ -159,56 +155,29 @@ impl Gitignore {
             result: pattern.result,
             directory_only: pattern.directory_only,
         };
-        if let Some(literal) = pattern.literal_basename() {
-            self.literals.entry(literal).or_default().push(fast);
-        } else if let Some(extension) = pattern.simple_extension() {
-            self.extensions.entry(extension).or_default().push(fast);
-        } else if let Some(prefix) = pattern.basename_prefix() {
-            self.prefixes.push(ByteFastMatch {
-                bytes: prefix,
-                action: fast,
-            });
-        } else if let Some(suffix) = pattern.basename_suffix() {
-            self.suffixes.push(ByteFastMatch {
-                bytes: suffix,
-                action: fast,
-            });
-        } else if let Some(needle) = pattern.basename_contains() {
-            self.contains.push(ByteFastMatch {
-                bytes: needle,
-                action: fast,
-            });
-        } else if let Some(width) = pattern.fixed_basename_suffix_width() {
-            self.fixed_suffixes
-                .push(FixedSuffixMatch { pattern, width });
-        } else {
-            self.general.push(pattern);
-        }
-    }
-}
-
-fn scan_fixed_suffixes(
-    patterns: &[FixedSuffixMatch],
-    basename: &[u8],
-    is_dir: bool,
-    limit: usize,
-    best: &mut Option<FastMatch>,
-) {
-    for fixed in patterns.iter().rev() {
-        let pattern = &fixed.pattern;
-        if pattern.index >= limit {
-            continue;
-        }
-        if best.is_some_and(|candidate| pattern.index < candidate.index) {
-            break;
-        }
-        if pattern.matches_fixed_basename_suffix(basename, is_dir, fixed.width) {
-            *best = Some(FastMatch {
-                index: pattern.index,
-                result: pattern.result,
-                directory_only: pattern.directory_only,
-            });
-            break;
+        let byte_fast = |bytes: &[u8]| ByteFastMatch {
+            bytes: bytes.to_vec(),
+            action: fast,
+        };
+        match pattern.basename_shape() {
+            Shape::Exact(literal) => self
+                .literals
+                .entry(literal.to_vec())
+                .or_default()
+                .push(fast),
+            // `*.rs`: one dot, leading, with something after it.
+            Shape::Suffix(suffix)
+                if suffix.len() >= 2 && suffix[0] == b'.' && !suffix[1..].contains(&b'.') =>
+            {
+                self.extensions
+                    .entry(suffix.to_vec())
+                    .or_default()
+                    .push(fast);
+            }
+            Shape::Prefix(prefix) => self.prefixes.push(byte_fast(prefix)),
+            Shape::Suffix(suffix) => self.suffixes.push(byte_fast(suffix)),
+            Shape::Contains(needle) => self.contains.push(byte_fast(needle)),
+            Shape::Everything | Shape::Other => self.general.push(pattern),
         }
     }
 }

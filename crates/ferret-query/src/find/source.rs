@@ -55,7 +55,7 @@ impl Plan {
     }
 
     /// The name pattern of a `-name P -print` find that postings can answer.
-    fn indexed_pattern(&self) -> Option<&glob::Pattern> {
+    fn indexed_pattern(&self) -> Option<&Glob> {
         let Expression::And(left, right) = &self.expression else {
             return None;
         };
@@ -105,7 +105,7 @@ impl Plan {
         &self,
         catalog: &ferret_catalog::Catalog,
         index: &crate::NameIndex,
-        pattern: &glob::Pattern,
+        pattern: &Glob,
     ) -> Option<KnownEntries> {
         use ferret_catalog::{Handle, Target};
         use std::os::unix::ffi::{OsStrExt, OsStringExt};

@@ -5,11 +5,12 @@ use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ferret_catalog::Kind;
+use ferret_glob::{Dialect, Glob};
 use ferret_verify::{Finder, GrepError, GrepFlags, Regex, RegexError, Text};
 
 use crate::content::ContentAtom;
 use crate::expr::{self, Node, Test, Token};
-use crate::pattern::{glob_literal, glob_regex, regex_literal};
+use crate::pattern::{PathGlob, regex_literal};
 
 /// A parsed and compiled query. Build one with [`Query::parse`] or
 /// [`Query::from_args`]; run it with [`Query::run`](crate::Query::run).
@@ -64,14 +65,14 @@ pub(crate) enum NameTest {
     Term(Vec<u8>),
     /// A name ending in `.ext`, ASCII-folded when the flag is set.
     Ext(Vec<u8>, bool),
-    Glob(Regex, Vec<u8>),
+    Glob(Glob, Vec<u8>),
     Regex(Regex, String),
 }
 
 #[derive(Debug)]
 pub(crate) enum PathTest {
     Substring(Finder),
-    Glob(Regex, Vec<u8>),
+    Glob(PathGlob, Vec<u8>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +107,8 @@ pub enum ParseError {
     Empty(String),
     /// A `re:` pattern that does not compile.
     Regex(String, RegexError),
+    /// A glob that does not compile: a reversed range such as `[z-a]`.
+    Glob(String, ferret_glob::Error),
     Grep(String, GrepError),
     /// An argument that is not UTF-8 where a pattern must be (`re:`).
     NotUtf8(Vec<u8>),
@@ -145,6 +148,7 @@ impl fmt::Display for ParseError {
             Self::Empty(a) => write!(f, "`{a}` needs a value"),
             Self::Grep(a, e) => write!(f, "`{a}`: {e}"),
             Self::Regex(a, e) => write!(f, "`{a}`: {e}"),
+            Self::Glob(a, e) => write!(f, "`{a}`: {e}"),
             Self::NotUtf8(a) => write!(f, "`{}`: a regex must be UTF-8", a.escape_ascii()),
             Self::Nul(a) => write!(f, "`{}`: a query cannot contain NUL", a.escape_ascii()),
             Self::Text(a) => write!(f, "`{a}`: text: needs a letter or digit to search for"),
@@ -241,13 +245,13 @@ impl Query {
                     }
                     query.names.push(test);
                 }
-                Atom::PathGlob(regex, glob) => {
+                Atom::PathGlob(glob, text) => {
                     // The last component matches the name, so its literal
                     // can still drive the scan; the path test does the rest.
-                    if let Some(literal) = glob_literal(&glob) {
-                        literals.push((literal, fold, usize::MAX));
+                    if let Some(literal) = glob.name().and_then(Glob::required_literal) {
+                        literals.push((literal.to_vec(), fold, usize::MAX));
                     }
-                    query.paths.push(PathTest::Glob(regex, glob));
+                    query.paths.push(PathTest::Glob(glob, text));
                 }
                 Atom::Path(test) => query.paths.push(test),
                 Atom::Meta(test) => query.meta.push(test),
@@ -362,9 +366,8 @@ pub const GREP_PREFIX: &str = "grep:";
 enum Atom {
     /// A name test, and the literal every matching name contains.
     Name(NameTest, Option<Vec<u8>>),
-    /// A glob with a `/`: its regex, and the glob for its last component's
-    /// literal.
-    PathGlob(Regex, Vec<u8>),
+    /// A glob with a `/`, and its text.
+    PathGlob(PathGlob, Vec<u8>),
     Path(PathTest),
     Meta(MetaTest),
     /// `text:ARG`, a content atom.
@@ -497,12 +500,14 @@ fn word(atom: &[u8], fold: bool, arg: &[u8]) -> Result<Atom, ParseError> {
     let is_glob = atom.iter().any(|b| matches!(b, b'*' | b'?' | b'['));
     let has_slash = atom.contains(&b'/');
     if is_glob {
-        let regex =
-            Regex::new(&glob_regex(atom), fold).map_err(|e| ParseError::Regex(text(), e))?;
+        let error = |e| ParseError::Glob(text(), e);
         return Ok(if has_slash {
-            Atom::PathGlob(regex, atom.to_vec())
+            Atom::PathGlob(PathGlob::new(atom, fold).map_err(error)?, atom.to_vec())
         } else {
-            Atom::Name(NameTest::Glob(regex, atom.to_vec()), glob_literal(atom))
+            let glob = Glob::new(atom, Dialect::Search { fold }).map_err(error)?;
+            // Under folding the scanner folds the literal too.
+            let literal = glob.required_literal().map(<[u8]>::to_vec);
+            Atom::Name(NameTest::Glob(glob, atom.to_vec()), literal)
         });
     }
     if has_slash {
@@ -601,9 +606,8 @@ impl NameTest {
                     end == suffix.as_slice()
                 }
             }
-            NameTest::Glob(regex, _) | NameTest::Regex(regex, _) => {
-                ferret_verify::Matcher::is_match(regex, name)
-            }
+            NameTest::Glob(glob, _) => glob.matches(name),
+            NameTest::Regex(regex, _) => ferret_verify::Matcher::is_match(regex, name),
         }
     }
 
@@ -630,7 +634,7 @@ impl PathTest {
     pub(crate) fn matches(&self, path: &[u8]) -> bool {
         match self {
             PathTest::Substring(finder) => finder.is_match(path),
-            PathTest::Glob(regex, _) => ferret_verify::Matcher::is_match(regex, path),
+            PathTest::Glob(glob, _) => glob.matches(path),
         }
     }
 
