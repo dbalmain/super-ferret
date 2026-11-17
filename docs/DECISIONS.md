@@ -8769,6 +8769,49 @@ queries stay within each query's own spread on these distributions, whose
 large reader RSS does not materially rise, and whose 10M build peak stays
 within the current builder's measured peak. No option was implemented.
 
+> Dave (2026-11-17, on the decisions page): **B**, deleting the raw heap
+> and the resident build, but not with item 13's format: "front-code the
+> names with an offset of the postings index from the previous name. The
+> postings would need to be int-packed in a format that optimises
+> out-of-order ints." Rule: "If it checks out and improves on the current
+> model without major downsides, go ahead and build. Otherwise, let's
+> discuss."
+
+### D149 measurement (2026-11-18, `name-index-bench` branch `d149`)
+
+Three rounds in the private bench repo, six corpora (home 460K, nix 4.2M,
+nix x3 12.6M, repeated, unique and hash at 10.2M rows), against the raw
+heap, today's daemon (the resident dictionary; the heap is released at
+open) and item 13's format. Reports: `results/d149/report.md`,
+`report-b.md`, `report-c.md`.
+
+The chosen layout, `fc4-512`: sorted distinct names front-coded against
+their block's first name, blocks aligned to 512-byte units, each row key
+the byte position of its name's record, so `name(row)` is one key read
+and two parallel reads with no walk. Postings in name order, gaps coded
+within each name, packed with `pfor128`. At 10M rows (unique / hash /
+nix x3), daemon bar unless noted:
+
+| | `fc4-512` | today |
+| --- | --- | --- |
+| on-disk name bytes | 135 / 244 / 70 MB | 250 / 238 / 244 MB |
+| build at open | none | 7.1 / 4.8 / 1.0 s (one thread) |
+| whole-tree walk | 267 / 781 / 449 ms | 344-590 / 885 / 430 ms |
+| `name(row)` | 101 / 100 / 64 ns | 111 / 108 / 50 ns |
+| suffix glob | 112 / 84 / 6.9 ms | 137 / 125 / 6.6 ms |
+| infix glob | 67 / 90 / 12.5 ms | 121 / 179 / 16.5 ms |
+| `-iname` | 0.05 / 0.003 / 6.3 ms | 28 / 63 / 5.9 ms |
+
+Costs: one-shot whole-tree walks 1.2-1.6x the heap on real trees and
+5.7x on `hash` (names unrelated to tree order; 781 against 138 ms);
+`name(row)` 1.96x the daemon on `repeated` (43 against 22 ns); many-hit
+literals tens of µs slower. One-shot literal falls from 17 ms to 0.2 ms.
+The orchestrator re-ran `home` and reproduced the walk and `name(row)`
+figures within 15%.
+
+**Acted on (2026-11-18): passes Dave's rule; building `fc4-512`** as
+IMPROVEMENTS item 13's larger change, on branch `d149`.
+
 ## D150 — Whether the phrase pair file is on by default
 
 Item 11's M2 stores one Bloom filter of adjacent-unit pairs per document
