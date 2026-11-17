@@ -455,26 +455,15 @@ impl<'a> Names<'a> {
             stop
         };
         match only {
-            None => {
-                for block in 0..self.blocks() {
-                    if visit(block, None) {
-                        return;
-                    }
-                }
-            }
+            None => (0..self.blocks()).any(|block| visit(block, None)),
             Some(keys) => {
                 debug_assert!(keys.is_sorted());
-                let mut rest = keys;
-                while let Some(first) = rest.first() {
-                    let block = first.block();
-                    let (mine, after) = rest.split_at(rest.partition_point(|k| k.block() == block));
-                    rest = after;
-                    if block < self.blocks() && visit(block, Some(mine)) {
-                        return;
-                    }
-                }
+                keys.chunk_by(|a, b| a.block() == b.block()).any(|keys| {
+                    let block = keys[0].block();
+                    block < self.blocks() && visit(block, Some(keys))
+                })
             }
-        }
+        };
     }
 
     /// Appends, ascending, the rows of each of `keys`, which must ascend.
