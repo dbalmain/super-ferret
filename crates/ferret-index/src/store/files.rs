@@ -102,20 +102,15 @@ pub(super) fn open_pairs(
         segments.iter().map(one).collect()
     } else {
         let chunk = segments.len().div_ceil(threads);
+        let chunks = segments.len().div_ceil(chunk);
         std::thread::scope(|scope| {
-            let mut handles = Vec::new();
-            let mut rest: &[SegmentEntry] = &[];
-            for (i, entries) in segments.chunks(chunk).enumerate() {
-                let work = move || entries.iter().map(one).collect::<Vec<_>>();
-                match spawn_open(scope, i, work) {
-                    Ok(handle) => handles.push(handle),
-                    Err(_) => {
-                        rest = &segments[i * chunk..];
-                        break;
-                    }
-                }
-            }
-            handles
+            let started = ferret_threads::spawn_up_to(scope, "ferret-open", 0..chunks, |i| {
+                let entries = &segments[i * chunk..segments.len().min((i + 1) * chunk)];
+                move || entries.iter().map(one).collect::<Vec<_>>()
+            });
+            let rest = &segments[started.handles.len() * chunk..];
+            started
+                .handles
                 .into_iter()
                 .flat_map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
                 .chain(rest.iter().map(one))
@@ -135,30 +130,6 @@ pub(super) fn open_pairs(
     Ok((segments, trigrams, filters, bad))
 }
 
-/// Starts segment-open thread `i` on the scope; `Err` when the OS refuses.
-fn spawn_open<'scope, T: Send + 'scope>(
-    scope: &'scope std::thread::Scope<'scope, '_>,
-    i: usize,
-    work: impl FnOnce() -> T + Send + 'scope,
-) -> io::Result<std::thread::ScopedJoinHandle<'scope, T>> {
-    #[cfg(test)]
-    {
-        if FAIL_OPEN_SPAWN_AT.get() == Some(i) {
-            return Err(io::Error::other("injected spawn failure"));
-        }
-        OPEN_SPAWNS.set(OPEN_SPAWNS.get() + 1);
-    }
-    #[cfg(not(test))]
-    let _ = i;
-    std::thread::Builder::new()
-        .name("ferret-open".into())
-        .spawn_scoped(scope, work)
-}
-
-/// One thread per available core, for opens without a configured count.
-pub(super) fn available_threads() -> usize {
-    std::thread::available_parallelism().map_or(1, |n| n.get())
-}
 
 /// Unlinks merged-away segments. Open views keep their descriptors (D32);
 /// a crash before this leaves orphans the next open removes.
@@ -194,14 +165,6 @@ pub(super) fn remove_unnamed(dir: &Path, manifest: &Manifest) -> io::Result<()> 
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-thread_local! {
-    /// The segment-open thread whose spawn fails.
-    pub(super) static FAIL_OPEN_SPAWN_AT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-    /// Segment-open threads started on this thread.
-    pub(super) static OPEN_SPAWNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Missing, obsolete and failing filters are absent, as is the filter of a

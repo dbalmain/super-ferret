@@ -354,7 +354,8 @@ fn inverter_drains_in_byte_order_past_the_prefix() {
 }
 
 /// A drain large enough to sort in parts, with partitions of every size
-/// from empty to most of the terms, comes out in byte order.
+/// from empty to most of the terms, comes out in byte order, also when the
+/// system refuses the sorting threads (D152).
 #[test]
 fn inverter_drains_a_large_skewed_drain_in_byte_order() {
     let mut seed = 0x9e37_79b9_7f4a_7c15u64;
@@ -379,15 +380,26 @@ fn inverter_drains_a_large_skewed_drain_in_byte_order() {
             .collect();
         terms.insert(term);
     }
-    let mut inverter = Inverter::new(usize::MAX);
-    for term in &terms {
-        inverter.add(1, term).unwrap();
+    for refused in [0..0, 0..usize::MAX] {
+        let hooks = ferret_threads::Hooks {
+            refuse: refused.clone(),
+            cores: Some(8),
+            ..Default::default()
+        };
+        let _hooks = std::sync::Arc::new(hooks).set();
+        let mut inverter = Inverter::new(usize::MAX);
+        for term in &terms {
+            inverter.add(1, term).unwrap();
+        }
+        let mut drained = Vec::new();
+        let ((), shortfall) = ferret_threads::noting(|| {
+            inverter
+                .drain_into_with(1, 1, |term, _, _| drained.push(term.to_vec()))
+                .unwrap();
+        });
+        assert!(drained.iter().eq(terms.iter()), "{refused:?}");
+        assert_eq!(shortfall.is_some(), !refused.is_empty(), "{refused:?}");
     }
-    let mut drained = Vec::new();
-    inverter
-        .drain_into_with(1, 1, |term, _, _| drained.push(term.to_vec()))
-        .unwrap();
-    assert!(drained.iter().eq(terms.iter()));
 }
 
 #[test]

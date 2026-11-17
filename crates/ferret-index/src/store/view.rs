@@ -193,7 +193,7 @@ impl View {
     /// Segments open on up to one thread per available core; a host with a
     /// configured thread count uses [`View::open_with_threads`].
     pub fn open(dir: &Path, catalog: &CatalogView) -> Result<Option<Self>, Error> {
-        Self::open_with_threads(dir, catalog, available_threads())
+        Self::open_with_threads(dir, catalog, ferret_threads::cores())
     }
 
     /// [`View::open`] with segments opened on at most `threads` threads,

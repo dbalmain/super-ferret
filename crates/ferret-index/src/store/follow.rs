@@ -2,7 +2,8 @@
 //! and writing each segment as the buffers fill, and publishing the pass.
 
 use std::io::{BufWriter, Write};
-use std::thread::ScopedJoinHandle;
+
+use ferret_threads::Forked;
 
 use super::paced::Paced;
 use super::*;
@@ -30,7 +31,7 @@ impl IndexWriter {
         let result = std::thread::scope(|scope| -> Result<(), Error> {
             // A full buffer's files, being written on their own thread, and
             // the frontier to publish with them.
-            let mut writing: Option<(ScopedJoinHandle<'_, Result<WrittenPair, Error>>, u32)> = None;
+            let mut writing: Option<(Forked<'_, Result<WrittenPair, Error>>, u32)> = None;
             let trigrams = &mut trigrams;
             let order = live.range(pass.manifest.frontier, live.bound());
             let filters = self.pair_filters;
@@ -55,7 +56,7 @@ impl IndexWriter {
                                 let (dir, pace) = (&dir, budget.pace);
                                 #[cfg(test)]
                                 let inherit = seams();
-                                let handle = scope.spawn(move || {
+                                let handle = ferret_threads::fork(scope, "ferret-index", move || {
                                     #[cfg(test)]
                                     inherit();
                                     drained.write(dir, pace)
@@ -128,11 +129,9 @@ impl IndexWriter {
         &mut self,
         pass: &mut Pass,
         live: &DocSet,
-        (writing, frontier): (ScopedJoinHandle<'_, Result<WrittenPair, Error>>, u32),
+        (writing, frontier): (Forked<'_, Result<WrittenPair, Error>>, u32),
     ) -> Result<(), Error> {
-        let (entry, segment, trigram, pair) = writing
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+        let (entry, segment, trigram, pair) = writing.join()?;
         pass.manifest.segments.push(entry);
         pass.manifest.frontier = frontier;
         pass.manifest.high_water = pass.manifest.high_water.max(live.bound());
@@ -372,12 +371,11 @@ pub(super) fn drain_buffers(
     // The two drains share nothing: terms sort on a second thread while the
     // trigram pairs radix-sort here.
     let (terms, trigrams) = std::thread::scope(|scope| {
-        let terms = scope.spawn(|| inverter.drain_into(first, last));
+        let terms = ferret_threads::fork(scope, "ferret-index", || {
+            inverter.drain_into(first, last)
+        });
         let trigrams = trigrams.drain_into(first, last);
-        let terms = terms
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        (terms, trigrams)
+        (terms.join(), trigrams)
     });
     Ok((terms?, trigrams?))
 }
