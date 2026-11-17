@@ -48,11 +48,11 @@ impl Names<'_> {
         ok(last as usize == self.payload.len())
     }
 
-    /// Everything [`Names::check_frame`] leaves: each record inside its
+    /// Everything the open's frame check leaves: each record inside its
     /// block, names strictly ascending, NUL-free and non-empty, the counts
     /// summing to the rows, each key a record start, and each row posted
     /// once, under the name its key points at. Reads all of the records, on
-    /// up to [`THREADS`] threads, then all of the postings. A posting block
+    /// up to `THREADS` threads, then all of the postings. A posting block
     /// that passes the frame check but is malformed may panic in intpack's
     /// decoder (module doc).
     pub fn verify(&self) -> Result<(), DecodeError> {
