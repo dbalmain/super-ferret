@@ -626,6 +626,14 @@ on `intpack::bits`; it is now `column::Array`, which also lifts its
 57-bit limit. `PackedStrings` stays: it is a byte-string table, not
 integer packing, and its offsets are an intpack `Array`.
 
+D149 moved `Keys` and `PackedStrings` to `packed_lists.rs` and added the
+name table's `names::Packed`, a header in front of a fixed-width column
+written and read through `intpack::bits`. On landing after D149, `Keys` is
+again `column::Array`, and `Packed` writes with `column::Writer` and reads
+with `column::Column`; its width/length header and the 57-bit open check
+are the catalog's format and stay. The name table's bytes are unchanged:
+the checkpoint golden digest passes unedited.
+
 ## Architecture review (2026-11-14)
 
 A second pass at `a7d699e2`, from the top down, against the tests in

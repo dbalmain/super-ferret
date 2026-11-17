@@ -1,48 +1,16 @@
 //! Packed byte strings and counted packed lists: the codec of the query's
 //! name term table, which catalog owns so that only it depends on intpack.
 
+use intpack::column::Array;
 use intpack::pfor128;
 
 use crate::NameKey;
-use crate::names::Packed;
-
-/// An owned fixed-width array, in the name table's packed-part layout.
-struct Keys {
-    width: u32,
-    len: usize,
-    bytes: Vec<u8>,
-}
-
-impl Keys {
-    fn new(values: impl ExactSizeIterator<Item = u64> + Clone) -> Self {
-        let mut bytes = Vec::new();
-        Packed::write(values, &mut bytes);
-        let Ok(Packed { width, len, .. }) = Packed::open(&bytes) else {
-            panic!("packed offset exceeds addressable codec width")
-        };
-        Self { width, len, bytes }
-    }
-
-    fn get(&self, index: usize) -> usize {
-        assert!(index < self.len, "resident packed key out of range");
-        let packed = Packed {
-            width: self.width,
-            len: self.len,
-            data: &self.bytes[16..],
-        };
-        packed.get(index) as usize
-    }
-
-    fn bytes(&self) -> usize {
-        self.bytes.capacity()
-    }
-}
 
 /// Sorted byte strings stored in one byte table with packed offsets.
 /// Strings are byte values: empty and non-UTF-8 entries are valid.
 pub struct PackedStrings {
     table: Vec<u8>,
-    offsets: Keys,
+    offsets: Array,
 }
 
 impl PackedStrings {
@@ -59,18 +27,18 @@ impl PackedStrings {
         offsets.push(table.len() as u64);
         Self {
             table,
-            offsets: Keys::new(offsets.into_iter()),
+            offsets: Array::new(offsets),
         }
     }
 
     pub fn len(&self) -> usize {
-        self.offsets.len - 1
+        self.offsets.len() - 1
     }
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
     pub fn get(&self, index: usize) -> &[u8] {
-        &self.table[self.offsets.get(index)..self.offsets.get(index + 1)]
+        &self.table[self.offsets.get(index) as usize..self.offsets.get(index + 1) as usize]
     }
     pub fn binary_search(&self, needle: &[u8]) -> Result<usize, usize> {
         let mut low = 0;
@@ -86,15 +54,15 @@ impl PackedStrings {
         Err(low)
     }
     pub fn bytes(&self) -> usize {
-        self.table.capacity() + self.offsets.bytes()
+        self.table.capacity() + self.offsets.heap_bytes()
     }
 }
 
 /// Counted packed lists of name keys. Query's term dictionary keeps them
 /// opaque; no codec bytes cross this API.
 pub struct PackedNameLists {
-    counts: Keys,
-    offsets: Keys,
+    counts: Array,
+    offsets: Array,
     bytes: Vec<u8>,
 }
 impl PackedNameLists {
@@ -112,8 +80,8 @@ impl PackedNameLists {
         }
         offsets.push(bytes.len() as u64);
         Self {
-            counts: Keys::new(counts.into_iter()),
-            offsets: Keys::new(offsets.into_iter()),
+            counts: Array::new(counts),
+            offsets: Array::new(offsets),
             bytes,
         }
     }
@@ -124,8 +92,8 @@ impl PackedNameLists {
 
     pub fn get(&self, list: u32, out: &mut Vec<NameKey>) {
         let (start, end) = (
-            self.offsets.get(list as usize),
-            self.offsets.get(list as usize + 1),
+            self.offsets.get(list as usize) as usize,
+            self.offsets.get(list as usize + 1) as usize,
         );
         let mut raw = Vec::new();
         pfor128::decode_sorted(self.count(list) as usize, &self.bytes[start..end], &mut raw);
@@ -133,7 +101,7 @@ impl PackedNameLists {
     }
 
     pub fn bytes(&self) -> usize {
-        self.counts.bytes() + self.offsets.bytes() + self.bytes.capacity()
+        self.counts.heap_bytes() + self.offsets.heap_bytes() + self.bytes.capacity()
     }
 }
 

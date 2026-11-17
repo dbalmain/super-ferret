@@ -49,7 +49,8 @@
 
 use std::ops::ControlFlow;
 
-use intpack::{bits, pfor128};
+use intpack::column::{self, Column};
+use intpack::pfor128;
 
 use crate::NameId;
 use crate::format::{DecodeError, u32_at, u64_at};
@@ -108,7 +109,8 @@ impl NameKey {
     }
 }
 
-/// An intpack array: `u64` width, `u64` length, the values, 8 zero bytes.
+/// An intpack [`column`](mod@column) behind a header: `u64` width, `u64`
+/// length, then the values and the column's 8 zero bytes of padding.
 #[derive(Clone, Copy)]
 pub(crate) struct Packed<'a> {
     pub(crate) width: u32,
@@ -118,14 +120,15 @@ pub(crate) struct Packed<'a> {
 
 impl<'a> Packed<'a> {
     pub(crate) fn write(values: impl ExactSizeIterator<Item = u64> + Clone, out: &mut Vec<u8>) {
-        let width = u64::BITS - values.clone().max().unwrap_or(0).leading_zeros();
+        let width = column::width(values.clone().max().unwrap_or(0));
         out.extend_from_slice(&u64::from(width).to_le_bytes());
         out.extend_from_slice(&(values.len() as u64).to_le_bytes());
-        let mut writer = bits::Writer::new(out);
-        for value in values {
-            writer.put(value, width);
-        }
-        out.extend_from_slice(&[0; 8]);
+        let mut writer = column::Writer::new(width);
+        let written = values
+            .into_iter()
+            .try_for_each(|value| writer.push(out, value))
+            .and_then(|()| writer.finish(out));
+        written.unwrap_or_else(|_| unreachable!("a Vec write cannot fail"));
     }
 
     pub(crate) fn open(bytes: &'a [u8]) -> Result<Self, DecodeError> {
@@ -149,7 +152,7 @@ impl<'a> Packed<'a> {
     #[inline]
     pub(crate) fn get(&self, i: usize) -> u64 {
         debug_assert!(i < self.len);
-        bits::Reader::new(self.data).get(i * self.width as usize, self.width)
+        Column::new(self.data, self.width).get(i)
     }
 }
 
