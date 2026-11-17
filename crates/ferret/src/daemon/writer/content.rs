@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use ferret_catalog::bulk::Control;
+use ferret_catalog::bulk::{Control, Limiter};
 
 use super::{Host, Operation};
 use crate::engine::{Engine, Pass};
@@ -89,12 +89,7 @@ fn follow(
         return Ok(Some(Duration::from_secs(1)));
     }
     let limiter = scheduler.limiter();
-    let pace = |bytes: usize| {
-        for chunk in (0..bytes).step_by(64 << 10) {
-            limiter.transfer((bytes - chunk).min(64 << 10), || Ok(()))?;
-        }
-        Ok(())
-    };
+    let pace = |bytes: usize| paced(&limiter, bytes, &|| false);
     let budget = ferret_index::Budget {
         bytes: 256 << 10,
         buffer: 1 << 20,
@@ -114,6 +109,18 @@ fn follow(
         return Ok(Some(Duration::ZERO));
     }
     Ok(None)
+}
+
+/// Charges `bytes` of index-file transfer to the shared background pacer in
+/// 64 KiB steps. A step `interrupted` stops fails with `Cancelled`.
+fn paced(limiter: &Limiter, bytes: usize, interrupted: &dyn Fn() -> bool) -> io::Result<()> {
+    for chunk in (0..bytes).step_by(64 << 10) {
+        if interrupted() {
+            return Err(io::Error::other(ferret_index::Error::Cancelled));
+        }
+        limiter.transfer((bytes - chunk).min(64 << 10), || Ok(()))?;
+    }
+    Ok(())
 }
 
 /// Starts a background merge when the scheduler admits one, returning how long
@@ -189,15 +196,7 @@ fn merge(
         should_interrupt()
     };
     let limiter = scheduler.limiter();
-    let pace = |bytes: usize| {
-        for chunk in (0..bytes).step_by(64 << 10) {
-            if should_interrupt() {
-                return Err(io::Error::other(ferret_index::Error::Cancelled));
-            }
-            limiter.transfer((bytes - chunk).min(64 << 10), || Ok(()))?;
-        }
-        Ok(())
-    };
+    let pace = |bytes: usize| paced(&limiter, bytes, &should_interrupt);
     let budget = ferret_index::Budget {
         bytes: u64::MAX,
         buffer: 1 << 20,
@@ -255,12 +254,7 @@ pub(super) fn retry_backstop(
 ) -> Result<(), crate::engine::Error> {
     let limiter = scheduler.limiter();
     let stopped = || urgent(host, scheduler);
-    let pace = |bytes: usize| {
-        for chunk in (0..bytes).step_by(64 << 10) {
-            limiter.transfer((bytes - chunk).min(64 << 10), || Ok(()))?;
-        }
-        Ok(())
-    };
+    let pace = |bytes: usize| paced(&limiter, bytes, &|| false);
     let budget = ferret_index::Budget {
         pace: &pace,
         stopped: &stopped,
