@@ -182,23 +182,16 @@ fn holding<'a, E>(
     });
     let moved = Condvar::new();
     let (sender, receiver) = mpsc::channel();
-    let count = readers.len();
     let consumed = std::thread::scope(|scope| {
         // Releases waiting readers however the writer leaves, a panic
         // included, so the scope can join them.
         let _stop = stop_on_drop(&claims, &moved);
-        let mut readers = readers.iter_mut();
-        let started = ferret_threads::spawn_up_to(scope, "ferret-extract", 0..count, |_| {
-            // One reader for each of `count` threads.
-            let read = readers.next();
+        let workers = readers.iter_mut().map(|read| {
             let sender = sender.clone();
             let (claims, moved) = (&claims, &moved);
-            move || {
-                if let Some(read) = read {
-                    read_claims(read, filters, claims, moved, &sender);
-                }
-            }
+            move || read_claims(read, filters, claims, moved, &sender)
         });
+        let started = ferret_threads::spawn_up_to(scope, "ferret-extract", workers);
         drop(sender);
         // With no reader thread, nothing was claimed: this thread reads.
         (!started.handles.is_empty())

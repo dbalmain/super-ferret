@@ -221,10 +221,11 @@ impl<S: Split, T: Send> Pool<'_, '_, S, T> {
             let _panic = pool.stop_on_panic();
             // A refused spawn leaves the walk to fewer workers: the caller is
             // one, and any worker takes any queued task.
-            let started = spawn_up_to(scope, "ferret-walk", 1..self.schedule.workers, |i| {
+            let workers = (1..self.schedule.workers).map(|i| {
                 let mut visitor = visitor(i);
                 move || pool.worker(&mut visitor)
             });
+            let started = spawn_up_to(scope, "ferret-walk", workers);
             if let (Some(refused), Some(on_refused)) = (started.refused, self.schedule.on_refused) {
                 on_refused(Shortfall {
                     running: refused.running + 1,

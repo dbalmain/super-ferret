@@ -525,9 +525,15 @@ fn spawn_failure_still_emits_every_group() {
         return;
     }
     let threads = 4;
-    // (thread whose spawn fails, whether the caller works alone)
-    for (fail, alone) in [(0, true), (1, false), (3, false), (threads, true)] {
-        let _hooks = ferret_threads::Hooks::refusing(fail..fail + 1).set();
+    // (thread refused, starts of that name before it, whether the caller
+    // works alone)
+    for (name, fail, alone) in [
+        ("ferret-verify", 0, true),
+        ("ferret-verify", 1, false),
+        ("ferret-verify", 3, false),
+        ("ferret-producer", 0, true),
+    ] {
+        let _hooks = std::sync::Arc::new(ferret_threads::Hooks::refusing(name, fail)).set();
         let caller = std::thread::current().id();
         let mut tasks = (0..32).map(|task| (1, task));
         let mut emitted = Vec::new();
@@ -551,12 +557,20 @@ fn spawn_failure_still_emits_every_group() {
         );
         let on_caller = on_caller.into_inner();
         if alone {
-            assert_eq!(emitted, (0..32).collect::<Vec<_>>(), "fail at {fail}");
-            assert_eq!(on_caller, 32, "fail at {fail}");
+            assert_eq!(
+                emitted,
+                (0..32).collect::<Vec<_>>(),
+                "{name} refused after {fail}"
+            );
+            assert_eq!(on_caller, 32, "{name} refused after {fail}");
         } else {
             emitted.sort_unstable();
-            assert_eq!(emitted, (0..32).collect::<Vec<_>>(), "fail at {fail}");
-            assert_eq!(on_caller, 0, "fail at {fail}");
+            assert_eq!(
+                emitted,
+                (0..32).collect::<Vec<_>>(),
+                "{name} refused after {fail}"
+            );
+            assert_eq!(on_caller, 0, "{name} refused after {fail}");
         }
     }
 }
@@ -566,7 +580,7 @@ fn spawn_failure_still_emits_every_group() {
 #[test]
 fn a_refused_walk_spawn_is_reported() {
     let threads = 2;
-    let _hooks = ferret_threads::Hooks::refusing(threads..threads + 1).set();
+    let _hooks = std::sync::Arc::new(ferret_threads::Hooks::refusing("ferret-walk", 0)).set();
     let ran = AtomicBool::new(false);
     let result = lane_groups(
         threads,
@@ -576,7 +590,7 @@ fn a_refused_walk_spawn_is_reported() {
     );
     assert!(!ran.load(Ordering::Relaxed));
     let error = result.expect_err("the search never ran, silently");
-    assert_eq!(error.to_string(), "injected spawn failure");
+    assert_eq!(error.raw_os_error(), Some(11), "{error}");
 }
 
 // A reservation taken by a task that panics is released as it unwinds,
@@ -857,9 +871,15 @@ fn active_handoffs_publish_synchronously_on_serial_and_spawn_fallback_paths() {
     {
         return;
     }
-    for (threads, fail_spawn_at) in [(1, None), (2, Some(0)), (2, Some(2))] {
-        let _hooks =
-            ferret_threads::Hooks::refusing(fail_spawn_at.map_or(0..0, |i| i..i + 1)).set();
+    for (threads, refused) in [
+        (1, None),
+        (2, Some("ferret-verify")),
+        (2, Some("ferret-producer")),
+    ] {
+        let hooks = refused.map_or_else(ferret_threads::Hooks::default, |name| {
+            ferret_threads::Hooks::refusing(name, 0)
+        });
+        let _hooks = std::sync::Arc::new(hooks).set();
         let mut tasks = (0..4).map(|task| (1, task));
         let mut emitted = Vec::new();
         completion_groups_with_handoff(
@@ -889,9 +909,15 @@ fn refused_synchronous_handoffs_stop_without_writing_the_hosts_flag() {
     if completion_child("refused_synchronous_handoffs_stop_without_writing_the_hosts_flag") {
         return;
     }
-    for (threads, fail_spawn_at) in [(1, None), (2, Some(0)), (2, Some(2))] {
-        let _hooks =
-            ferret_threads::Hooks::refusing(fail_spawn_at.map_or(0..0, |i| i..i + 1)).set();
+    for (threads, refused) in [
+        (1, None),
+        (2, Some("ferret-verify")),
+        (2, Some("ferret-producer")),
+    ] {
+        let hooks = refused.map_or_else(ferret_threads::Hooks::default, |name| {
+            ferret_threads::Hooks::refusing(name, 0)
+        });
+        let _hooks = std::sync::Arc::new(hooks).set();
         let flag = AtomicBool::new(false);
         let mut tasks = (0..4).map(|task| (1, task));
         let mut emitted = Vec::new();

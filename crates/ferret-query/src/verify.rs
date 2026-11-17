@@ -181,11 +181,10 @@ impl Query {
                     // A thread that cannot be created leaves the run with
                     // the workers that were; the output does not depend on
                     // how many there are.
-                    let started = spawn_up_to(scope, "ferret-verify", 0..threads, |_| {
-                        || pool.work(&scan, fork, &stopped)
-                    })
-                    .handles
-                    .len();
+                    let work = || pool.work(&scan, fork, &stopped);
+                    let started = spawn_up_to(scope, "ferret-verify", (0..threads).map(|_| work))
+                        .handles
+                        .len();
                     let mut read = fork();
                     if started == 0 {
                         return scan.alone(&mut *read, emit);

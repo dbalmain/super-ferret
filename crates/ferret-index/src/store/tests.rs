@@ -1399,9 +1399,12 @@ fn segment_open_follows_the_thread_count_and_survives_a_refused_spawn() {
     };
     // Refusing the threads from `fail_at` on.
     let refusing = |fail_at: Option<usize>| {
-        ferret_threads::Hooks::refusing(fail_at.map_or(0..0, |i| i..usize::MAX))
+        let hooks = fail_at.map_or_else(ferret_threads::Hooks::default, |k| {
+            ferret_threads::Hooks::refusing("ferret-open", k)
+        });
+        Arc::new(hooks)
     };
-    let started = |hooks: &ferret_threads::Hooks| hooks.asked.load(Ordering::Relaxed);
+    let started = |hooks: &ferret_threads::Hooks| hooks.asked();
     for (threads, spawned) in [(0, 0), (1, 0), (2, 2), (3, 2), (4, 4), (64, 4)] {
         let hooks = refusing(None);
         let _hooks = hooks.set();
@@ -1906,15 +1909,20 @@ fn a_pass_with_refused_threads_writes_the_same_files() {
         ..Budget::unbounded()
     };
     let expected = follow_with_readers("refused-none", 4, &catalog, &corpus, &many);
-    // The readers ask for threads 0 to 3; every other fork asks for 0.
-    for (refused, running) in [(0, 0), (2, 2)] {
-        let _hooks = ferret_threads::Hooks::refusing(refused..usize::MAX).set();
-        let name = format!("refused-from-{refused}");
+    // (thread refused, starts of that name before it, the first shortfall)
+    for (thread, refused, noted) in [
+        ("ferret-extract", 0, (0, 4)),
+        ("ferret-extract", 2, (2, 4)),
+        ("ferret-index", 0, (0, 1)),
+    ] {
+        let hooks = ferret_threads::Hooks::refusing(thread, refused);
+        let _hooks = Arc::new(hooks).set();
+        let name = format!("refused-{thread}-{refused}");
         let (followed, shortfall) =
             ferret_threads::noting(|| follow_with_readers(&name, 4, &catalog, &corpus, &many));
-        assert_eq!(followed, expected, "refused from {refused}");
+        assert_eq!(followed, expected, "{name}");
         let shortfall = shortfall.expect("a refused thread is noted");
-        assert_eq!((shortfall.running, shortfall.asked), (running, 4));
+        assert_eq!((shortfall.running, shortfall.asked), noted, "{name}");
     }
 }
 
@@ -1925,14 +1933,15 @@ fn a_merge_wave_with_refused_threads_runs_on_the_caller() {
     let corpus = Corpus::new(137, 400);
     let catalog = Catalog::new(400, &[]);
     let mut merged = Vec::new();
-    for refuse in [0..0, 0..usize::MAX] {
-        let hooks = Arc::new(ferret_threads::Hooks {
-            refuse: refuse.clone(),
-            cores: Some(8),
-            ..Default::default()
-        });
+    for refused in [false, true] {
+        let hooks = if refused {
+            ferret_threads::Hooks::refusing("ferret-index", 0)
+        } else {
+            ferret_threads::Hooks::default()
+        };
+        let hooks = Arc::new(hooks.with_cores(8));
         let _hooks = hooks.set();
-        let dir = Dir::new(&format!("refused-wave-{}", refuse.is_empty()));
+        let dir = Dir::new(&format!("refused-wave-{refused}"));
         let mut writer = closing_segments(&dir, &corpus);
         let plans = writer
             .prepare_merges(&catalog.view(), &Budget::unbounded())
@@ -1942,7 +1951,7 @@ fn a_merge_wave_with_refused_threads_runs_on_the_caller() {
             writer.merge_selected_batch(&catalog.view(), &Budget::unbounded(), plans)
         });
         assert_eq!(result.unwrap(), 4);
-        assert_eq!(shortfall.is_some(), !refuse.is_empty(), "{refuse:?}");
+        assert_eq!(shortfall.is_some(), refused, "{refused}");
         assert_eq!(raw(&writer.view()), catalog.truth(&corpus));
         assert_eq!(dir.files(), named(&writer.view()));
         merged.push(writer.view().manifest().segments.clone());

@@ -465,46 +465,50 @@ pub fn completion_groups_with_handoff<Task: Send, State, Group: Send>(
         let stopped = move || gate.halted() || requested();
         let weight = &weight;
         let held = &held;
-        let started = spawn_up_to(scope, "ferret-verify", 0..threads, |i| {
-            let sender = sender.clone();
-            move || {
-                // A panicking worker may still own a byte reservation: stop
-                // and wake its peers before the scope joins, rather than
-                // waiting on those leaked bytes.
-                let _panic = on_panic(|| gate.halt());
-                let _close = on_drop(|| feed.close());
-                let mut state = make();
-                let lane = Lane {
-                    slot: &held[i],
-                    sender,
-                    gate,
-                };
-                while !stopped() {
-                    let Some((size, task)) = feed.take(i) else {
-                        break;
+        let started = spawn_up_to(
+            scope,
+            "ferret-verify",
+            (0..threads).map(|i| {
+                let sender = sender.clone();
+                move || {
+                    // A panicking worker may still own a byte reservation: stop
+                    // and wake its peers before the scope joins, rather than
+                    // waiting on those leaked bytes.
+                    let _panic = on_panic(|| gate.halt());
+                    let _close = on_drop(|| feed.close());
+                    let mut state = make();
+                    let lane = Lane {
+                        slot: &held[i],
+                        sender,
+                        gate,
                     };
-                    let Some(reservation) = lane.reserve(size, &stopped) else {
-                        break;
-                    };
-                    let handoff = |group| lane.handoff(group, &stopped);
-                    let group = work(&mut state, task, &stopped, &handoff, true);
-                    drop(reservation);
-                    if stopped() {
-                        break;
+                    while !stopped() {
+                        let Some((size, task)) = feed.take(i) else {
+                            break;
+                        };
+                        let Some(reservation) = lane.reserve(size, &stopped) else {
+                            break;
+                        };
+                        let handoff = |group| lane.handoff(group, &stopped);
+                        let group = work(&mut state, task, &stopped, &handoff, true);
+                        drop(reservation);
+                        if stopped() {
+                            break;
+                        }
+                        let bytes = weight(&group);
+                        if lane.hand(group, bytes).is_break() {
+                            break;
+                        }
                     }
-                    let bytes = weight(&group);
-                    if lane.hand(group, bytes).is_break() {
-                        break;
-                    }
+                    lane.flush(stopped());
                 }
-                lane.flush(stopped());
-            }
-        });
+            }),
+        );
         let (started, mut refused) = (started.handles.len(), started.refused.map(|s| s.cause));
         drop(sender);
         let source = &source;
         let fed = started > 0
-            && spawn(scope, "ferret-producer", threads, move || {
+            && spawn(scope, "ferret-producer", move || {
                 let _panic = on_panic(|| gate.halt());
                 let _close = on_drop(|| feed.close());
                 feed.produce(&mut *lock(source), &stopped);
@@ -684,7 +688,7 @@ pub fn lane_groups<'g, Group: Send + 'g>(
             })
             .collect();
         drop(sender);
-        let started = spawn(scope, "ferret-walk", threads, move || {
+        let started = spawn(scope, "ferret-walk", move || {
             let _panic = on_panic(|| gate.halt());
             run(lanes, &stopped);
         })

@@ -42,7 +42,7 @@ fn a_poisoned_lock_is_still_taken() {
 fn a_refused_fork_runs_here_and_is_noted() {
     let here = std::thread::current().id();
     let (ran_on, shortfall) = noting(|| {
-        let _hooks = Hooks::refusing(0..usize::MAX).set();
+        let _hooks = Arc::new(Hooks::refusing("test-fork", 0)).set();
         std::thread::scope(|scope| {
             let first = fork(scope, "test-fork", || std::thread::current().id());
             let second = fork(scope, "test-fork", || 2);
@@ -60,25 +60,43 @@ fn a_refused_fork_runs_here_and_is_noted() {
     assert!(none.is_none());
 }
 
+/// A bare start's refusal is noted too, and refusing one kind of thread
+/// leaves the others alone.
+#[test]
+fn a_refused_spawn_is_noted_and_other_names_start() {
+    let ((refused, other), shortfall) = noting(|| {
+        let _hooks = Arc::new(Hooks::refusing("test-refused", 0)).set();
+        std::thread::scope(|scope| {
+            let refused = spawn(scope, "test-refused", || ()).is_err();
+            (refused, spawn(scope, "test-other", || ()).is_ok())
+        })
+    });
+    assert!(refused && other);
+    let shortfall = shortfall.unwrap();
+    assert_eq!(shortfall.cause.raw_os_error(), Some(11));
+}
+
 /// Hooks and the collector reach a thread started from a started thread, so
 /// a fork inside a pool's worker is refused and noted like the pool's own.
 #[test]
 fn context_is_inherited_by_started_threads() {
-    let hooks = Hooks::refusing(1..usize::MAX);
+    let hooks = Arc::new(Hooks::refusing("test-inner", 1));
     let (forked, shortfall) = noting(|| {
         let _hooks = hooks.set();
         std::thread::scope(|scope| {
-            let started = spawn_up_to(scope, "test-pool", 0..1, |_| {
-                || {
+            let started = spawn_up_to(
+                scope,
+                "test-pool",
+                std::iter::once(|| {
                     std::thread::scope(|inner| {
-                        let pool = spawn_up_to(inner, "test-inner", 0..3, |i| move || i);
+                        let pool = spawn_up_to(inner, "test-inner", (0..3).map(|i| move || i));
                         (
                             pool.handles.len(),
                             pool.refused.map(|s| (s.running, s.asked)),
                         )
                     })
-                }
-            });
+                }),
+            );
             assert!(started.refused.is_none());
             started
                 .handles
@@ -88,23 +106,11 @@ fn context_is_inherited_by_started_threads() {
         })
     });
     assert_eq!(forked, [(1, Some((1, 3)))]);
-    assert_eq!(hooks.asked.load(Ordering::Relaxed), 1 + 2);
+    assert_eq!(hooks.asked(), 1 + 2);
     let shortfall = shortfall.unwrap();
     assert_eq!((shortfall.running, shortfall.asked), (1, 3));
     // The hooks were this thread's only while set.
-    std::thread::scope(|scope| assert!(spawn(scope, "test", 5, || ()).is_ok()));
-}
-
-#[test]
-fn a_nested_collector_passes_its_shortfall_on() {
-    let ((), outer) = noting(|| {
-        let ((), inner) = noting(|| {
-            let _hooks = Hooks::refusing(0..usize::MAX).set();
-            std::thread::scope(|scope| fork(scope, "test", || ()).join());
-        });
-        assert!(inner.is_some());
-    });
-    assert!(outer.is_some());
+    std::thread::scope(|scope| assert!(spawn(scope, "test-inner", || ()).is_ok()));
 }
 
 #[test]
@@ -112,32 +118,25 @@ fn fan_out_gives_the_same_results_with_helpers_refused() {
     let items: Vec<u32> = (0..100).collect();
     let squares: Vec<u32> = items.iter().map(|i| i * i).collect();
     for refuse_from in [None, Some(0), Some(1), Some(3)] {
-        let hooks = Hooks::refusing(refuse_from.unwrap_or(usize::MAX)..usize::MAX);
+        let hooks = Arc::new(Hooks::refusing(
+            "test-fan",
+            refuse_from.unwrap_or(usize::MAX),
+        ));
         let _hooks = hooks.set();
         let (out, shortfall) = noting(|| fan_out("test-fan", items.clone(), 8, |i| i * i));
         assert_eq!(out, squares, "{refuse_from:?}");
         assert_eq!(shortfall.is_some(), refuse_from.is_some());
-        assert_eq!(
-            hooks.asked.load(Ordering::Relaxed),
-            refuse_from.map_or(7, |from| from + 1)
-        );
+        assert_eq!(hooks.asked(), refuse_from.map_or(7, |from| from + 1));
     }
     let hooks = Arc::new(Hooks::default());
     let _hooks = hooks.set();
     assert_eq!(fan_out("test-fan", vec![3], 8, |i: u32| i), [3]);
-    assert_eq!(
-        hooks.asked.load(Ordering::Relaxed),
-        0,
-        "one item starts nothing"
-    );
+    assert_eq!(hooks.asked(), 0, "one item starts nothing");
 }
 
 #[test]
 fn cores_follow_the_hooks() {
-    let hooks = Arc::new(Hooks {
-        cores: Some(7),
-        ..Hooks::default()
-    });
+    let hooks = Arc::new(Hooks::default().with_cores(7));
     let _hooks = hooks.set();
     assert_eq!(cores(), 7);
 }

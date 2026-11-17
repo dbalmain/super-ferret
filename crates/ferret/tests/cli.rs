@@ -216,11 +216,7 @@ fn index_find_remove_find() {
 #[test]
 #[cfg(debug_assertions)]
 fn a_refused_index_thread_degrades_and_warns_once() {
-    for (refuse, started) in [
-        ("ferret-crawl=0", "0 of "),
-        ("ferret-crawl=1", "1 of "),
-        ("ferret-index=0", "0 of 1 "),
-    ] {
+    for refuse in ["ferret-crawl=0", "ferret-crawl=1", "ferret-index=0"] {
         let env = Env::new(&format!("refused-{refuse}"));
         env.seed_ignore_file();
         let mut files: Vec<_> = (0..24)
@@ -238,15 +234,11 @@ fn a_refused_index_thread_degrades_and_warns_once() {
             .output()
             .unwrap();
         assert_eq!(code(&indexed), 0, "{refuse}: {}", stderr(&indexed));
-        let warning = stderr(&indexed);
-        assert_eq!(warning.lines().count(), 1, "{refuse}: {warning}");
-        assert!(
-            warning.starts_with(&format!("ferret: warning: index: {started}"))
-                && warning.ends_with(
-                    "threads started; carrying on with fewer: Resource temporarily unavailable \
-                     (os error 11)\n"
-                ),
-            "{refuse}: {warning}"
+        assert_eq!(
+            stderr(&indexed),
+            "ferret: warning: index: the system refused a thread; the pass ran on fewer: \
+             Resource temporarily unavailable (os error 11)\n",
+            "{refuse}"
         );
         let mut found = paths(&env.run(&[os("search"), os(".txt")]));
         found.sort();

@@ -102,12 +102,11 @@ pub(super) fn open_pairs(
         segments.iter().map(one).collect()
     } else {
         let chunk = segments.len().div_ceil(threads);
-        let chunks = segments.len().div_ceil(chunk);
         std::thread::scope(|scope| {
-            let started = ferret_threads::spawn_up_to(scope, "ferret-open", 0..chunks, |i| {
-                let entries = &segments[i * chunk..segments.len().min((i + 1) * chunk)];
-                move || entries.iter().map(one).collect::<Vec<_>>()
-            });
+            let opens = segments
+                .chunks(chunk)
+                .map(|entries| move || entries.iter().map(one).collect::<Vec<_>>());
+            let started = ferret_threads::spawn_up_to(scope, "ferret-open", opens);
             let rest = &segments[started.handles.len() * chunk..];
             started
                 .handles

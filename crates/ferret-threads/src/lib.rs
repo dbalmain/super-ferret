@@ -5,16 +5,16 @@
 //!
 //! A refused thread is never a panic. [`spawn`] returns the refusal,
 //! [`spawn_up_to`] stops at the first and reports a [`Shortfall`], and
-//! [`fork`] runs its work on the calling thread instead. A pass that runs
-//! under [`noting`] gets back the first shortfall any of its threads met, to
-//! report once (D152 B).
+//! [`fork`] runs its work on the calling thread instead. Each notes it, so a
+//! pass that runs under [`noting`] gets back the first shortfall any of its
+//! threads met, to report once (D152 B). A pool stops at its first refused
+//! start: the next would most likely be refused too.
 //!
 //! Every thread started here inherits its starter's context: the [`noting`]
 //! collector and the test [`Hooks`].
 
 use std::cell::RefCell;
 use std::io;
-use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{Scope, ScopedJoinHandle};
@@ -70,8 +70,8 @@ impl<F: FnOnce()> Drop for Guard<F> {
 // ── starting threads ──
 
 /// Threads the system refused to start: the work went on with `running` of
-/// the `asked` threads. From [`spawn_up_to`] and [`fork`] these count only
-/// the threads started; a pool whose calling thread also works adds it.
+/// the `asked` threads. From [`spawn_up_to`] these count only the threads
+/// started; a pool whose calling thread also works adds it.
 #[derive(Debug)]
 pub struct Shortfall {
     pub running: usize,
@@ -80,27 +80,32 @@ pub struct Shortfall {
     pub cause: io::Error,
 }
 
-/// Starts `work` as thread `i` of its kind on `scope`, named `name` for
-/// profiles. A refusal is an `Err`: a real one (`EAGAIN` under
-/// `RLIMIT_NPROC`), one injected by [`Hooks::refuse`], or in debug
-/// builds one asked for by `FERRET_TEST_REFUSE_THREADS`. The process's first
-/// start reserves the descriptor table. The thread inherits this one's
-/// context.
+/// Starts `work` on `scope` as a thread named `name`, or returns the
+/// refusal, noted for [`noting`]: a real one (`EAGAIN` under
+/// `RLIMIT_NPROC`), or one the [`Hooks`] ask for. The process's first start
+/// reserves the descriptor table. The thread inherits this one's context.
 pub fn spawn<'s, R: Send + 's>(
     scope: &'s Scope<'s, '_>,
     name: &str,
-    i: usize,
+    work: impl FnOnce() -> R + Send + 's,
+) -> io::Result<ScopedJoinHandle<'s, R>> {
+    start(scope, name, work).inspect_err(|cause| {
+        note(Shortfall {
+            running: 0,
+            asked: 1,
+            cause: copy(cause),
+        });
+    })
+}
+
+/// [`spawn`], without noting a refusal.
+fn start<'s, R: Send + 's>(
+    scope: &'s Scope<'s, '_>,
+    name: &str,
     work: impl FnOnce() -> R + Send + 's,
 ) -> io::Result<ScopedJoinHandle<'s, R>> {
     let context = Context::current();
-    if let Some(hooks) = &context.hooks {
-        hooks.asked.fetch_add(1, Ordering::Relaxed);
-        if hooks.refuse.contains(&i) {
-            return Err(io::Error::other("injected spawn failure"));
-        }
-    }
-    #[cfg(debug_assertions)]
-    if refused_for_tests(name) {
+    if context.hooks().is_some_and(|hooks| hooks.refuses(name)) {
         return Err(rustix::io::Errno::AGAIN.into());
     }
     reserve_descriptor_table();
@@ -118,19 +123,18 @@ pub struct Started<'s, R> {
     pub refused: Option<Shortfall>,
 }
 
-/// Starts `work(i)` as thread `i` for each `i` in `range`, stopping at the
-/// first refusal, which it notes for [`noting`]. A refused thread's work is
-/// dropped unstarted.
+/// Starts each of `works` on a thread named `name`, in order, stopping at
+/// the first refusal, which it notes for [`noting`]. Works after it are never
+/// made.
 pub fn spawn_up_to<'s, R: Send + 's, F: FnOnce() -> R + Send + 's>(
     scope: &'s Scope<'s, '_>,
     name: &str,
-    range: Range<usize>,
-    mut work: impl FnMut(usize) -> F,
+    works: impl ExactSizeIterator<Item = F>,
 ) -> Started<'s, R> {
-    let asked = range.len();
+    let asked = works.len();
     let mut handles = Vec::with_capacity(asked);
-    for i in range {
-        match spawn(scope, name, i, work(i)) {
+    for work in works {
+        match start(scope, name, work) {
             Ok(handle) => handles.push(handle),
             Err(cause) => {
                 let refused = Shortfall {
@@ -138,7 +142,10 @@ pub fn spawn_up_to<'s, R: Send + 's, F: FnOnce() -> R + Send + 's>(
                     asked,
                     cause,
                 };
-                note(&refused);
+                note(Shortfall {
+                    cause: copy(&refused.cause),
+                    ..refused
+                });
                 return Started {
                     handles,
                     refused: Some(refused),
@@ -163,24 +170,23 @@ pub fn fork<'s, R: Send + 's>(
     // caller can take it back from.
     let slot = Arc::new(Mutex::new(Some(work)));
     let taken = Arc::clone(&slot);
-    match spawn(scope, name, 0, move || {
-        lock(&taken).take().map(|work| work())
-    }) {
-        Ok(handle) => Forked::Thread(handle),
-        Err(cause) => {
-            note(&Shortfall {
-                running: 0,
-                asked: 1,
-                cause,
-            });
+    let started = spawn(scope, name, move || {
+        let work = lock(&taken).take();
+        work.map(|work| work())
+    });
+    Forked(match started {
+        Ok(handle) => Fork::Thread(handle),
+        Err(_) => {
             let work = lock(&slot).take();
-            Forked::Ran(work.map(|work| work()))
+            Fork::Ran(work.map(|work| work()))
         }
-    }
+    })
 }
 
 /// Work [`fork`] started: on its own thread, or already run.
-pub enum Forked<'s, R> {
+pub struct Forked<'s, R>(Fork<'s, R>);
+
+enum Fork<'s, R> {
     Thread(ScopedJoinHandle<'s, Option<R>>),
     Ran(Option<R>),
 }
@@ -188,34 +194,16 @@ pub enum Forked<'s, R> {
 impl<R> Forked<'_, R> {
     /// The work's result, re-raising its panic.
     pub fn join(self) -> R {
-        let result = match self {
-            Self::Thread(handle) => handle
+        let result = match self.0 {
+            Fork::Thread(handle) => handle
                 .join()
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            Self::Ran(result) => result,
+            Fork::Ran(result) => result,
         };
         result.unwrap_or_else(|| {
             unreachable!("the work waits until its thread or the caller runs it")
         })
     }
-}
-
-/// Whether `FERRET_TEST_REFUSE_THREADS=NAME=K` refuses this start, as
-/// `pthread_create` does under `RLIMIT_NPROC`: the first `K` threads named
-/// `NAME` start, and later ones are refused. Debug builds only, so the CLI's
-/// tests can refuse one kind of thread at a time.
-#[cfg(debug_assertions)]
-fn refused_for_tests(name: &str) -> bool {
-    static LIMIT: std::sync::OnceLock<Option<(String, usize)>> = std::sync::OnceLock::new();
-    static STARTED: AtomicUsize = AtomicUsize::new(0);
-    let limit = LIMIT.get_or_init(|| {
-        let value = std::env::var("FERRET_TEST_REFUSE_THREADS").ok()?;
-        let (name, count) = value.rsplit_once('=')?;
-        Some((name.to_owned(), count.parse().ok()?))
-    });
-    limit.as_ref().is_some_and(|(refused, count)| {
-        refused == name && STARTED.fetch_add(1, Ordering::Relaxed) >= *count
-    })
 }
 
 /// Grows the process's descriptor table to 1024 slots, once, before the first
@@ -244,17 +232,12 @@ fn grow_descriptor_table() {
     let _ = rustix::io::fcntl_dupfd_cloexec(io::stderr().as_fd(), top);
 }
 
-/// The cores this process may run on, or what [`Hooks::cores`] says, so
+/// The cores this process may run on, or what [`Hooks::with_cores`] says, so
 /// that a parallel path runs in a test on a machine with one.
 pub fn cores() -> usize {
-    CONTEXT
-        .with(|context| {
-            context
-                .borrow()
-                .hooks
-                .as_ref()
-                .and_then(|hooks| hooks.cores)
-        })
+    Context::current()
+        .hooks()
+        .and_then(|hooks| hooks.cores)
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
 }
 
@@ -293,7 +276,7 @@ pub fn fan_out<I: Send, T: Send>(
     };
     std::thread::scope(|scope| {
         let run = &run;
-        spawn_up_to(scope, name, 0..helpers, |_| run);
+        spawn_up_to(scope, name, (0..helpers).map(|_| run));
         run();
     });
     // The scope has joined every helper, and re-raised any panic, so every
@@ -311,7 +294,6 @@ pub fn fan_out<I: Send, T: Send>(
 
 /// Runs `f`, returning with its result the first [`Shortfall`] noted while it
 /// ran, on this thread or on any thread started from it through this crate.
-/// A nested `noting` passes its shortfall on to this one too.
 pub fn noting<R>(f: impl FnOnce() -> R) -> (R, Option<Shortfall>) {
     let refusals = Arc::new(Mutex::new(None));
     let result = {
@@ -323,48 +305,63 @@ pub fn noting<R>(f: impl FnOnce() -> R) -> (R, Option<Shortfall>) {
         f()
     };
     let first = lock(&refusals).take();
-    if let Some(first) = &first {
-        note(first);
-    }
     (result, first)
 }
 
-/// Keeps a copy of `shortfall` in this thread's collector, unless it holds
-/// one already.
-fn note(shortfall: &Shortfall) {
-    let Some(refusals) = CONTEXT.with(|context| context.borrow().refusals.clone()) else {
-        return;
-    };
-    lock(&refusals).get_or_insert_with(|| Shortfall {
-        running: shortfall.running,
-        asked: shortfall.asked,
-        cause: match shortfall.cause.raw_os_error() {
-            Some(code) => io::Error::from_raw_os_error(code),
-            None => io::Error::new(shortfall.cause.kind(), shortfall.cause.to_string()),
-        },
-    });
+/// Keeps `shortfall` in this thread's collector, unless it holds one
+/// already.
+fn note(shortfall: Shortfall) {
+    if let Some(refusals) = Context::current().refusals {
+        lock(&refusals).get_or_insert(shortfall);
+    }
+}
+
+/// A copy of a refusal, for a second owner.
+fn copy(cause: &io::Error) -> io::Error {
+    match cause.raw_os_error() {
+        Some(code) => io::Error::from_raw_os_error(code),
+        None => io::Error::new(cause.kind(), cause.to_string()),
+    }
 }
 
 /// Test control of thread starts: set on a thread with [`Hooks::set`], and
-/// inherited by every thread started from it through this crate.
+/// inherited by every thread started from it through this crate. In debug
+/// builds `FERRET_TEST_REFUSE_THREADS=NAME=K` is the process's default,
+/// [`Hooks::refusing`]`(NAME, K)`, so the CLI's tests can refuse one kind
+/// of thread at a time.
 #[derive(Debug, Default)]
 pub struct Hooks {
-    /// Refuses the threads with these indices; `i..` refuses them as
-    /// `RLIMIT_NPROC` would. [`fork`] starts thread 0.
-    pub refuse: Range<usize>,
-    /// What [`cores`] reports.
-    pub cores: Option<usize>,
-    /// Thread starts asked for, refused or not.
-    pub asked: AtomicUsize,
+    /// Threads named this start until this many have; later ones are
+    /// refused, as under `RLIMIT_NPROC`.
+    refuse: Option<(String, usize)>,
+    cores: Option<usize>,
+    /// Thread starts asked for, of any name, refused or not.
+    asked: AtomicUsize,
+    /// Starts asked for of the refused name.
+    named: AtomicUsize,
 }
 
 impl Hooks {
-    /// Hooks refusing the threads with indices in `refuse`.
-    pub fn refusing(refuse: Range<usize>) -> Arc<Self> {
-        Arc::new(Self {
-            refuse,
+    /// Hooks that start the first `started` threads named `name` and
+    /// refuse the rest.
+    pub fn refusing(name: &str, started: usize) -> Self {
+        Self {
+            refuse: Some((name.to_owned(), started)),
             ..Self::default()
-        })
+        }
+    }
+
+    /// These hooks, with [`cores`] reporting `cores`.
+    pub fn with_cores(self, cores: usize) -> Self {
+        Self {
+            cores: Some(cores),
+            ..self
+        }
+    }
+
+    /// Thread starts asked for so far, of any name, refused or not.
+    pub fn asked(&self) -> usize {
+        self.asked.load(Ordering::Relaxed)
     }
 
     /// Makes these the hooks of this thread, and of the threads it starts,
@@ -375,6 +372,28 @@ impl Hooks {
             ..Context::current()
         }
         .enter()
+    }
+
+    /// Counts a start of a thread named `name`, and says whether to refuse
+    /// it.
+    fn refuses(&self, name: &str) -> bool {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        self.refuse.as_ref().is_some_and(|(refused, started)| {
+            refused == name && self.named.fetch_add(1, Ordering::Relaxed) >= *started
+        })
+    }
+
+    /// `FERRET_TEST_REFUSE_THREADS`, read once.
+    #[cfg(debug_assertions)]
+    fn from_env() -> Option<&'static Arc<Self>> {
+        static HOOKS: std::sync::OnceLock<Option<Arc<Hooks>>> = std::sync::OnceLock::new();
+        HOOKS
+            .get_or_init(|| {
+                let value = std::env::var("FERRET_TEST_REFUSE_THREADS").ok()?;
+                let (name, started) = value.rsplit_once('=')?;
+                Some(Arc::new(Self::refusing(name, started.parse().ok()?)))
+            })
+            .as_ref()
     }
 }
 
@@ -391,6 +410,15 @@ thread_local! {
 impl Context {
     fn current() -> Self {
         CONTEXT.with(|context| context.borrow().clone())
+    }
+
+    /// The hooks set on this thread, or the process's default.
+    fn hooks(&self) -> Option<&Hooks> {
+        #[cfg(debug_assertions)]
+        if self.hooks.is_none() {
+            return Hooks::from_env().map(|hooks| &**hooks);
+        }
+        self.hooks.as_deref()
     }
 
     /// Makes this the thread's context until the guard drops, then restores

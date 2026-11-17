@@ -271,8 +271,8 @@ fn refused_workers_degrade_to_the_same_walk() {
         write(&dir.join("file.txt"), "text");
     }
     for (refused, running) in [(0, 0), (1, 1), (3, 3)] {
-        let hooks = ferret_threads::Hooks::refusing(refused..usize::MAX);
-        let _hooks = hooks.set();
+        let hooks = ferret_threads::Hooks::refusing("ferret-crawl", refused);
+        let _hooks = std::sync::Arc::new(hooks).set();
         let ((events, _), shortfall) = ferret_threads::noting(|| compare(&tree.path, 6));
         assert_eq!(events.len(), 48, "{refused} refused");
         let shortfall = shortfall.expect("a refused worker is noted");

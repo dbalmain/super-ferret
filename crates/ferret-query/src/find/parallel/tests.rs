@@ -449,14 +449,17 @@ fn execdir_cwd_failure_stops_before_the_next_start_like_gnu() {
 
 #[test]
 fn a_refused_worker_spawn_leaves_the_walk_to_the_rest() {
-    // The OS may refuse a thread (RLIMIT_NPROC). The walk must still visit
-    // every entry, on the workers that did start, rather than panic.
+    // The OS may refuse a thread (RLIMIT_NPROC). The pool stops at the first
+    // refusal, and the walk must still visit every entry on the threads that
+    // did start, rather than panic: the caller alone when the first helper is
+    // refused, the caller and two helpers when the third is.
     let tree = Tree::new();
     let (_, expected) = tree.run(&["-print"], 1);
     let mut expected = expected.records.lock().unwrap().clone();
     expected.sort();
-    for fail in [1, 3] {
-        let _hooks = ferret_threads::Hooks::refusing(fail..fail + 1).set();
+    for fail in [0, 2] {
+        let _hooks =
+            std::sync::Arc::new(ferret_threads::Hooks::refusing("ferret-walk", fail)).set();
         let (outcome, output) = tree.run(&["-print"], 4);
         assert_eq!(outcome.errors, 0, "{:?}", output.errors);
         let mut records = output.records.lock().unwrap().clone();

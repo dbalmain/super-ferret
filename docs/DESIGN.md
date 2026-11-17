@@ -538,7 +538,8 @@ A thread the system refuses costs speed, not the index (D152 B), as in grep:
 the walk goes on with the workers that started, or on the calling thread; each
 `ferret-index` fork (a pair's trigram write, a follow's drain and segment
 write, a merge job, a sort part) runs on the caller; extraction reads with the
-readers that started. Each notes a `Shortfall` for `ferret_threads::noting`,
+readers that started. A pool stops at its first refused start, since the next
+would most likely be refused too. Each notes a `Shortfall` for `ferret_threads::noting`,
 which the host wraps around a pass to warn once: an explicit `ferret index` or
 rebuild on stderr or in the daemon's reply, background daemon passes once per
 process on its log, since a follow slice is a pass.

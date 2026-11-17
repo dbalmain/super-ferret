@@ -380,12 +380,13 @@ fn inverter_drains_a_large_skewed_drain_in_byte_order() {
             .collect();
         terms.insert(term);
     }
-    for refused in [0..0, 0..usize::MAX] {
-        let hooks = ferret_threads::Hooks {
-            refuse: refused.clone(),
-            cores: Some(8),
-            ..Default::default()
+    for refused in [false, true] {
+        let hooks = if refused {
+            ferret_threads::Hooks::refusing("ferret-index", 0)
+        } else {
+            ferret_threads::Hooks::default()
         };
+        let hooks = hooks.with_cores(8);
         let _hooks = std::sync::Arc::new(hooks).set();
         let mut inverter = Inverter::new(usize::MAX);
         for term in &terms {
@@ -397,8 +398,8 @@ fn inverter_drains_a_large_skewed_drain_in_byte_order() {
                 .drain_into_with(1, 1, |term, _, _| drained.push(term.to_vec()))
                 .unwrap();
         });
-        assert!(drained.iter().eq(terms.iter()), "{refused:?}");
-        assert_eq!(shortfall.is_some(), !refused.is_empty(), "{refused:?}");
+        assert!(drained.iter().eq(terms.iter()), "{refused}");
+        assert_eq!(shortfall.is_some(), refused, "{refused}");
     }
 }
 

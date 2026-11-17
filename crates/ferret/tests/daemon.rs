@@ -2575,11 +2575,14 @@ fn daemon_index_reports_thread_shortfalls_once_per_command() {
     assert!(indexed.status.success(), "{stderr}");
     let warnings: Vec<_> = stderr
         .lines()
-        .filter(|l| l.contains("threads started"))
+        .filter(|l| l.contains("refused a thread"))
         .collect();
-    assert_eq!(warnings.len(), 1, "{stderr}");
-    assert!(
-        warnings[0].starts_with("ferret: warning: index: 0 of "),
+    assert_eq!(
+        warnings,
+        [
+            "ferret: warning: index: the system refused a thread; the pass ran on fewer: \
+          Resource temporarily unavailable (os error 11)"
+        ],
         "{stderr}"
     );
     assert!(tree.local(&["search", "refused.txt"]).status.success());

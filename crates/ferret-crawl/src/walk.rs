@@ -272,7 +272,7 @@ pub fn walk_parallel<V: EventVisitor + Send>(
     let first = Mutex::new(Some(first));
     thread::scope(|scope| {
         let (first, shared) = (&first, &shared);
-        let started = spawn_up_to(scope, "ferret-crawl", 0..count, |i| {
+        let workers = (0..count).map(|i| {
             let walker = (i > 0).then(|| Walker {
                 root_id,
                 ..Walker::new(root, boundaries, make_visitor())
@@ -282,6 +282,7 @@ pub fn walk_parallel<V: EventVisitor + Send>(
                 None => unreachable!("only the first worker takes the first walker"),
             }
         });
+        let started = spawn_up_to(scope, "ferret-crawl", workers);
         if started.handles.is_empty()
             && let Some(walker) = lock(first).take()
         {

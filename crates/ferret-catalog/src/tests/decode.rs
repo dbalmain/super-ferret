@@ -1234,7 +1234,6 @@ fn ignored_tags_and_special_rows_validate_before_access() {
 fn a_load_is_the_same_whatever_threads_start() {
     use ferret_threads::Hooks;
     use std::sync::Arc;
-    use std::sync::atomic::Ordering;
 
     let scratch = Scratch::new("decode-load-threads");
     commit(&scratch.path, |txn| {
@@ -1254,11 +1253,8 @@ fn a_load_is_the_same_whatever_threads_start() {
     let convert = |dir: &Path, fail_from: Option<usize>| {
         // Four cores whatever the machine has, so the build is parallel
         // with one available CPU too.
-        let hooks = Arc::new(Hooks {
-            refuse: fail_from.unwrap_or(usize::MAX)..usize::MAX,
-            cores: Some(4),
-            ..Hooks::default()
-        });
+        let hooks = fail_from.map_or_else(Hooks::default, |k| Hooks::refusing("ferret-catalog", k));
+        let hooks = Arc::new(hooks.with_cores(4));
         let _hooks = hooks.set();
         let converted = match LazyCatalog::open(dir) {
             Ok(Some(catalog)) => catalog.load_all(),
@@ -1275,7 +1271,7 @@ fn a_load_is_the_same_whatever_threads_start() {
                 names
             })
             .map_err(|e| format!("{e:?}"));
-        (names, hooks.asked.load(Ordering::Relaxed))
+        (names, hooks.asked())
     };
     let (clean, asked) = convert(&scratch.path, None);
     assert!(clean.as_ref().unwrap().len() >= 40_000);
@@ -1315,8 +1311,6 @@ fn a_load_is_the_same_whatever_threads_start() {
 /// thread alone.
 #[test]
 fn a_small_load_starts_no_thread() {
-    use std::sync::atomic::Ordering;
-
     let bytes = sample("decode-load-small");
     let scratch = Scratch::new("decode-load-small-lazy");
     write_catalog(&scratch.path, &bytes);
@@ -1324,7 +1318,7 @@ fn a_small_load_starts_no_thread() {
     let _hooks = hooks.set();
     let catalog = LazyCatalog::open(&scratch.path).unwrap().unwrap();
     catalog.load_all().unwrap();
-    assert_eq!(hooks.asked.load(Ordering::Relaxed), 0);
+    assert_eq!(hooks.asked(), 0);
 }
 
 /// A names table and its name table, checked in ranges on several threads,
@@ -1342,7 +1336,6 @@ fn a_small_load_starts_no_thread() {
 fn a_names_table_checked_in_ranges_fails_as_one_pass_does() {
     use ferret_threads::Hooks;
     use std::sync::Arc;
-    use std::sync::atomic::Ordering;
 
     // Under the root, in name order: directories a to d (ids 1 to 4); then
     // a's files; b's files and directory s (5); c's files and t (6); d's
@@ -1384,13 +1377,10 @@ fn a_names_table_checked_in_ranges_fails_as_one_pass_does() {
     let bytes = std::fs::read(super::snapshot(&scratch.path)).unwrap();
     // The decode's result on `cores` cores, and whether it asked for helpers.
     let decode = |bytes: &[u8], cores| {
-        let hooks = Arc::new(Hooks {
-            cores: Some(cores),
-            ..Hooks::default()
-        });
+        let hooks = Arc::new(Hooks::default().with_cores(cores));
         let _hooks = hooks.set();
         let result = Catalog::from_bytes(resigned(bytes.to_vec())).map(drop);
-        (result, hooks.asked.load(Ordering::Relaxed) > 0)
+        (result, hooks.asked() > 0)
     };
     assert_eq!(decode(&bytes, 1), (Ok(()), false));
     assert_eq!(decode(&bytes, 4), (Ok(()), true));
@@ -1443,11 +1433,7 @@ fn a_names_table_checked_in_ranges_fails_as_one_pass_does() {
             let mut corrupt = bytes.clone();
             corrupt[last] = byte;
             for cores in [1, 4] {
-                let _hooks = Arc::new(Hooks {
-                    cores: Some(cores),
-                    ..Hooks::default()
-                })
-                .set();
+                let _hooks = Arc::new(Hooks::default().with_cores(cores)).set();
                 let catalog = Catalog::from_bytes(resigned(corrupt.clone())).unwrap();
                 assert_eq!(
                     catalog.name_table().verify(),

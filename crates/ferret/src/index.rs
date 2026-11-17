@@ -501,11 +501,12 @@ fn unpublished_coverage(faults: &[ferret_crawl::CoverageFault], diagnostics: &mu
     diagnostics.push_str(&text);
 }
 /// The warning for an index pass that started fewer threads than it asked
-/// for, and did their work on the threads it had (D152).
+/// for, and did their work on the threads it had (D152). It names no
+/// counts: each pool counts only its own threads, not the pass's.
 pub(crate) fn shortfall_warning(shortfall: &ferret_threads::Shortfall) -> String {
     format!(
-        "index: {} of {} threads started; carrying on with fewer: {}",
-        shortfall.running, shortfall.asked, shortfall.cause
+        "index: the system refused a thread; the pass ran on fewer: {}",
+        shortfall.cause
     )
 }
 fn append_error(output: &mut String, message: &str) {
