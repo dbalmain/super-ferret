@@ -69,7 +69,7 @@ pub enum BuildError {
     DuplicateWorkTree,
     /// Retained coverage cannot refer to a future or reserved sequence.
     FutureRetention { retained_at: u64, sequence: u64 },
-    /// More rows, documents or heap bytes than 32-bit ids can address.
+    /// More rows, documents or name bytes than 32-bit ids can address.
     TooLarge,
 }
 
@@ -193,7 +193,8 @@ pub(crate) struct Plan {
     state: Vec<ContentState>,
     /// Each file inode's DocId, or NONE.
     doc: Vec<u32>,
-    heap_len: usize,
+    /// Name bytes so far, one terminator each ([`name_bytes_limit`]).
+    name_bytes: usize,
     /// (root InoId, offset in strings), sorted by path.
     roots: Vec<(u32, u32)>,
     strings: Vec<u8>,
@@ -320,7 +321,7 @@ pub(crate) fn plan(
         fault: Vec::new(),
         state: Vec::new(),
         doc: Vec::new(),
-        heap_len: 0,
+        name_bytes: 0,
         roots: Vec::with_capacity(roots.len()),
         strings: Vec::new(),
         links: Vec::new(),
@@ -416,11 +417,11 @@ fn push_work_trees(plan: &mut Plan, batches: &[Batch], tokens: &Tokens) -> Resul
     Ok(())
 }
 
-/// The largest name heap: its offsets, and the running offset [`write()`]
-/// keeps, are `u32`.
-fn heap_limit() -> usize {
+/// The most name bytes a generation may hold, each name counted with one
+/// terminator byte: the name table's writer keeps `u32` starts.
+fn name_bytes_limit() -> usize {
     #[cfg(test)]
-    if let Some(limit) = HEAP_LIMIT.get() {
+    if let Some(limit) = NAME_BYTES_LIMIT.get() {
         return limit;
     }
     NONE as usize
@@ -428,9 +429,9 @@ fn heap_limit() -> usize {
 
 #[cfg(test)]
 thread_local! {
-    /// Test seam: a lower name-heap limit, since a 4 GiB heap is too big to
-    /// build in a unit test. The check is the same code either way.
-    pub(crate) static HEAP_LIMIT: std::cell::Cell<Option<usize>> =
+    /// Test seam: a lower name-bytes limit, since 4 GiB of names is too big
+    /// to build in a unit test. The check is the same code either way.
+    pub(crate) static NAME_BYTES_LIMIT: std::cell::Cell<Option<usize>> =
         const { std::cell::Cell::new(None) };
 }
 

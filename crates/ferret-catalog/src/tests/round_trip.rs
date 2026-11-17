@@ -396,14 +396,14 @@ fn inconsistent_batches_publish_nothing() {
     );
 }
 
-/// The name heap's limit counts the name being added: nine 10-byte entries
-/// (nine bytes and a NUL) then one of 20 end at 110, past a limit of 100,
-/// though the heap was below it before the last name.
+/// The name-bytes limit counts the name being added: nine 10-byte entries
+/// (nine bytes and a terminator) then one of 20 end at 110, past a limit of
+/// 100, though the total was below it before the last name.
 #[test]
-fn a_name_that_would_carry_the_heap_past_its_limit_is_too_large() {
+fn a_name_that_would_carry_the_name_bytes_past_their_limit_is_too_large() {
     let scratch = Scratch::new("heap-limit");
     let build = |last: &[u8]| {
-        crate::build::HEAP_LIMIT.set(Some(100));
+        crate::build::NAME_BYTES_LIMIT.set(Some(100));
         let mut txn = Transaction::begin(&scratch.path, super::SNIFFER).unwrap();
         let mut b = txn.batch();
         let root = b.root(b"/h", dir_stat(1));
@@ -419,7 +419,7 @@ fn a_name_that_would_carry_the_heap_past_its_limit_is_too_large() {
         b.file(root, last, file_stat(30), Content::Unindexed);
         txn.add(b);
         let result = txn.commit().map(|c| c.name_count());
-        crate::build::HEAP_LIMIT.set(None);
+        crate::build::NAME_BYTES_LIMIT.set(None);
         result
     };
     // Exactly at the limit: 100 bytes.
