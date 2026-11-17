@@ -382,7 +382,14 @@ impl Hooks {
     }
 
     /// Makes these the hooks of this thread, and of the threads it starts,
-    /// until the guard drops.
+    /// until the guard drops. The guard is not `Send`: it restores this
+    /// thread's hooks.
+    ///
+    /// ```compile_fail
+    /// let hooks = std::sync::Arc::new(ferret_threads::Hooks::default());
+    /// fn send(_: impl Send) {}
+    /// send(hooks.set());
+    /// ```
     pub fn set(self: &Arc<Self>) -> impl Drop + use<> {
         Context {
             hooks: Some(Arc::clone(self)),
@@ -440,8 +447,24 @@ impl Context {
 
     /// Makes this the thread's context until the guard drops, then restores
     /// the one it replaced.
-    fn enter(self) -> impl Drop + use<> {
-        let previous = CONTEXT.with(|context| context.replace(self));
-        on_drop(move || CONTEXT.with(|context| *context.borrow_mut() = previous))
+    fn enter(self) -> Entered {
+        Entered {
+            previous: Some(CONTEXT.with(|context| context.replace(self))),
+            _thread: std::marker::PhantomData,
+        }
+    }
+}
+
+/// A context [`Context::enter`] replaced, put back on drop. Not `Send`: it
+/// restores this thread's context, so it must drop on this thread.
+struct Entered {
+    previous: Option<Context>,
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        let previous = self.previous.take().unwrap_or_default();
+        CONTEXT.with(|context| *context.borrow_mut() = previous);
     }
 }
