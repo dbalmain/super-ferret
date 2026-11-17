@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/script.rs"]
+mod script;
+
 const FERRET: &str = env!("CARGO_BIN_EXE_ferret");
 
 fn script(name: &str) -> PathBuf {
@@ -64,8 +67,7 @@ impl Bed {
     fn fake(&self, name: &str, filter: &str) -> PathBuf {
         let path = self.base.join(name);
         let body = format!("#!/bin/sh\nshift 2\n{:?} \"$@\" | {filter}\n", rg());
-        fs::write(&path, body).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        script::write_script(&path, body.as_bytes(), 0o755);
         path
     }
 
@@ -196,8 +198,7 @@ fn listings_short_only_of_names_ferret_ignores_are_policy() {
             "#!/bin/sh\nif [ \"$1\" = roots ]; then echo {root:?}; exit; fi\nshift 2\n{:?} \"$@\" | {filter}\n",
             rg()
         );
-        fs::write(&path, body).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        script::write_script(&path, body.as_bytes(), 0o755);
         path
     };
     let tree = bed.tree.canonicalize().unwrap();
@@ -341,12 +342,11 @@ fn the_stand_in_answers_as_rg_and_logs_in_the_background() {
 fn answer_mode_hands_the_caller_to_ferret_with_rg_as_fallback() {
     let bed = Bed::new("answer", false);
     let fake = bed.base.join("echo-ferret");
-    fs::write(
+    script::write_script(
         &fake,
         b"#!/bin/sh\nprintf '%s|' \"$FERRET_GREP_FALLBACK\" \"$@\"; echo\n",
-    )
-    .unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        0o755,
+    );
     let call = |answer: &str| {
         bed.command(&script("rg"), &fake)
             .env("FERRET_REAL_RG", rg())

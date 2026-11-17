@@ -11,6 +11,8 @@
 
 #[path = "support/fixture.rs"]
 mod fixture;
+#[path = "support/script.rs"]
+mod script;
 
 use std::ffi::OsStr;
 use std::fs;
@@ -932,12 +934,11 @@ fn file_types_select_as_rg_does() {
 fn unsupported_commands_fall_back_to_the_named_rg() {
     let fixture = Fixture::new("fallback");
     let fake = fixture.base.join("fake-rg");
-    fs::write(
+    script::write_script(
         &fake,
         b"#!/bin/sh\nprintf 'fallback'; printf ' %s' \"$@\"; echo\nexit 7\n",
-    )
-    .unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        0o755,
+    );
     let run_with = |args: &[&str], env: &[(&str, &OsStr)], input: Option<&[u8]>| {
         let mut command = fixture.command(OsStr::new(env!("CARGO_BIN_EXE_ferret")));
         command

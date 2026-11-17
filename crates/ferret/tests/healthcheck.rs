@@ -4,6 +4,8 @@
 
 #[path = "support/fixture.rs"]
 mod fixture;
+#[path = "support/script.rs"]
+mod script;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -877,12 +879,11 @@ fn local_rebuild_starts_the_resident_unless_disabled() {
     let fixture = Fixture::new("rebuild-spawn");
     fixture.index();
     let launcher = fixture.0.join("daemon-launcher");
-    fs::write(
+    script::write_script(
         &launcher,
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n",
-    )
-    .unwrap();
-    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+        b"#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n",
+        0o700,
+    );
     let output = fixture
         .command()
         .args(["index", "--rebuild"])
