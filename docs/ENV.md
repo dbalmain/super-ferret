@@ -159,22 +159,39 @@ child copy of its own binary.
 `FERRET_TEST_FIND_ZONE` is a unit-test subprocess marker owned by
 `ferret-query/src/find/tests/timezones.rs`. The extended GNU differential runs
 one fresh test process per zone so tests never mutate a shared environment or
-reuse another zone's process-wide cache. The ordinary elapsed-day regression
-uses the same marker to isolate its zone snapshots.
+reuse another zone's process-wide cache. Ordinary calendar-date regressions
+use the same marker to isolate their zone snapshots.
 
 ## Explicit reference time
 
-| Seam | Owner | Contract |
-| ---- | ----- | -------- |
-| `find::Plan::parse_started` / `parse_at` | `ferret-query/src/find/mod.rs` | The query host supplies one `SystemTime` for relative dates, age predicates, `-daystart` and the recent-date window in `-ls`/`-fls`. The GNU differential supplies fixed instants through this production API; ferret needs no clock environment override. |
+| Seam                        | Reference time used for              |
+| --------------------------- | ------------------------------------ |
+| `find::Plan::parse_started` | Dates, ages, daystart, and listings. |
+| `find::Plan::parse_at`      | The same, with an explicit cwd.      |
+
+Both APIs live in `ferret-query/src/find/mod.rs`. The query host supplies a
+`SystemTime`; the zone differential supplies fixed instants. The main UTC
+corpus uses fresh fixture ctime plus one second, because ctime cannot be set.
+Ferret needs no clock environment override.
+
+The GNU clock is test tooling:
+
+| Variable               | Meaning                              |
+| ---------------------- | ------------------------------------ |
+| `FERRET_FIND_CLOCK`    | Nix-built GNU clock interposer path. |
+| `FERRET_TEST_FIND_NOW` | Nonnegative, whole Unix seconds.     |
+
+`ferret-query/src/find/tests/timezones.rs` sets the clock variables and
+preloads `tests/support/find_clock.c` only into GNU. Missing tooling fails
+the test. It freezes realtime (`clock_gettime`, `gettimeofday`, `time`),
+preserving monotonic clocks and filesystem timestamps. Its constructor clears
+`LD_PRELOAD` after mapping, so GNU's `-exec` children use their real clocks.
 
 ## Tooling
 
 | Variable                                                                               | Read by                                                     | Use                                                                                                                                                         |
 | -------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `FERRET_GNU_FIND`                                                                      | `tests/support/gnu_find.rs`                                 | The pinned GNU findutils oracle; the dev shell sets it, and tests fail without it.                                                                          |
-| `FERRET_FIND_CLOCK` | `ferret-query/src/find/tests/timezones.rs` | Nix-built `tests/support/find_clock.c` shared library. The differential sets `LD_PRELOAD` to this path only on GNU oracle children; never on ferret. Missing tooling fails the test. |
-| `FERRET_TEST_FIND_NOW` | `tests/support/find_clock.c` | Nonnegative Unix seconds supplied by the differential. Freezes GNU's realtime clock (`clock_gettime`, `gettimeofday`, `time`) at whole-second precision, preserving monotonic clocks and filesystem timestamps. Test tooling only. |
 | `FERRET_RG`                                                                            | `ferret/tests/grep.rs`, `daemon.rs`, `shadow.rs`            | The pinned rg for grep differential tests; set by the dev shell.                                                                                            |
 | `FERRET_PYTHON`                                                                        | `ferret/tests/grep.rs`, `daemon.rs`, `grep/groups.rs` tests | Drives real-pty tests with `os.openpty`; set by the dev shell.                                                                                              |
 | `FERRET_PROTOCOL_FUZZ_ITERS`                                                           | `ferret/src/protocol.rs` (ignored test)                     | Iterations of the extended protocol fuzz; 200,000 by default.                                                                                                              |

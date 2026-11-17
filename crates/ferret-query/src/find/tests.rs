@@ -7,7 +7,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -724,6 +724,111 @@ fn parser_rejects_bad_syntax_and_retains_every_unsupported_operand() {
     assert_eq!(plan.paths, [PathBuf::from("a"), PathBuf::from("b")]);
 }
 
+fn timed_corpus() -> (Tree, u64) {
+    let tree = Tree::new("oracle");
+    let reference = tree.0.join("reference");
+    fs::write(&reference, b"ref").unwrap();
+    // ctime cannot be assigned. Anchor both clocks just after this fixture's
+    // real creation, keeping its immutable ctime/atime rows meaningful too.
+    let now = fs::metadata(&reference).unwrap().ctime() as u64 + 1;
+    let epoch = std::time::UNIX_EPOCH;
+    let seconds = std::time::Duration::from_secs;
+    fs::File::open(reference)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(epoch + seconds(now - 86400)))
+        .unwrap();
+    for (name, stamp) in [
+        ("clock-zero", now),
+        ("clock-twenty-seconds", now - 20),
+        ("clock-two-minutes", now - 120),
+        ("clock-day-and-half", now - 129610),
+        ("clock-noon", now / 86400 * 86400 + 43200),
+        ("clock-future", now + 86400),
+    ] {
+        fs::File::create(tree.0.join(name))
+            .unwrap()
+            .set_times(
+                fs::FileTimes::new()
+                    .set_modified(epoch + seconds(stamp))
+                    .set_accessed(epoch + seconds(now - 20)),
+            )
+            .unwrap();
+    }
+    fs::create_dir(tree.0.join("denied")).unwrap();
+    fs::set_permissions(tree.0.join("denied"), fs::Permissions::from_mode(0o000)).unwrap();
+    (tree, now)
+}
+
+fn time_row(template: &[&str]) -> bool {
+    template.iter().any(|arg| {
+        arg.starts_with("-newer")
+            || matches!(
+                *arg,
+                "-mtime"
+                    | "-atime"
+                    | "-ctime"
+                    | "-mmin"
+                    | "-amin"
+                    | "-cmin"
+                    | "-anewer"
+                    | "-cnewer"
+                    | "-used"
+            )
+    })
+}
+
+fn assert_time_row_coverage(template: &[&str], bytes: &[u8]) {
+    // These deliberately impossible buckets are negative controls, not
+    // positive time coverage: -used rounds a nonnegative age up to at least 1.
+    if template == ["-mtime", "18446744073709551616"] || template == ["-used", "0"] {
+        assert!(bytes.is_empty(), "negative time control {template:?}");
+        return;
+    }
+    if time_row(template) {
+        assert!(
+            records(bytes, b'\n').iter().any(|line| {
+                fs::symlink_metadata(Path::new(OsStr::from_bytes(line)))
+                    .is_ok_and(|stat| stat.is_file())
+            }),
+            "time row has no regular-file match: {template:?}"
+        );
+    }
+}
+
+#[test]
+fn corpus_time_rows_have_regular_file_matches() {
+    if timezones::in_zones(&["UTC"]).is_none() {
+        return;
+    }
+    let (tree, now) = timed_corpus();
+    let started = std::time::UNIX_EPOCH + std::time::Duration::from_secs(now);
+    for template in expressions::EXPRESSIONS {
+        if !time_row(template) {
+            continue;
+        }
+        let args: Vec<_> = tree
+            .args(template)
+            .into_iter()
+            .map(|arg| {
+                if arg == "@REFERENCE@" {
+                    tree.0.join("reference").into_os_string()
+                } else {
+                    arg
+                }
+            })
+            .collect();
+        let (_, output) = run_at(&args, started);
+        assert_time_row_coverage(template, &output.bytes);
+        let oracle = gnu::output(timezones::oracle_at(now).arg(&tree.0).args(&args[2..]));
+        assert_time_row_coverage(template, &oracle.stdout);
+        assert_eq!(
+            records(&output.bytes, b'\n'),
+            records(&oracle.stdout, b'\n'),
+            "{template:?}"
+        );
+    }
+}
+
 #[test]
 #[ignore = "extended gate; run in release"]
 fn differential_against_pinned_gnu() {
@@ -742,13 +847,9 @@ fn differential_against_pinned_gnu() {
         assert!(status.success());
         return;
     }
-    let tree = Tree::new("oracle");
-    fs::write(tree.0.join("reference"), b"ref").unwrap();
-    fs::create_dir(tree.0.join("denied")).unwrap();
-    fs::set_permissions(tree.0.join("denied"), fs::Permissions::from_mode(0o000)).unwrap();
     super::action::tests::differential();
     timezones::differential();
-    let now = timezones::OBSERVED[0];
+    let (tree, now) = timed_corpus();
     let started = std::time::UNIX_EPOCH + std::time::Duration::from_secs(now);
     for template in expressions::EXPRESSIONS {
         let expression = template
@@ -782,6 +883,8 @@ fn differential_against_pinned_gnu() {
             .collect();
         let (outcome, output) = run_parallel(&args, started);
         let output = output.0.lock().unwrap();
+        assert_time_row_coverage(template, &gnu.stdout);
+        assert_time_row_coverage(template, &output.bytes);
         let delimiter = if expression.iter().any(|arg| arg == "-print0") {
             0
         } else {
@@ -1209,12 +1312,15 @@ fn newer_spellings_compare_their_own_time_fields() {
 fn local_zone_routing_comes_from_date_parsing_and_compiled_output() {
     for (args, expected) in [
         (vec!["-newermt", "2024-01-01 10:00"], true),
-        // Elapsed relative dates need no zone until a later local argument
-        // consumes the offset guess they leave behind.
+        // Clock durations defer their seed; calendar units read the zone to
+        // preserve the DST flag across changes to standard offsets.
         (vec!["-newermt", "now"], false),
         (vec!["-newermt", "today"], false),
-        (vec!["-newermt", "yesterday"], false),
-        (vec!["-newermt", "1 day ago"], false),
+        (vec!["-newermt", "yesterday"], true),
+        (vec!["-newermt", "1 day ago"], true),
+        (vec!["-newermt", "1 week ago"], true),
+        (vec!["-newermt", "1 month ago"], true),
+        (vec!["-newermt", "1 year ago"], true),
         (vec!["-newermt", "1 hour ago"], false),
         (
             vec!["-newermt", "yesterday", ",", "-newermt", "2024-04-07 02:30"],

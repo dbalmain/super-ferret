@@ -1,10 +1,17 @@
 /* Test-only realtime clock for the pinned GNU find executable. Filesystem
-   timestamps and monotonic clocks remain real. Never preload into ferret. */
+   timestamps and monotonic clocks remain real. LD_PRELOAD would also freeze
+   GNU's -exec children, so clear it after this library is mapped: GNU keeps
+   its clock, while subsequent execs use the real one. Never load into ferret. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <sys/time.h>
 #include <time.h>
+
+__attribute__((constructor)) static void isolate_clock(void) {
+    if (unsetenv("LD_PRELOAD") != 0)
+        abort();
+}
 
 static time_t frozen_seconds(void) {
     const char *value = getenv("FERRET_TEST_FIND_NOW");

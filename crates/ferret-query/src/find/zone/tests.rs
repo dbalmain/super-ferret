@@ -3,6 +3,76 @@
 use super::*;
 
 #[test]
+fn calendar_dst_lookup_checks_earlier_week_before_later_type() {
+    let base = 946_684_800;
+    let zone = Zone {
+        transitions: [(95, 1), (105, 0), (220, 2), (230, 0), (400, 2)]
+            .map(|(day, kind)| (base + day * 86400, kind))
+            .to_vec(),
+        offsets: [(0, false), (3600, true), (7200, true)]
+            .into_iter()
+            .map(|(seconds, daylight)| Offset {
+                seconds,
+                daylight,
+                name: Vec::new(),
+            })
+            .collect(),
+        future: None,
+        leap_seconds: false,
+    };
+    // GNU 4.11.0 selects the first daylight type in this TZif fixture. An
+    // exponential probe skips its ten-day interval and selects the second.
+    let reference = base + 450 * 86400 + 12 * 3600;
+    assert_eq!(
+        zone.resolve_calendar(base + 14 * 3600, reference),
+        Some(base + 13 * 3600)
+    );
+}
+
+#[test]
+fn calendar_dst_lookup_defaults_to_one_hour_when_probes_fail() {
+    let base = 946_684_800;
+    let last_probe = 381 * (6 * 86400 + 23 * 3600);
+    for daylight in [false, true] {
+        for after_probe in [0, 1] {
+            let wall = base + if daylight { 14 } else { 12 } * 3600;
+            let stamp = wall - if daylight { 0 } else { 7200 };
+            let mut transitions = Vec::new();
+            if !daylight {
+                transitions.push((base - 3000 * 86400, 1));
+            }
+            transitions.push((stamp + last_probe + after_probe, usize::from(daylight)));
+            let zone = Zone {
+                transitions,
+                offsets: [(0, false), (7200, true)]
+                    .into_iter()
+                    .map(|(seconds, daylight)| Offset {
+                        seconds,
+                        daylight,
+                        name: Vec::new(),
+                    })
+                    .collect(),
+                future: None,
+                leap_seconds: false,
+            };
+            // Status-checked GNU probes put the last sample exactly here.
+            // One second beyond it triggers a one-hour assumption, even
+            // though the remote matching type differs by two hours.
+            let expected = if after_probe == 0 {
+                wall - if daylight { 7200 } else { 0 }
+            } else {
+                stamp + if daylight { -3600 } else { 3600 }
+            };
+            assert_eq!(
+                zone.resolve_calendar(wall, base + 4000 * 86400 + 12 * 3600),
+                Some(expected),
+                "daylight={daylight} after_probe={after_probe}"
+            );
+        }
+    }
+}
+
+#[test]
 fn real_zone_uses_64_bit_table_and_footer() {
     let path = directory().join("Australia/Sydney");
     let bytes = std::fs::read(path).unwrap();

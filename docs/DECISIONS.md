@@ -8024,19 +8024,35 @@ A synthetic POSIX transition on today's date also showed that GNU's `-daystart`
 retains the run-start DST offset at midnight; resolving midnight afresh gives
 different selections.
 
-**Clock regression (2026-11-15):** The zone differential now fixes both reference
-clocks, using `Plan::parse_started` for ferret and a test-only realtime preload
-for the GNU executable. At 2026-11-14T22:05Z with `AAA0BBB,317/0,318/0`, GNU's
-`yesterday` is exactly 24 hours earlier; ferret's calendar-day subtraction was
-one hour late. Earlier passing runs were a fixture-sampling gap, confirmed by
-injecting 17:30Z and 21:40Z into the original main test executable. Relative day
-units now use elapsed seconds. Relative arguments seed a later overlap from
-the reference instant's offset; explicit ISO arguments seed it from their local
-wall conversion, deferred so explicit offsets still avoid loading the zone.
-Hourly 48-hour windows cover the fixed synthetic rule and Sydney/New York's
-2024 spring and autumn transitions. The sweep also exposed the `-ls` recent
-window: exactly 180 days before through one hour after the captured query time,
-inclusive, replacing a 182.6-day approximation and a per-entry clock read.
+**Clock regression (2026-11-15), corrected in review round 1:** The zone
+differential fixes both clocks, using `Plan::parse_started` for ferret and a
+test-only realtime preload for GNU. At 2026-11-14T22:05Z in the synthetic
+zone, GNU keeps the reference DST flag during calendar subtraction, then
+normalises. The original resolver instead selected the target date's actual
+DST side. Earlier passes were a fixture-sampling gap, confirmed by injecting
+17:30Z and 21:40Z into the original test executable.
+
+The elapsed-day diagnosis in b4c0f568 was incorrect. It happened to agree
+throughout the first, seasonal-only sweep, which did not cross any change
+to a standard offset. At fixed 2026-11-14T22:05Z, Asuncion's `800 days ago`
+is one hour later than elapsed subtraction; Almaty's `1000 days ago` is one
+hour earlier.
+Apia rejects `yesterday` when it lands in the skipped 2011-12-30 civil date.
+The resolver retains the DST flag for day/week/month/year arithmetic.
+GNU probes in 6-day, 23-hour strides, earlier before later, up to 381 samples
+in each direction. With no matching flag it assumes a one-hour adjustment.
+Choosing the nearest type instead differs at Asuncion's October 15 relabel.
+
+Clock arguments seed a later overlap from the reference instant. Calendar
+arguments retain their conversion's pre-normalisation offset, which can
+differ from the reference after a standard-offset change. Explicit ISO
+arguments seed it from their local wall conversion, deferred so explicit
+offsets still avoid loading the zone. Hourly windows now cover political
+offset changes too. The `-ls` recent window remains exactly 180 days before
+through one hour after the captured query time, inclusive. The main UTC
+corpus anchors its clock to fresh fixture ctime and assigns relative mtimes;
+positive time rows must select a regular file. D148 records a separate GNU
+`now` anomaly found by the wider sweep.
 
 The original UTC differential corpus remains under UTC in a fresh process.
 Additional processes compare real find parsing, evaluation and actions under
@@ -8702,6 +8718,17 @@ No option has been implemented; the failing differential remains visible.
 
 > Dave (2026-11-17, in chat): Let's not copy bugs. Agree with your
 > recommendation. **Answer: B.**
+
+**Acted on (2026-11-18, branch `tz`, commit "own GNU's shifted clock
+instants as D148 exceptions"):** no product change; ferret already kept
+`now`, `today` and hour/minute/second units on the supplied instant. The
+zone differential owns exactly nine exceptions, `D148_EXCEPTIONS` in
+`find/tests/timezones.rs`: `now`, `today` and `24 hours ago` at
+2024-02-29T17:00Z in Asia/Almaty, 2014-10-25T21:00Z in Europe/Moscow and
+2007-12-09T07:00Z in America/Caracas. Each must still differ: ferret must
+match GNU's own `-newermt @instant`, and GNU must match that instant moved
+by +1 h (Almaty, Moscow) or -30 min (Caracas). Every other comparison must
+agree: 202,554 of 202,563, asserted by `differential_against_pinned_gnu`.
 
 ## D149 — Whether one name representation may regress at high cardinality
 

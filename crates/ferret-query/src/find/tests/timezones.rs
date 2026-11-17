@@ -5,6 +5,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use super::*;
 
+mod calendar;
+
 // 2026-11-14T22:05Z failed on main; the preceding observed runs passed at
 // roughly 17:30Z and 21:40Z because no fixture stamp exposed the wrong cutoff.
 pub(super) const OBSERVED: [u64; 3] = [1_794_693_900, 1_794_677_400, 1_794_692_400];
@@ -19,6 +21,51 @@ pub(super) fn oracle_at(now: u64) -> Command {
         .env("FERRET_TEST_FIND_NOW", now.to_string());
     command
 }
+
+/// D148 B: ferret keeps `now` and elapsed clock units on the supplied instant.
+/// GNU 4.11.0 reinterprets that instant's wall clock when it falls in the
+/// repeated hour of a backward standard-offset change, shifting its cutoff.
+/// These are the only owned disagreements in the zone differential. Each must
+/// still differ, by exactly `gnu_shift`, or the test fails and the row goes.
+struct ClockException {
+    zone: &'static str,
+    now: u64,
+    value: &'static str,
+    /// Seconds before `now` the argument means.
+    elapsed: u64,
+    /// Seconds GNU moves the cutoff from the actual instant.
+    gnu_shift: i64,
+    reason: &'static str,
+}
+
+#[rustfmt::skip]
+const D148_EXCEPTIONS: [ClockException; 9] = [
+    ClockException { zone: "Asia/Almaty", now: 1_709_226_000, value: "now", elapsed: 0, gnu_shift: 3600,
+        reason: "D148: +06 to +05 at 2024-02-29T18:00Z; GNU now reads 18:00Z" },
+    ClockException { zone: "Asia/Almaty", now: 1_709_226_000, value: "today", elapsed: 0, gnu_shift: 3600,
+        reason: "D148: GNU today is its shifted now, one hour late" },
+    ClockException { zone: "Asia/Almaty", now: 1_709_226_000, value: "24 hours ago", elapsed: 86_400, gnu_shift: 3600,
+        reason: "D148: GNU subtracts clock units from its shifted now" },
+    ClockException { zone: "Europe/Moscow", now: 1_414_270_800, value: "now", elapsed: 0, gnu_shift: 3600,
+        reason: "D148: +04 to +03 at 2014-10-25T22:00Z; GNU now reads 22:00Z" },
+    ClockException { zone: "Europe/Moscow", now: 1_414_270_800, value: "today", elapsed: 0, gnu_shift: 3600,
+        reason: "D148: GNU today is its shifted now, one hour late" },
+    ClockException { zone: "Europe/Moscow", now: 1_414_270_800, value: "24 hours ago", elapsed: 86_400, gnu_shift: 3600,
+        reason: "D148: GNU subtracts clock units from its shifted now" },
+    ClockException { zone: "America/Caracas", now: 1_197_183_600, value: "now", elapsed: 0, gnu_shift: -1800,
+        reason: "D148: -04 to -0430 at 2007-12-09T07:00Z; GNU now reads 06:30Z" },
+    ClockException { zone: "America/Caracas", now: 1_197_183_600, value: "today", elapsed: 0, gnu_shift: -1800,
+        reason: "D148: GNU today is its shifted now, 30 minutes early" },
+    ClockException { zone: "America/Caracas", now: 1_197_183_600, value: "24 hours ago", elapsed: 86_400, gnu_shift: -1800,
+        reason: "D148: GNU subtracts clock units from its shifted now" },
+];
+
+/// The zone differential's comparison count: one per zone mode, sampled
+/// instant and expression. A drop means part of the matrix stopped running.
+const COMPARISONS: usize = 202_563;
+
+/// What one zone process compared, reported to the parent on stdout.
+const TALLY: &str = "ferret-tz-tally";
 
 fn instants() -> impl Iterator<Item = u64> {
     OBSERVED.into_iter().chain(
@@ -40,7 +87,25 @@ pub(super) fn differential() {
     let bad_file = std::env::temp_dir().join(format!("ferret-bad-zone-{}", std::process::id()));
     fs::write(&bad_file, b"not TZif").unwrap();
     let bad_zone = format!(":{}", bad_file.display());
+    // The interposer must freeze find itself without changing -exec children.
+    let child = gnu::output(oracle_at(0).arg(&bad_file).args([
+        "-exec",
+        "sh",
+        "-c",
+        r#"test -z "${LD_PRELOAD+x}" && test "$(date +%s)" -gt 1"#,
+        ";",
+        "-print",
+    ]));
+    assert!(child.status.success() && child.stderr.is_empty());
+    assert!(!child.stdout.is_empty(), "oracle clock leaked into -exec");
+    let mut failed_zones = Vec::new();
+    let (mut total, mut excepted) = (0, 0);
     for zone in [
+        "America/Asuncion",
+        "Asia/Almaty",
+        "Pacific/Apia",
+        "Europe/Moscow",
+        "America/Caracas",
         "UTC",
         "Australia/Sydney",
         "America/New_York",
@@ -87,10 +152,37 @@ pub(super) fn differential() {
             }
             _ => {}
         }
-        let status = command.status().unwrap();
-        assert!(status.success(), "zone {zone}");
+        let output = command.output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if !output.status.success() {
+            print!("{stdout}");
+            eprint!("{}", String::from_utf8_lossy(&output.stderr));
+            failed_zones.push(zone.to_owned());
+            continue;
+        }
+        let tally = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix(TALLY))
+            .unwrap_or_else(|| panic!("{zone} reported no tally"));
+        let [zone_total, zone_excepted] = [0, 1].map(|field| {
+            tally
+                .split_whitespace()
+                .nth(field)
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        });
+        total += zone_total;
+        excepted += zone_excepted;
     }
     fs::remove_file(bad_file).unwrap();
+    assert!(failed_zones.is_empty(), "differing zones: {failed_zones:?}");
+    println!(
+        "zone differential: {} agree, {excepted} D148 exceptions, {total} comparisons",
+        total - excepted
+    );
+    assert_eq!(excepted, D148_EXCEPTIONS.len());
+    assert_eq!(total, COMPARISONS);
 }
 
 #[test]
@@ -115,16 +207,40 @@ fn zone_process() {
         return;
     }
     assert!(!super::super::zone::loaded());
-    for now in instants() {
-        compare_at(&zone, now);
+    let mut tally = Tally::default();
+    for now in calendar::instants(&zone).unwrap_or_else(|| instants().collect()) {
+        compare_at(&zone, now, &mut tally);
     }
+    assert!(
+        tally.differences.is_empty(),
+        "{}",
+        tally.differences.join("\n")
+    );
+    for (row, seen) in D148_EXCEPTIONS.iter().zip(tally.seen) {
+        let expected = usize::from(row.zone == zone);
+        assert_eq!(
+            seen, expected,
+            "{}: {zone} compared it {seen} times",
+            row.reason
+        );
+    }
+    println!("{TALLY} {} {}", tally.total, tally.excepted);
 }
 
-fn compare_at(zone: &str, now: u64) {
+#[derive(Default)]
+struct Tally {
+    total: usize,
+    excepted: usize,
+    seen: [usize; D148_EXCEPTIONS.len()],
+    differences: Vec<String>,
+}
+
+fn compare_at(zone: &str, now: u64, tally: &mut Tally) {
+    let differences = &mut tally.differences;
     let tree = Tree::new("timezones");
     let started = UNIX_EPOCH + Duration::from_secs(now);
     let run = |args: &[OsString]| run_at(args, started);
-    let stamps = [
+    let mut stamps = vec![
         0,
         1704067200,
         1710052200,
@@ -159,6 +275,9 @@ fn compare_at(zone: &str, now: u64) {
         now + 3600,
         now + 3601,
     ];
+    if calendar::ZONES.contains(&zone) {
+        stamps.extend(calendar::stamps(now));
+    }
     for (index, stamp) in stamps.into_iter().enumerate() {
         let path = tree.0.join(format!("stamp-{index}"));
         fs::write(&path, b"").unwrap();
@@ -184,6 +303,10 @@ fn compare_at(zone: &str, now: u64) {
     }
     // Neither an ordinary plan nor an epoch-only directive may open a
     // zone file. Explicit ISO offsets bypass local-zone selection too.
+    // ZONE is an immutable process snapshot. Only the first instant starts
+    // unloaded; repeating this assertion after loading cannot observe reads.
+    // The first pass exercises every zone-independent expression before any
+    // local conversion, and later passes check the snapshot stays loaded.
     let already_loaded = super::super::zone::loaded();
     for expression in [
         vec!["-name", "*.txt"],
@@ -191,8 +314,6 @@ fn compare_at(zone: &str, now: u64) {
         vec!["-printf", "%T@ %Ts"],
         vec!["-newermt", "now"],
         vec!["-newermt", "today"],
-        vec!["-newermt", "yesterday"],
-        vec!["-newermt", "1 day ago"],
         vec!["-newermt", "2024-01-01T10:00Z"],
         vec!["-newermt", "2024-01-01T10:00+05:30"],
     ] {
@@ -204,7 +325,7 @@ fn compare_at(zone: &str, now: u64) {
             "{expression:?}"
         );
     }
-    for expression in [
+    let mut expressions = vec![
         vec!["-printf", "%p %T@ %Tc %TZ %Tk %Tz %t %AT %AZ %CT %CZ\n"],
         vec!["-ls"],
         vec!["-daystart", "-mtime", "0"],
@@ -269,6 +390,13 @@ fn compare_at(zone: &str, now: u64) {
         ],
         vec![
             "-newermt",
+            "2024-01-01T00:00+05:30",
+            ",",
+            "-newermt",
+            "2024-11-03 01:30",
+        ],
+        vec![
+            "-newermt",
             "2024-07-01T00:00+05:30",
             ",",
             "-newermt",
@@ -280,7 +408,25 @@ fn compare_at(zone: &str, now: u64) {
         vec!["-newermt", "2024-01-01T10:00Z"],
         vec!["-newermt", "2024-01-01T10:00+05:30"],
         vec!["-newermt", "2024-01-01T10:00"],
-    ] {
+    ];
+    if calendar::ZONES.contains(&zone) {
+        expressions.extend(calendar::EXPRESSIONS.map(|value| vec!["-newermt", value]));
+        let seeds = match zone {
+            "Asia/Almaty" => Some((
+                ["1000 days ago", "33 months ago", "3 years ago"],
+                "2024-02-29 23:30",
+            )),
+            "America/Asuncion" => Some((
+                ["800 days ago", "27 months ago", "3 years ago"],
+                "2024-03-23 23:30",
+            )),
+            _ => None,
+        };
+        if let Some((values, date)) = seeds {
+            expressions.extend(values.map(|value| vec!["-newermt", value, ",", "-newermt", date]));
+        }
+    }
+    for expression in expressions {
         let expression: Vec<_> = ["-type", "f", "("]
             .into_iter()
             .chain(expression)
@@ -299,30 +445,65 @@ fn compare_at(zone: &str, now: u64) {
         }
         let gnu = gnu::output(oracle.arg(&tree.0).args(&expression));
         let args = tree.args(&expression);
+        let plan = Plan::parse_started(&args, started, &crate::find::process_options());
+        let case = format!("{zone} now={now} {expression:?}");
+        tally.total += 1;
+        let exception = D148_EXCEPTIONS.iter().position(|row| {
+            row.zone == zone && row.now == now && expression[3..] == ["-newermt", row.value, ")"]
+        });
         if !gnu.status.success() {
-            assert!(
-                Plan::parse_started(&args, started, &crate::find::process_options()).is_err(),
-                "gap accepted {zone} now={now} {expression:?}"
-            );
+            if plan.is_ok() {
+                differences.push(format!("gap accepted: {case}"));
+            }
             continue;
         }
-        let (outcome, output) = run(&args);
-        assert_eq!(outcome.errors, 0, "{zone} now={now} {expression:?}");
-        assert_eq!(
-            records(&output.bytes, b'\n')
-                .iter()
-                .map(|line| String::from_utf8_lossy(line).into_owned())
-                .collect::<Vec<_>>(),
-            records(&gnu.stdout, b'\n')
-                .iter()
-                .map(|line| String::from_utf8_lossy(line).into_owned())
-                .collect::<Vec<_>>(),
-            "{zone} now={now} {expression:?}"
-        );
+        let Ok(plan) = plan else {
+            differences.push(format!("date rejected: {case}"));
+            continue;
+        };
+        let mut output = Output::default();
+        let outcome = plan.run(&mut plan.live_source(), &mut output).unwrap();
+        assert_eq!(outcome.errors, 0, "{case}");
+        let differs = records(&output.bytes, b'\n') != records(&gnu.stdout, b'\n');
+        let Some(index) = exception else {
+            if differs {
+                differences.push(format!("selection differs: {case}"));
+            }
+            continue;
+        };
+        let exception = &D148_EXCEPTIONS[index];
+        tally.seen[index] += 1;
+        tally.excepted += 1;
+        if !differs {
+            differences.push(format!("D148 exception now agrees: {case}"));
+            continue;
+        }
+        // Ferret selects GNU's own answer for the actual instant; GNU's
+        // answer is that instant moved by the documented shift.
+        let instant = now as i64 - exception.elapsed as i64;
+        let gnu_at = |stamp: i64| {
+            let at = gnu::output(oracle_at(now).env("TZ", zone).arg(&tree.0).args([
+                "-type",
+                "f",
+                "-newermt",
+                &format!("@{stamp}"),
+            ]));
+            assert!(at.status.success(), "{case}");
+            at.stdout
+        };
+        if records(&output.bytes, b'\n') != records(&gnu_at(instant), b'\n') {
+            differences.push(format!(
+                "{}: ferret left the instant: {case}",
+                exception.reason
+            ));
+        }
+        if records(&gnu.stdout, b'\n') != records(&gnu_at(instant + exception.gnu_shift), b'\n') {
+            differences.push(format!("{}: GNU shift changed: {case}", exception.reason));
+        }
     }
 }
 
-fn in_zones(zones: &[&str]) -> Option<String> {
+pub(super) fn in_zones(zones: &[&str]) -> Option<String> {
     if let Ok(zone) = std::env::var("FERRET_TEST_FIND_ZONE") {
         return Some(zone);
     }
@@ -346,7 +527,7 @@ fn in_zones(zones: &[&str]) -> Option<String> {
 }
 
 #[test]
-fn relative_days_use_elapsed_time_across_dst() {
+fn calendar_days_retain_reference_dst_across_seasonal_changes() {
     let Some(zone) = in_zones(&[
         "UTC",
         "Australia/Sydney",
@@ -356,8 +537,8 @@ fn relative_days_use_elapsed_time_across_dst() {
         return;
     };
     let tree = Tree::new("relative-days");
-    // The old calendar subtraction shifted these strict boundaries by an
-    // hour across DST, including the reported 2026-11-14T22:05Z failure.
+    // Seasonal-only changes make calendar subtraction with retained DST
+    // equal elapsed days. The political-offset cases live in calendar.rs.
     for now in instants() {
         let started = UNIX_EPOCH + Duration::from_secs(now) + Duration::from_nanos(123_456_789);
         for (value, days) in [
@@ -419,7 +600,7 @@ fn date_arguments_seed_later_dst_overlap() {
         )
     };
     let tree = Tree::new("date-offset-guess");
-    // Elapsed dates retain the reference offset even when their result lies
+    // Relative dates retain the reference seed even when their result lies
     // across DST. Explicit ISO offsets also seed GNU's next local conversion.
     for (now, expected) in cases {
         let started = UNIX_EPOCH + Duration::from_secs(now);
@@ -430,6 +611,7 @@ fn date_arguments_seed_later_dst_overlap() {
             ("2 days ago", expected),
             ("24 hours ago", expected),
             ("2024-01-01T00:00Z", january),
+            ("2024-01-01T00:00+05:30", january),
             ("2024-07-01T00:00+05:30", july),
         ] {
             for (name, seconds) in [("edge-equal", cutoff), ("edge-after", cutoff + 1)] {
