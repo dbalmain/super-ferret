@@ -4,7 +4,10 @@
 //! write. The sort moves row numbers, never names: the names stay where
 //! [`RowNames`] put them.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+
+use ferret_threads::lock;
 
 use intpack::pfor128;
 
@@ -103,14 +106,14 @@ fn splitters(names: &RowNames, parts: usize) -> Vec<u64> {
 
 /// A row's place in its part's sort: eight bytes of its name, as
 /// [`RowNames::digit`] gives them, then the row.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Entry {
     key: u64,
     row: u32,
 }
 
-/// Sorts the names of `rows` (ascending), the rows of one name range:
-/// writes each distinct name's first row to `firsts` and its row count to
+/// Sorts the names of `rows` (ascending), the rows of one name range, in
+/// `entries`, which holds them: writes each distinct name's first row to `firsts` and its row count to
 /// `counts`, in name order, and each row's local key (its name's index in
 /// `firsts`) to `ids`. Returns how many distinct names it found.
 ///
@@ -123,16 +126,20 @@ struct Entry {
 fn sort_part(
     names: &RowNames,
     rows: impl Iterator<Item = u32>,
+    entries: &mut [Entry],
     firsts: &mut [u32],
     counts: &mut [u32],
     ids: &[AtomicU32],
 ) -> usize {
-    let mut entries: Vec<Entry> = rows
-        .map(|row| Entry {
+    let mut n = 0;
+    for (entry, row) in entries.iter_mut().zip(rows) {
+        *entry = Entry {
             key: names.digit(row, 0),
             row,
-        })
-        .collect();
+        };
+        n += 1;
+    }
+    let entries = &mut entries[..n];
     // The first entry of each distinct name, as a bit per entry.
     let mut firsts_at = vec![0u64; entries.len().div_ceil(64)];
     let mut mark = |i: usize| firsts_at[i / 64] |= 1 << (i % 64);
@@ -218,9 +225,20 @@ fn sort(names: &RowNames, threads: usize) -> Sorted {
     let spans = (0..parts as u8)
         .zip(spans(&mut distinct, &sizes))
         .zip(spans(&mut counts, &sizes));
+    // The entries of the parts being sorted, one buffer a thread, allocated
+    // here as one: buffers a worker allocated and freed would stay in its
+    // allocator's arena (about 60 MiB at 10M rows) through the encode.
+    let most = sizes.iter().copied().max().unwrap_or(0);
+    let mut buffers = vec![Entry::default(); threads * most];
+    let buffers = Mutex::new(buffers.chunks_mut(most.max(1)).collect::<Vec<_>>());
     let found = fan_out(spans.collect(), threads, |((p, firsts), counts)| {
         let mine = (0..rows as u32).filter(|&row| part[row as usize] == p);
-        sort_part(names, mine, firsts, counts, &ids)
+        let entries = lock(&buffers)
+            .pop()
+            .unwrap_or_else(|| unreachable!("a buffer a thread"));
+        let found = sort_part(names, mine, entries, firsts, counts, &ids);
+        lock(&buffers).push(entries);
+        found
     });
     // Each part's first distinct name, as the parts' tables close up.
     let (mut firsts, mut at, mut from) = (Vec::with_capacity(parts), 0, 0);
