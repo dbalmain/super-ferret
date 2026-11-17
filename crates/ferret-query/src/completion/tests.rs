@@ -527,11 +527,7 @@ fn spawn_failure_still_emits_every_group() {
     let threads = 4;
     // (thread whose spawn fails, whether the caller works alone)
     for (fail, alone) in [(0, true), (1, false), (3, false), (threads, true)] {
-        let _seams = seam::Seams {
-            fail_spawn_at: Some(fail),
-            ..Default::default()
-        }
-        .set();
+        let _hooks = ferret_threads::Hooks::refusing(fail..fail + 1).set();
         let caller = std::thread::current().id();
         let mut tasks = (0..32).map(|task| (1, task));
         let mut emitted = Vec::new();
@@ -570,11 +566,7 @@ fn spawn_failure_still_emits_every_group() {
 #[test]
 fn a_refused_walk_spawn_is_reported() {
     let threads = 2;
-    let _seams = seam::Seams {
-        fail_spawn_at: Some(threads),
-        ..Default::default()
-    }
-    .set();
+    let _hooks = ferret_threads::Hooks::refusing(threads..threads + 1).set();
     let ran = AtomicBool::new(false);
     let result = lane_groups(
         threads,
@@ -866,11 +858,8 @@ fn active_handoffs_publish_synchronously_on_serial_and_spawn_fallback_paths() {
         return;
     }
     for (threads, fail_spawn_at) in [(1, None), (2, Some(0)), (2, Some(2))] {
-        let _seams = seam::Seams {
-            fail_spawn_at,
-            ..Default::default()
-        }
-        .set();
+        let _hooks =
+            ferret_threads::Hooks::refusing(fail_spawn_at.map_or(0..0, |i| i..i + 1)).set();
         let mut tasks = (0..4).map(|task| (1, task));
         let mut emitted = Vec::new();
         completion_groups_with_handoff(
@@ -901,11 +890,8 @@ fn refused_synchronous_handoffs_stop_without_writing_the_hosts_flag() {
         return;
     }
     for (threads, fail_spawn_at) in [(1, None), (2, Some(0)), (2, Some(2))] {
-        let _seams = seam::Seams {
-            fail_spawn_at,
-            ..Default::default()
-        }
-        .set();
+        let _hooks =
+            ferret_threads::Hooks::refusing(fail_spawn_at.map_or(0..0, |i| i..i + 1)).set();
         let flag = AtomicBool::new(false);
         let mut tasks = (0..4).map(|task| (1, task));
         let mut emitted = Vec::new();

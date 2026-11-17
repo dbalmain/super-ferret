@@ -1232,7 +1232,7 @@ fn ignored_tags_and_special_rows_validate_before_access() {
 /// not.
 #[test]
 fn a_load_is_the_same_whatever_threads_start() {
-    use crate::fan_out::seam::Seams;
+    use ferret_threads::Hooks;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
@@ -1254,13 +1254,12 @@ fn a_load_is_the_same_whatever_threads_start() {
     let convert = |dir: &Path, fail_from: Option<usize>| {
         // Four cores whatever the machine has, so the build is parallel
         // with one available CPU too.
-        let seams = Seams {
-            fail_from,
+        let hooks = Arc::new(Hooks {
+            refuse: fail_from.unwrap_or(usize::MAX)..usize::MAX,
             cores: Some(4),
-            ..Seams::default()
-        };
-        let asked = Arc::clone(&seams.asked);
-        let _seams = seams.set();
+            ..Hooks::default()
+        });
+        let _hooks = hooks.set();
         let converted = match LazyCatalog::open(dir) {
             Ok(Some(catalog)) => catalog.load_all(),
             Ok(None) => panic!("no catalog"),
@@ -1276,7 +1275,7 @@ fn a_load_is_the_same_whatever_threads_start() {
                 names
             })
             .map_err(|e| format!("{e:?}"));
-        (names, asked.load(Ordering::Relaxed))
+        (names, hooks.asked.load(Ordering::Relaxed))
     };
     let (clean, asked) = convert(&scratch.path, None);
     assert!(clean.as_ref().unwrap().len() >= 40_000);
@@ -1316,18 +1315,16 @@ fn a_load_is_the_same_whatever_threads_start() {
 /// thread alone.
 #[test]
 fn a_small_load_starts_no_thread() {
-    use crate::fan_out::seam::Seams;
     use std::sync::atomic::Ordering;
 
     let bytes = sample("decode-load-small");
     let scratch = Scratch::new("decode-load-small-lazy");
     write_catalog(&scratch.path, &bytes);
-    let seams = Seams::default();
-    let asked = std::sync::Arc::clone(&seams.asked);
-    let _seams = seams.set();
+    let hooks = std::sync::Arc::new(ferret_threads::Hooks::default());
+    let _hooks = hooks.set();
     let catalog = LazyCatalog::open(&scratch.path).unwrap().unwrap();
     catalog.load_all().unwrap();
-    assert_eq!(asked.load(Ordering::Relaxed), 0);
+    assert_eq!(hooks.asked.load(Ordering::Relaxed), 0);
 }
 
 /// A names table and its name table, checked in ranges on several threads,
@@ -1343,7 +1340,7 @@ fn a_small_load_starts_no_thread() {
 /// ranges, refuses it on any number of threads.
 #[test]
 fn a_names_table_checked_in_ranges_fails_as_one_pass_does() {
-    use crate::fan_out::seam::Seams;
+    use ferret_threads::Hooks;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
@@ -1387,14 +1384,13 @@ fn a_names_table_checked_in_ranges_fails_as_one_pass_does() {
     let bytes = std::fs::read(super::snapshot(&scratch.path)).unwrap();
     // The decode's result on `cores` cores, and whether it asked for helpers.
     let decode = |bytes: &[u8], cores| {
-        let seams = Seams {
+        let hooks = Arc::new(Hooks {
             cores: Some(cores),
-            ..Seams::default()
-        };
-        let asked = Arc::clone(&seams.asked);
-        let _seams = seams.set();
+            ..Hooks::default()
+        });
+        let _hooks = hooks.set();
         let result = Catalog::from_bytes(resigned(bytes.to_vec())).map(drop);
-        (result, asked.load(Ordering::Relaxed) > 0)
+        (result, hooks.asked.load(Ordering::Relaxed) > 0)
     };
     assert_eq!(decode(&bytes, 1), (Ok(()), false));
     assert_eq!(decode(&bytes, 4), (Ok(()), true));
@@ -1447,11 +1443,11 @@ fn a_names_table_checked_in_ranges_fails_as_one_pass_does() {
             let mut corrupt = bytes.clone();
             corrupt[last] = byte;
             for cores in [1, 4] {
-                let seams = Seams {
+                let _hooks = Arc::new(Hooks {
                     cores: Some(cores),
-                    ..Seams::default()
-                };
-                let _seams = seams.set();
+                    ..Hooks::default()
+                })
+                .set();
                 let catalog = Catalog::from_bytes(resigned(corrupt.clone())).unwrap();
                 assert_eq!(
                     catalog.name_table().verify(),

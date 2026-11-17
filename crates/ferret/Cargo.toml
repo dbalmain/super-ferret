@@ -17,6 +17,7 @@ ferret-crawl.workspace = true
 ferret-index.workspace = true
 ferret-policy.workspace = true
 ferret-query.workspace = true
+ferret-threads.workspace = true
 ferret-verify.workspace = true
 
 [lints]

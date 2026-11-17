@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::{fmt, io};
 
 use crate::batch::{Stat, WorkTreeKind};
-use crate::fan_out::fan_out;
+use crate::fan_out;
 use crate::format::{
     self, COLUMNS, Column, Facts, Layout, PAIR_ROW, SECTIONS, Section, TABLE_END, u32_at,
 };

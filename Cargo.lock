@@ -86,6 +86,7 @@ dependencies = [
  "ferret-index",
  "ferret-policy",
  "ferret-query",
+ "ferret-threads",
  "ferret-verify",
 ]
 
@@ -110,6 +111,7 @@ name = "ferret-catalog"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "ferret-threads",
  "intpack",
 ]
 
@@ -120,6 +122,7 @@ dependencies = [
  "blake3",
  "ferret-catalog",
  "ferret-policy",
+ "ferret-threads",
  "rustix",
 ]
 
@@ -129,6 +132,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "ferret-text",
+ "ferret-threads",
  "intpack",
 ]
 
@@ -143,6 +147,7 @@ dependencies = [
  "ferret-catalog",
  "ferret-index",
  "ferret-text",
+ "ferret-threads",
  "ferret-verify",
  "memchr",
  "rustix",

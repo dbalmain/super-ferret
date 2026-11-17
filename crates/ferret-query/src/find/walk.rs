@@ -24,7 +24,7 @@ use ferret_catalog::{InoId, Kind, NameId, Target, Tree};
 use rustix::fs::{AtFlags, CWD, readlinkat};
 
 use super::Options;
-use crate::threads::lock;
+use ferret_threads::lock;
 
 mod catalog;
 mod live;

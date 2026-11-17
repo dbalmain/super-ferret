@@ -70,17 +70,16 @@ use std::sync::Mutex;
 #[cfg(test)]
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
-use std::thread::Scope;
 use std::time::Duration;
 
 use ferret_catalog::{Catalog, InoId, Kind, NameId, Target};
 use ferret_index::Certainty;
+use ferret_threads::{lock, on_drop, on_panic, spawn_up_to, wait};
 use ferret_verify::MatchStats;
 
 use crate::expr::{Test, Truth};
 use crate::plan::{ReadRequest, ReadVersion, Reader};
 use crate::run::NameTester;
-use crate::threads::{lock, spawn_named};
 use crate::{ContentAtom, DocNames, Query, Row, RunError, Stats};
 
 mod ledger;
@@ -89,7 +88,7 @@ mod ring;
 mod settle;
 
 use ledger::Ledger;
-use ring::{Batch, LostOnPanic, Placed, Pool, StopOnDrop};
+use ring::{Batch, Placed, Pool};
 use settle::{Hand, Matched, Outcome};
 
 /// Makes one [`Reader`] per verifying thread. Each reader is used by one
@@ -178,15 +177,15 @@ impl Query {
                     // spawn or a panic included, so the scope can join
                     // them. Installed before the first spawn: a worker
                     // already started waits for room until it is stopped.
-                    let _stop = StopOnDrop(&pool);
+                    let _stop = on_drop(|| pool.halt());
                     // A thread that cannot be created leaves the run with
                     // the workers that were; the output does not depend on
                     // how many there are.
-                    let started = (0..threads)
-                        .take_while(|&i| {
-                            spawn(scope, i, || pool.work(&scan, fork, &stopped)).is_ok()
-                        })
-                        .count();
+                    let started = spawn_up_to(scope, "ferret-verify", 0..threads, |_| {
+                        || pool.work(&scan, fork, &stopped)
+                    })
+                    .handles
+                    .len();
                     let mut read = fork();
                     if started == 0 {
                         return scan.alone(&mut *read, emit);
@@ -527,7 +526,7 @@ impl Pool {
     /// One worker: claim batches in order and post each position as it
     /// finishes, until none is left or the pool stops.
     fn work(&self, scan: &Scan<'_, '_, '_>, fork: &Fork<'_>, stopped: &(dyn Fn() -> bool + Sync)) {
-        let _lost = LostOnPanic(self);
+        let _lost = self.lost_on_panic();
         let mut read = fork();
         let mut hand = Hand::new(&mut *read, &scan.query.atoms);
         let mut names = NameTester::new(scan.query, scan.catalog, scan.stopped);
@@ -579,15 +578,6 @@ impl Pool {
     }
 }
 
-/// Starts worker `i` on the scope.
-fn spawn<'scope>(
-    scope: &'scope Scope<'scope, '_>,
-    i: usize,
-    work: impl FnOnce() + Send + 'scope,
-) -> std::io::Result<()> {
-    spawn_named(scope, i, "ferret-verify", work).map(drop)
-}
-
 /// Test-only hooks into the pool, set per test thread: a spawn that fails,
 /// and a signal when a worker starts waiting for bytes.
 #[cfg(test)]
@@ -600,9 +590,6 @@ pub(crate) mod seam {
 
     #[derive(Clone, Default)]
     pub(crate) struct Seams {
-        /// The thread whose spawn fails: worker `i`, or `threads` for the
-        /// completion producer.
-        pub fail_spawn_at: Option<usize>,
         /// Called, under the budget lock, when a worker sleeps for bytes.
         pub on_budget_wait: Option<Arc<dyn Fn() + Send + Sync>>,
         /// Called on the calling thread when the run is over and its state
@@ -627,14 +614,8 @@ pub(crate) mod seam {
 
         /// Sets the calling thread's seams until the guard drops.
         pub(crate) fn set(self) -> impl Drop {
-            struct Reset;
-            impl Drop for Reset {
-                fn drop(&mut self) {
-                    SEAMS.with(|seams| *seams.borrow_mut() = Seams::default());
-                }
-            }
             SEAMS.with(|seams| *seams.borrow_mut() = self);
-            Reset
+            ferret_threads::on_drop(|| SEAMS.with(|seams| *seams.borrow_mut() = Seams::default()))
         }
 
         pub(crate) fn waiting_for_bytes(&self) {

@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 ferret-policy.workspace = true
 ferret-catalog.workspace = true
+ferret-threads.workspace = true
 rustix.workspace = true
 blake3 = "1" # content hashes (D4); CC0-1.0 OR Apache-2.0
 

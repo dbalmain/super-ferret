@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 ferret-text.workspace = true
 intpack.workspace = true
+ferret-threads.workspace = true
 blake3 = "1" # segment section and chunk checksums; matches catalog
 
 [lints]

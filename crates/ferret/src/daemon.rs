@@ -96,7 +96,7 @@ enum ClientMessage {
 /// singleton loser connects to the winning host and exits successfully.
 pub fn main() -> ExitCode {
     // While the process has one thread, growing the table costs nothing.
-    ferret_query::reserve_descriptor_table();
+    ferret_threads::reserve_descriptor_table();
     match run(std::env::args_os().skip(1)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

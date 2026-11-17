@@ -44,11 +44,11 @@ cycles. This block is enforced: `crates/ferret/tests/layering.rs` fails when a
 crate's `Cargo.toml` disagrees with it.
 
 ```text
-ferret         → ferret-query, ferret-crawl, ferret-catalog, ferret-index, ferret-verify, ferret-policy
-ferret-query   → ferret-index (the candidate seam only), ferret-catalog, ferret-verify, ferret-text, rustix, memchr (line ends when streaming a document)
-ferret-crawl   → ferret-policy, ferret-catalog, rustix, blake3
-ferret-index   → ferret-text, intpack (git dependency pinned by rev — D59), blake3 (segment checksums)
-ferret-catalog → blake3 (checkpoint integrity), intpack (git dependency pinned by rev — D59)
+ferret         → ferret-query, ferret-crawl, ferret-catalog, ferret-index, ferret-verify, ferret-policy, ferret-threads
+ferret-query   → ferret-index (the candidate seam only), ferret-catalog, ferret-verify, ferret-text, ferret-threads, rustix, memchr (line ends when streaming a document)
+ferret-crawl   → ferret-policy, ferret-catalog, ferret-threads, rustix, blake3
+ferret-index   → ferret-text, ferret-threads, intpack (git dependency pinned by rev — D59), blake3 (segment checksums)
+ferret-catalog → ferret-threads, blake3 (checkpoint integrity), intpack (git dependency pinned by rev — D59)
 ferret-verify  → ferret-text (the phrase matcher tokenizes documents — S2), regex, regex-syntax (the regex-to-trigram derivation — S3), memchr (line ends around a required run's hits)
 ferret-policy  → (std only)
 ferret-text    → (std only)

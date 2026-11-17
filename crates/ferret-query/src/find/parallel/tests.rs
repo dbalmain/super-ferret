@@ -456,11 +456,7 @@ fn a_refused_worker_spawn_leaves_the_walk_to_the_rest() {
     let mut expected = expected.records.lock().unwrap().clone();
     expected.sort();
     for fail in [1, 3] {
-        let _seams = crate::verify::seam::Seams {
-            fail_spawn_at: Some(fail),
-            ..Default::default()
-        }
-        .set();
+        let _hooks = ferret_threads::Hooks::refusing(fail..fail + 1).set();
         let (outcome, output) = tree.run(&["-print"], 4);
         assert_eq!(outcome.errors, 0, "{:?}", output.errors);
         let mut records = output.records.lock().unwrap().clone();

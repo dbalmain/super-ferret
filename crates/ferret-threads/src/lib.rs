@@ -82,7 +82,7 @@ pub struct Shortfall {
 
 /// Starts `work` as thread `i` of its kind on `scope`, named `name` for
 /// profiles. A refusal is an `Err`: a real one (`EAGAIN` under
-/// `RLIMIT_NPROC`), one injected by [`Hooks::refuse_from`], or in debug
+/// `RLIMIT_NPROC`), one injected by [`Hooks::refuse`], or in debug
 /// builds one asked for by `FERRET_TEST_REFUSE_THREADS`. The process's first
 /// start reserves the descriptor table. The thread inherits this one's
 /// context.
@@ -95,7 +95,7 @@ pub fn spawn<'s, R: Send + 's>(
     let context = Context::current();
     if let Some(hooks) = &context.hooks {
         hooks.asked.fetch_add(1, Ordering::Relaxed);
-        if hooks.refuse_from.is_some_and(|from| i >= from) {
+        if hooks.refuse.contains(&i) {
             return Err(io::Error::other("injected spawn failure"));
         }
     }
@@ -349,9 +349,9 @@ fn note(shortfall: &Shortfall) {
 /// inherited by every thread started from it through this crate.
 #[derive(Debug, Default)]
 pub struct Hooks {
-    /// Refuses thread `i` at or past this, as `RLIMIT_NPROC` would. [`fork`]
-    /// starts thread 0.
-    pub refuse_from: Option<usize>,
+    /// Refuses the threads with these indices; `i..` refuses them as
+    /// `RLIMIT_NPROC` would. [`fork`] starts thread 0.
+    pub refuse: Range<usize>,
     /// What [`cores`] reports.
     pub cores: Option<usize>,
     /// Thread starts asked for, refused or not.
@@ -359,10 +359,10 @@ pub struct Hooks {
 }
 
 impl Hooks {
-    /// Hooks refusing every thread from `i` on.
-    pub fn refusing_from(i: usize) -> Arc<Self> {
+    /// Hooks refusing the threads with indices in `refuse`.
+    pub fn refusing(refuse: Range<usize>) -> Arc<Self> {
         Arc::new(Self {
-            refuse_from: Some(i),
+            refuse,
             ..Self::default()
         })
     }

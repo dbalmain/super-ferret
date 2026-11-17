@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use super::output::OutputBuffer;
 use super::printf::Format;
 use super::{DirectoryHandle, Effects, Entry, EvaluationError, FileKind, WalkError};
-use crate::threads::lock;
+use ferret_threads::lock;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Action {

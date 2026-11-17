@@ -316,11 +316,7 @@ fn a_failed_spawn_neither_hangs_nor_changes_the_output() {
         let query = "grep:needle OR name:hold";
         let one = comparable(run(&fx, query, 1, &five_script(), None, all));
         for fail_at in [1, 3, 0] {
-            let _seams = Seams {
-                fail_spawn_at: Some(fail_at),
-                ..Seams::default()
-            }
-            .set();
+            let _hooks = ferret_threads::Hooks::refusing(fail_at..fail_at + 1).set();
             let output = run(&fx, query, 4, &five_script(), None, all);
             assert_eq!(
                 report(&output.1).threads,

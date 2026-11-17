@@ -7,7 +7,7 @@
 use intpack::pfor128;
 
 use super::{END, HEADER, MAX_SHARED, PAD, Packed, UNIT, UNIT_SHIFT, VALUES, put_varint};
-use crate::fan_out::fan_out;
+use crate::fan_out;
 
 /// Every row's name, back to back in row order: what [`write()`] sorts.
 #[derive(Default)]
@@ -59,7 +59,7 @@ const BUILD_THREADS: usize = 8;
 pub(crate) fn write(names: RowNames) -> Option<Vec<u8>> {
     let threads = match names.rows() < PARALLEL_ROWS {
         true => 1,
-        false => crate::fan_out::cores().min(BUILD_THREADS),
+        false => ferret_threads::cores().min(BUILD_THREADS),
     };
     write_with(names, threads)
 }

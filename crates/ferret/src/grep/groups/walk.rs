@@ -4,9 +4,10 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ferret_query::Lane;
 use ferret_query::find::schedule::{self, Schedule, Step, Visitor};
 use ferret_query::find::{EntrySource, LiveWalk};
-use ferret_query::{Lane, Shortfall};
+use ferret_threads::Shortfall;
 
 use super::job::{Job, Observed, Scratch};
 use super::publish::{Handoff, Search, weight};

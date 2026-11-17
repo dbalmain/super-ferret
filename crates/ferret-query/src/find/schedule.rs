@@ -11,9 +11,10 @@
 //! whose next step is such a search says so ([`Visitor::holding`]), and the
 //! task then lends before it rather than after.
 
-use crate::threads::lock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+
+use ferret_threads::{Shortfall, lock, on_panic, spawn_up_to, wait};
 
 /// A walk that can lend part of its remaining work to another worker.
 pub trait Split: Send + Sized {
@@ -82,7 +83,7 @@ pub struct Schedule<'q> {
     pub on_panic: Option<&'q (dyn Fn() + Sync)>,
     /// Called on the calling thread when the system refuses a worker, with
     /// how many the walk then runs on.
-    pub on_refused: Option<&'q (dyn Fn(crate::threads::Shortfall) + Sync)>,
+    pub on_refused: Option<&'q (dyn Fn(ferret_threads::Shortfall) + Sync)>,
 }
 
 /// Lends work only while fewer than this many tasks per worker are queued or
@@ -185,28 +186,25 @@ struct Pool<'s, 'q, S, T> {
     schedule: &'s Schedule<'q>,
 }
 
-// A worker panic must wake siblings before the scoped join can propagate it.
-// Taking the queue lock closes the check-then-condvar-wait lost-wakeup window.
-// The caller's hook runs outside that lock.
-struct PanicStop<'p, 's, 'q, S, T>(&'p Pool<'s, 'q, S, T>);
-impl<S, T> Drop for PanicStop<'_, '_, '_, S, T> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            {
-                let _queue = self.0.lock();
-                self.0.schedule.quit.store(true, Ordering::Release);
-                self.0.changed.notify_all();
-            }
-            if let Some(on_panic) = self.0.schedule.on_panic {
-                on_panic();
-            }
-        }
-    }
-}
-
 impl<S, T> Pool<'_, '_, S, T> {
     fn lock(&self) -> MutexGuard<'_, Queue<S, T>> {
         lock(&self.queue)
+    }
+
+    /// A worker panic must wake siblings before the scoped join can propagate
+    /// it. Taking the queue lock closes the check-then-condvar-wait
+    /// lost-wakeup window. The caller's hook runs outside that lock.
+    fn stop_on_panic(&self) -> impl Drop {
+        on_panic(|| {
+            {
+                let _queue = self.lock();
+                self.schedule.quit.store(true, Ordering::Release);
+                self.changed.notify_all();
+            }
+            if let Some(on_panic) = self.schedule.on_panic {
+                on_panic();
+            }
+        })
     }
 }
 
@@ -220,29 +218,22 @@ impl<S: Split, T: Send> Pool<'_, '_, S, T> {
             let pool = &self;
             // From here the caller's panic, even in `visitor`, wakes the
             // workers already started.
-            let _panic = PanicStop(pool);
+            let _panic = pool.stop_on_panic();
             // A refused spawn leaves the walk to fewer workers: the caller is
             // one, and any worker takes any queued task.
-            let mut refused = None;
-            let handles: Vec<_> = (1..self.schedule.workers)
-                .filter_map(|i| {
-                    let mut visitor = visitor(i);
-                    crate::threads::spawn_named(scope, i, "ferret-walk", move || {
-                        pool.worker(&mut visitor)
-                    })
-                    .map_err(|error| refused.get_or_insert(error))
-                    .ok()
-                })
-                .collect();
-            if let (Some(cause), Some(on_refused)) = (refused, self.schedule.on_refused) {
-                on_refused(crate::threads::Shortfall {
-                    running: handles.len() + 1,
-                    asked: self.schedule.workers,
-                    cause,
+            let started = spawn_up_to(scope, "ferret-walk", 1..self.schedule.workers, |i| {
+                let mut visitor = visitor(i);
+                move || pool.worker(&mut visitor)
+            });
+            if let (Some(refused), Some(on_refused)) = (started.refused, self.schedule.on_refused) {
+                on_refused(Shortfall {
+                    running: refused.running + 1,
+                    asked: refused.asked + 1,
+                    cause: refused.cause,
                 });
             }
             let mut errors = pool.worker(caller);
-            for handle in handles {
+            for handle in started.handles {
                 errors += handle
                     .join()
                     .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
@@ -262,7 +253,7 @@ impl<S: Split, T: Send> Pool<'_, '_, S, T> {
     }
 
     fn worker<V: Visitor<S, T>>(&self, visitor: &mut V) -> u64 {
-        let _panic = PanicStop(self);
+        let _panic = self.stop_on_panic();
         let quit = self.schedule.quit;
         let mut errors = 0;
         while let Some(mut lent) = self.take() {
@@ -331,10 +322,7 @@ impl<S: Split, T: Send> Pool<'_, '_, S, T> {
             if queue.active == 0 {
                 return None;
             }
-            queue = self
-                .changed
-                .wait(queue)
-                .unwrap_or_else(PoisonError::into_inner);
+            queue = wait(&self.changed, queue);
         }
     }
 

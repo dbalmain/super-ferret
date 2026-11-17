@@ -99,7 +99,7 @@ fn nul_names(plan: &Plan) -> bool {
 
 pub(super) fn report_shortfall(
     runtime: Option<&Runtime<'_>>,
-    shortfall: &ferret_query::Shortfall,
+    shortfall: &ferret_threads::Shortfall,
 ) -> io::Result<()> {
     if runtime.is_none_or(|runtime| !runtime.warned.swap(true, Ordering::AcqRel)) {
         let message = format!(
@@ -128,7 +128,7 @@ impl<W: Write> Host<'_, W> {
             Ok(())
         }
     }
-    pub(super) fn report_shortfall(&self, shortfall: &ferret_query::Shortfall) -> io::Result<()> {
+    pub(super) fn report_shortfall(&self, shortfall: &ferret_threads::Shortfall) -> io::Result<()> {
         report_shortfall(self.runtime, shortfall)
     }
 

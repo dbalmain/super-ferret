@@ -42,7 +42,7 @@ fn a_poisoned_lock_is_still_taken() {
 fn a_refused_fork_runs_here_and_is_noted() {
     let here = std::thread::current().id();
     let (ran_on, shortfall) = noting(|| {
-        let _hooks = Hooks::refusing_from(0).set();
+        let _hooks = Hooks::refusing(0..usize::MAX).set();
         std::thread::scope(|scope| {
             let first = fork(scope, "test-fork", || std::thread::current().id());
             let second = fork(scope, "test-fork", || 2);
@@ -64,10 +64,7 @@ fn a_refused_fork_runs_here_and_is_noted() {
 /// a fork inside a pool's worker is refused and noted like the pool's own.
 #[test]
 fn context_is_inherited_by_started_threads() {
-    let hooks = Arc::new(Hooks {
-        refuse_from: Some(1),
-        ..Hooks::default()
-    });
+    let hooks = Hooks::refusing(1..usize::MAX);
     let (forked, shortfall) = noting(|| {
         let _hooks = hooks.set();
         std::thread::scope(|scope| {
@@ -102,7 +99,7 @@ fn context_is_inherited_by_started_threads() {
 fn a_nested_collector_passes_its_shortfall_on() {
     let ((), outer) = noting(|| {
         let ((), inner) = noting(|| {
-            let _hooks = Hooks::refusing_from(0).set();
+            let _hooks = Hooks::refusing(0..usize::MAX).set();
             std::thread::scope(|scope| fork(scope, "test", || ()).join());
         });
         assert!(inner.is_some());
@@ -115,10 +112,7 @@ fn fan_out_gives_the_same_results_with_helpers_refused() {
     let items: Vec<u32> = (0..100).collect();
     let squares: Vec<u32> = items.iter().map(|i| i * i).collect();
     for refuse_from in [None, Some(0), Some(1), Some(3)] {
-        let hooks = Arc::new(Hooks {
-            refuse_from,
-            ..Hooks::default()
-        });
+        let hooks = Hooks::refusing(refuse_from.unwrap_or(usize::MAX)..usize::MAX);
         let _hooks = hooks.set();
         let (out, shortfall) = noting(|| fan_out("test-fan", items.clone(), 8, |i| i * i));
         assert_eq!(out, squares, "{refuse_from:?}");
