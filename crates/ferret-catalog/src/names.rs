@@ -374,7 +374,11 @@ impl<'a> Names<'a> {
     #[inline]
     fn name_at(&self, at: usize, p: usize) -> NameBytes<'a> {
         let record = self.record(p);
-        let head = if self.byte(at + 1) < 255 { at + 2 } else { at + 4 };
+        let head = if self.byte(at + 1) < 255 {
+            at + 2
+        } else {
+            at + 4
+        };
         NameBytes::new(
             self.slice(head, head + record.shared),
             self.slice(record.suffix, record.end),
@@ -534,7 +538,6 @@ impl<'a> Names<'a> {
             }
         }
     }
-
 }
 
 /// The first `i` in `0..n` where `below(i)` is false, `below` being true

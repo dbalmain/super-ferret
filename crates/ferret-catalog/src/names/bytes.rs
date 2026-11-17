@@ -35,8 +35,14 @@ impl<'a> NameBytes<'a> {
         }
     }
 
+    /// The name's length in bytes.
     pub fn len(&self) -> usize {
         self.head.len() + self.tail.len()
+    }
+
+    /// Whether the name has no bytes, which a stored name never does.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// Appends the bytes to `out`.

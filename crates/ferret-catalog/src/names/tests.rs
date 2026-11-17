@@ -115,10 +115,10 @@ fn every_row_and_name_round_trips() {
         assert_eq!(got.to_vec(), *name);
     }
     let keys = all_keys(&names);
-    for row in 0..rows.len() {
+    for (row, name) in rows.iter().enumerate() {
         let key = names.key(NameId(row as u32));
         let at = keys.partition_point(|k| k.0 < key);
-        assert_eq!(keys[at].1, rows[row], "row {row}'s key");
+        assert_eq!(keys[at].1, *name, "row {row}'s key");
     }
     assert_eq!(keys.len(), expected.len());
     for ((key, name, count), (want, want_rows)) in keys.iter().zip(&expected) {
@@ -287,7 +287,15 @@ fn read_all(names: &Names<'_>) {
     let mut rows = Vec::new();
     names.rows_of(&keys, &mut rows);
     let mut out = Vec::new();
-    names.containing(|hay, from| hay[from..].iter().position(|&b| b == b'.').map(|i| from + i), &mut out);
+    names.containing(
+        |hay, from| {
+            hay[from..]
+                .iter()
+                .position(|&b| b == b'.')
+                .map(|i| from + i)
+        },
+        &mut out,
+    );
     let _ = names.verify();
 }
 

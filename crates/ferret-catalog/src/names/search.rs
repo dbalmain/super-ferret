@@ -25,20 +25,21 @@ impl Names<'_> {
     ) {
         let mut joined = Vec::with_capacity(CHUNK + 4 * super::UNIT);
         let (mut starts, mut keys) = (Vec::new(), Vec::new());
-        let mut search = |joined: &mut Vec<u8>, starts: &mut Vec<usize>, keys: &mut Vec<NameKey>| {
-            let mut from = 0;
-            while let Some(hit) = find(joined, from) {
-                let slot = starts.partition_point(|&start| start <= hit) - 1;
-                out.push(keys[slot]);
-                match starts.get(slot + 1) {
-                    Some(&next) => from = next,
-                    None => break,
+        let mut search =
+            |joined: &mut Vec<u8>, starts: &mut Vec<usize>, keys: &mut Vec<NameKey>| {
+                let mut from = 0;
+                while let Some(hit) = find(joined, from) {
+                    let slot = starts.partition_point(|&start| start <= hit) - 1;
+                    out.push(keys[slot]);
+                    match starts.get(slot + 1) {
+                        Some(&next) => from = next,
+                        None => break,
+                    }
                 }
-            }
-            joined.clear();
-            starts.clear();
-            keys.clear();
-        };
+                joined.clear();
+                starts.clear();
+                keys.clear();
+            };
         for block in 0..self.blocks() {
             let head = self.record(self.span(block).0).suffix;
             self.records(block, |slot, _, record| {

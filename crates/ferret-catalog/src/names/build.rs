@@ -178,7 +178,9 @@ impl Part {
                 counts.push(0);
             }
             posts[i] = row;
-            *counts.last_mut().unwrap_or_else(|| unreachable!("entry 0 is a first")) += 1;
+            *counts
+                .last_mut()
+                .unwrap_or_else(|| unreachable!("entry 0 is a first")) += 1;
         }
         let mut key = 0u32;
         for (i, entry) in entries.iter().enumerate() {
@@ -467,19 +469,23 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
     let mut shared = vec![0u8; distinct_count];
     let mut name_lens = vec![0u16; distinct_count];
     let work = shared.chunks_mut(chunk).zip(name_lens.chunks_mut(chunk));
-    fan_out(work.enumerate().collect(), threads, |(c, (shared, name_lens))| {
-        let mut before = (c > 0).then(|| names.get(distinct[c * chunk - 1]));
-        for (i, (shared, len)) in shared.iter_mut().zip(name_lens).enumerate() {
-            let name = names.get(distinct[c * chunk + i]);
-            // A name is under 64 KiB, checked as it was added.
-            *len = name.len() as u16;
-            if let Some(before) = before {
-                let common = before.iter().zip(name).take_while(|(x, y)| x == y).count();
-                *shared = common.min(MAX_SHARED) as u8;
+    fan_out(
+        work.enumerate().collect(),
+        threads,
+        |(c, (shared, name_lens))| {
+            let mut before = (c > 0).then(|| names.get(distinct[c * chunk - 1]));
+            for (i, (shared, len)) in shared.iter_mut().zip(name_lens).enumerate() {
+                let name = names.get(distinct[c * chunk + i]);
+                // A name is under 64 KiB, checked as it was added.
+                *len = name.len() as u16;
+                if let Some(before) = before {
+                    let common = before.iter().zip(name).take_while(|(x, y)| x == y).count();
+                    *shared = common.min(MAX_SHARED) as u8;
+                }
+                before = Some(name);
             }
-            before = Some(name);
-        }
-    });
+        },
+    );
 
     // Second, in order: the blocks. A name shares with its block's head
     // the least any name since the head shares with the one before it.
@@ -524,7 +530,14 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
         }
     }
     if let Some((at, first, _)) = open {
-        close(&mut blocks, at, first, distinct_count, &mut keys, &mut counts);
+        close(
+            &mut blocks,
+            at,
+            first,
+            distinct_count,
+            &mut keys,
+            &mut counts,
+        );
     }
     drop(name_lens);
     let key = counts;
@@ -554,7 +567,11 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
         for id in ids {
             let name = names.get(distinct[id]);
             let shared = usize::from(shared[id]);
-            put_record(&mut span[key[id] as usize - base..], shared, &name[shared..]);
+            put_record(
+                &mut span[key[id] as usize - base..],
+                shared,
+                &name[shared..],
+            );
         }
     });
     drop((names, distinct, shared));
@@ -583,12 +600,18 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
         write(image);
         lens[i] = (image.len() - before) as u64;
     };
-    part(1, &mut image, &mut |out| Packed::write(units.iter().copied(), out));
-    part(2, &mut image, &mut |out| Packed::write(starts.iter().copied(), out));
+    part(1, &mut image, &mut |out| {
+        Packed::write(units.iter().copied(), out)
+    });
+    part(2, &mut image, &mut |out| {
+        Packed::write(starts.iter().copied(), out)
+    });
     part(3, &mut image, &mut |out| {
         Packed::write(counts_at.iter().copied(), out)
     });
-    part(4, &mut image, &mut |out| out.extend_from_slice(&counts_part));
+    part(4, &mut image, &mut |out| {
+        out.extend_from_slice(&counts_part)
+    });
     part(5, &mut image, &mut |out| {
         Packed::write(key_of.iter().map(|&key| u64::from(key)), out)
     });
@@ -610,7 +633,9 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
     }
     image.shrink_to_fit();
     debug_assert!(
-        super::Names::open(&image, rows as u32).and_then(|names| names.verify()).is_ok(),
+        super::Names::open(&image, rows as u32)
+            .and_then(|names| names.verify())
+            .is_ok(),
         "the names image written fails its own check"
     );
     Some(image)
