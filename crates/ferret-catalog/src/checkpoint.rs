@@ -6,13 +6,14 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Write};
 
+use intpack::column::{self, BlockSizer};
+
 use crate::batch::Stat;
 use crate::format::{
-    self, At, Bits, COLUMNS, Coding, Column, ColumnWriter, Descriptor, Head, NONE, Output, Range,
+    self, At, COLUMNS, Coding, Column, ColumnWriter, Descriptor, Head, NONE, Output, Range,
     SECTIONS, Section,
 };
 use crate::names::{self, NameBytes, RowNames};
-use crate::packed::BlockSizer;
 use crate::{ContentState, DocId, Generation, Hash};
 
 pub(crate) struct Name<'a> {
@@ -226,26 +227,26 @@ fn write_dirs(source: &impl Source, out: &Output) -> io::Result<()> {
         out.column(Column::Entries)?,
         out.column(Column::RetainedAt)?,
     );
-    let (mut traversed, mut bits) = (out.section(Section::Traversed), Bits::new(1));
+    let (mut traversed, mut bits) = (out.section(Section::Traversed), column::Writer::new(1));
     let mut dirs: u64 = 0;
     for dir in source.directories() {
         dirs += 1;
         names.nullable(dir.name)?;
         entries.nullable(dir.entries)?;
         retained.nullable(dir.retained_at)?;
-        bits.push(&mut traversed, u8::from(dir.traversed))?;
+        bits.push(&mut traversed, u64::from(dir.traversed))?;
     }
     names.finish()?;
     entries.finish()?;
     retained.finish()?;
-    bits.finish(&mut traversed)?;
+    bits.finish_unpadded(&mut traversed)?;
     let (start, end) = out.layout.range(Section::Traversed);
     if (end - start) as u64 > dirs.div_ceil(8) {
-        let mut bits = Bits::new(1);
+        let mut bits = column::Writer::new(1);
         for dir in source.directories() {
-            bits.push(&mut traversed, u8::from(dir.suppressed))?;
+            bits.push(&mut traversed, u64::from(dir.suppressed))?;
         }
-        bits.finish(&mut traversed)?;
+        bits.finish_unpadded(&mut traversed)?;
     }
     traversed.finish()?;
     Ok(())
@@ -308,7 +309,7 @@ fn write_inodes(source: &impl Source, out: &Output) -> io::Result<Vec<u32>> {
     let (mut doc, mut states, mut bits) = (
         out.column(Column::Doc)?,
         out.section(Section::States),
-        Bits::new(2),
+        column::Writer::new(2),
     );
     let mut references = vec![0u32; out.layout.docs];
     for inode in source.inodes() {
@@ -322,11 +323,11 @@ fn write_inodes(source: &impl Source, out: &Output) -> io::Result<Vec<u32>> {
         }
         stat_columns.row(&inode.stat, &out.dicts)?;
         doc.nullable(inode.doc)?;
-        bits.push(&mut states, inode.state as u8)?;
+        bits.push(&mut states, inode.state as u64)?;
     }
     stat_columns.finish()?;
     doc.finish()?;
-    bits.finish(&mut states)?;
+    bits.finish_unpadded(&mut states)?;
     states.finish()?;
     Ok(references)
 }

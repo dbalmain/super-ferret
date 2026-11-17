@@ -155,9 +155,9 @@ pub(crate) struct ColumnWriter<'f> {
 }
 
 enum Values<'f> {
-    Packed(packed::Writer),
+    Packed(column::Writer),
     /// The writer and the table's output; the blocks go to `out`.
-    Blocked(Box<packed::BlockedWriter>, At<'f>),
+    Blocked(Box<column::BlockedWriter>, At<'f>),
 }
 
 impl<'f> ColumnWriter<'f> {
@@ -182,11 +182,11 @@ impl<'f> ColumnWriter<'f> {
         }
         let (out, values) = match coding {
             Coding::Blocked | Coding::NullableBlocked => {
-                let table = packed::blocks(count as u32) * packed::BLOCK_ENTRY;
-                let writer = Box::new(packed::BlockedWriter::new());
+                let table = column::blocks(count as u32) * column::BLOCK_ENTRY;
+                let writer = Box::new(column::BlockedWriter::default());
                 (At::new(file, at + table), Values::Blocked(writer, first))
             }
-            _ => (first, Values::Packed(packed::Writer::new(desc.width))),
+            _ => (first, Values::Packed(column::Writer::new(desc.width))),
         };
         Ok(Self {
             desc,
@@ -224,7 +224,7 @@ impl<'f> ColumnWriter<'f> {
                 self.rows += 1;
                 writer.push_null(table, &mut self.out)
             }
-            (None, Values::Packed(_)) => self.push(packed::mask(self.desc.width)),
+            (None, Values::Packed(_)) => self.push(column::mask(self.desc.width)),
         }
     }
 
@@ -317,42 +317,6 @@ pub(crate) fn put_work_tree(
     out.write_all(&common_id.0.to_le_bytes())?;
     out.write_all(&common_id.1.to_le_bytes())?;
     out.write_all(&[kind, 0, 0, 0, 0, 0, 0, 0])
-}
-
-/// Packs `width`-bit values (1 or 2) LSB first as they are pushed.
-pub(crate) struct Bits {
-    width: usize,
-    byte: u8,
-    count: usize,
-}
-
-impl Bits {
-    pub(crate) fn new(width: usize) -> Self {
-        Self {
-            width,
-            byte: 0,
-            count: 0,
-        }
-    }
-
-    pub(crate) fn push(&mut self, out: &mut impl Write, value: u8) -> io::Result<()> {
-        let per_byte = 8 / self.width;
-        self.byte |= value << ((self.count % per_byte) * self.width);
-        self.count += 1;
-        if self.count.is_multiple_of(per_byte) {
-            out.write_all(&[self.byte])?;
-            self.byte = 0;
-        }
-        Ok(())
-    }
-
-    /// Writes a final partial byte.
-    pub(crate) fn finish(self, out: &mut impl Write) -> io::Result<()> {
-        if !self.count.is_multiple_of(8 / self.width) {
-            out.write_all(&[self.byte])?;
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]

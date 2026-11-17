@@ -3,8 +3,9 @@
 use super::{SNIFFER, Scratch, commit, dir_stat, file_stat, hash, link_stat};
 use std::path::Path;
 
+use intpack::column;
+
 use crate::format::{self, COLUMNS, Column, HEADER, SECTIONS, TABLE_END};
-use crate::packed;
 use crate::{
     BeginError, Catalog, Content, DecodeError, InoId, LazyCatalog, NameId, OpenError, Section,
     Stat, Transaction, WorkTreeKind,
@@ -98,12 +99,12 @@ fn packed_row(bytes: &[u8], column: Column, row: usize) -> (usize, usize, usize,
     match column.coding() {
         coding if coding.is_blocked() => {
             let count = layout.count(column.rows()) as u32;
-            let entry = start + row / packed::BLOCK_ROWS * packed::BLOCK_ENTRY as usize;
+            let entry = start + row / column::BLOCK_ROWS * column::BLOCK_ENTRY as usize;
             let word = u64::from_le_bytes(bytes[entry + 8..entry + 16].try_into().unwrap());
-            let table = (packed::blocks(count) * packed::BLOCK_ENTRY) as usize;
+            let table = (column::blocks(count) * column::BLOCK_ENTRY) as usize;
             let values = start + table + (word >> 8) as usize;
             let width = (word & 0x7F) as usize;
-            (values, width, row % packed::BLOCK_ROWS, Some(entry))
+            (values, width, row % column::BLOCK_ROWS, Some(entry))
         }
         _ => (start, placed.desc.width as usize, row, None),
     }
@@ -115,7 +116,7 @@ fn packed_row(bytes: &[u8], column: Column, row: usize) -> (usize, usize, usize,
 fn set_raw(bytes: &mut [u8], column: Column, row: usize, raw: u64) {
     let (values, width, row, _) = packed_row(bytes, column, row);
     assert!(
-        raw <= packed::mask(width as u32),
+        raw <= column::mask(width as u32),
         "{raw} does not fit {width} bits"
     );
     for bit in 0..width {
@@ -134,7 +135,7 @@ fn set_value(bytes: &mut [u8], column: Column, row: usize, value: u64) -> bool {
         panic!("{column:?} is not blocked")
     };
     let base = u64::from_le_bytes(bytes[entry..entry + 8].try_into().unwrap());
-    if value >= base && value - base <= packed::mask(width as u32) {
+    if value >= base && value - base <= column::mask(width as u32) {
         set_raw(bytes, column, row, value - base);
         return true;
     }
@@ -157,7 +158,7 @@ fn set_block_base(bytes: &mut [u8], column: Column, block: usize, base: u64) {
     let placed = layout.columns[column as usize];
     let entry = section_start(bytes, column.section())
         + placed.start
-        + block * packed::BLOCK_ENTRY as usize;
+        + block * column::BLOCK_ENTRY as usize;
     bytes[entry..entry + 8].copy_from_slice(&base.to_le_bytes());
 }
 

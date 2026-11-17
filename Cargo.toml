@@ -10,7 +10,7 @@ repository = "https://github.com/dbalmain/super-ferret"
 publish = false
 
 [workspace.dependencies]
-intpack = { git = "https://github.com/dbalmain/intpack", rev = "4d1a64cc005b3d20c0b3abbd0f1440348b29dfc3" }
+intpack = { git = "https://github.com/dbalmain/intpack", rev = "fdf3f134075a950df679b62234f3c93130f93f8d" }
 ferret-catalog = { path = "crates/ferret-catalog" }
 ferret-crawl = { path = "crates/ferret-crawl" }
 ferret-glob = { path = "crates/ferret-glob" }

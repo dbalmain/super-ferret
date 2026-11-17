@@ -197,8 +197,10 @@ impl Catalog {
         if let Some(Record::InodePut { state, .. }) = self.overlay_inode(id) {
             return *state;
         }
-        let byte = self.section(Section::States)[id.0 as usize / 4];
-        ContentState::from_bits(byte >> (id.0 % 4 * 2))
+        // `bits::Reader` reads zeros past the end, where indexing panicked.
+        debug_assert!((id.0 as usize) < self.layout.inodes, "inode {id:?}");
+        let states = bits::Reader::new(self.section(Section::States));
+        ContentState::from_bits(states.get(id.0 as usize * 2, 2) as u8)
     }
 
     /// The entries the walk's `getdents` returned for directory `dir`, minus

@@ -28,6 +28,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::{fmt, io};
 
+use intpack::{bits, column};
+
 use crate::batch::{Stat, WorkTreeKind};
 use crate::fan_out;
 use crate::format::{
@@ -36,7 +38,6 @@ use crate::format::{
 use crate::generation::Manifest;
 use crate::log::{Family, Record};
 use crate::overlay::{self, Overlay};
-use crate::packed;
 use crate::regular::{self, Access};
 use crate::seek::partition_point;
 use crate::{
@@ -60,7 +61,7 @@ pub use tree::{Fields, Tree};
 
 /// Inodes in one run of [`Catalog::size_run`] and [`Catalog::mtime_run`]:
 /// a bitset word's worth.
-pub const RUN: usize = packed::RUN;
+pub const RUN: usize = column::RUN;
 
 /// The snapshot's file name inside the catalog directory.
 pub(crate) const FILE: &str = "catalog";

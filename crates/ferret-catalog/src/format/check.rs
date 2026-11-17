@@ -3,10 +3,10 @@
 use std::sync::OnceLock;
 
 use ferret_threads::cores;
+use intpack::column::RUN;
 
 use super::*;
 use crate::fan_out;
-use crate::packed::RUN;
 
 /// What one section's check found that a later check reuses, so that no
 /// check decodes a column a check before it already decoded. Kept by the
@@ -299,7 +299,7 @@ pub(crate) fn document_references(
 fn check_dictionary(l: &Layout, column: Column, bytes: &[u8]) -> Result<(), DecodeError> {
     let desc = l.columns[column as usize].desc;
     let len = u64::from(desc.dict_len);
-    let reach = desc.base.checked_add(packed::mask(desc.width));
+    let reach = desc.base.checked_add(column::mask(desc.width));
     if reach.is_some_and(|reach| reach < len) {
         return Ok(());
     }

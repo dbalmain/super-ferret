@@ -2,8 +2,9 @@
 //! descriptors, checked into a [`Layout`] that places every section and
 //! column, and the [`View`] that reads them.
 
+use intpack::column::Blocked;
+
 use super::*;
-use crate::packed::{Blocked, Packed};
 use crate::seek::{partition_point, seek};
 
 pub(crate) fn u32_at(bytes: &[u8], at: usize) -> u32 {
@@ -34,7 +35,7 @@ pub(crate) struct Placed {
 pub(crate) struct View<'a> {
     base: u64,
     dict: &'a [u8],
-    packed: Packed<'a>,
+    packed: column::Column<'a>,
 }
 
 impl<'a> View<'a> {
@@ -46,7 +47,7 @@ impl<'a> View<'a> {
     /// A nullable value.
     pub(crate) fn nullable(&self, row: usize) -> Option<u64> {
         let raw = self.packed.get(row);
-        (raw != packed::mask(self.packed.width())).then(|| self.base.wrapping_add(raw))
+        (raw != column::mask(self.packed.width())).then(|| self.base.wrapping_add(raw))
     }
 
     /// A sequence column's value at `row`.
@@ -93,7 +94,7 @@ impl<'a> View<'a> {
     }
 
     /// [`View::get`] of rows `first..first + out.len()`, into `out`; `first`
-    /// is a multiple of 8. See [`Packed::decode`].
+    /// is a multiple of 8. See [`column::Column::decode`].
     pub(crate) fn decode(&self, first: usize, out: &mut [u64]) {
         self.packed.decode(first, out);
         for value in out {
@@ -104,12 +105,12 @@ impl<'a> View<'a> {
     /// [`View::get`] of rows `0..count`, in order: a pass over one column,
     /// decoded a run at a time.
     pub(crate) fn values(self, count: usize) -> impl Iterator<Item = u64> + 'a {
-        packed::runs(count, move |first, out| self.decode(first, out))
+        column::runs(count, move |first, out| self.decode(first, out))
     }
 
     /// [`View::nullable`] of rows `0..count`, in order.
     pub(crate) fn nullables(self, count: usize) -> impl Iterator<Item = Option<u64>> + 'a {
-        let none = self.base.wrapping_add(packed::mask(self.packed.width()));
+        let none = self.base.wrapping_add(column::mask(self.packed.width()));
         self.values(count)
             .map(move |value| (value != none).then_some(value))
     }
@@ -167,7 +168,7 @@ impl Layout {
         View {
             base: desc.base,
             dict,
-            packed: Packed::new(values, desc.width),
+            packed: column::Column::new(values, desc.width),
         }
     }
 
@@ -348,7 +349,7 @@ fn place_columns(
             dict_len: u32_at(head, at + 12),
         };
         let section = column.section();
-        if desc.width > packed::MAX_WIDTH
+        if desc.width > column::MAX_WIDTH
             || (desc.dict_len != 0 && column.coding() != Coding::Dictionary)
         {
             return Err(DecodeError::Corrupt(section.label()));

@@ -573,6 +573,19 @@ fn independent_directory_planes_match_through_build_compact_and_keep() {
         txn.add(b);
     });
     let built = fs::read(snapshot(&s.path)).unwrap();
+    // The two planes' bytes, LSB first and each padded to a byte: directory
+    // rows are the root, then dir-00 to dir-17. Traversed is every second
+    // row from row 1; suppressed is rows 1, 4, ..., 16.
+    let layout = crate::format::decode_table(&built, built.len() as u64).unwrap();
+    let (start, end) = layout.range(crate::Section::Traversed);
+    assert_eq!(built[start..end], [0xAA, 0xAA, 0x02, 0x92, 0x24, 0x01]);
+    // States, two bits per inode: the 19 directories are unindexed (0), then
+    // the 18 children hashed (2), from row 19.
+    let (start, end) = layout.range(crate::Section::States);
+    assert_eq!(
+        built[start..end],
+        [0, 0, 0, 0, 0x80, 0xAA, 0xAA, 0xAA, 0xAA, 0x02]
+    );
     let view = reopen(&s.path);
     let path = s.path.join("planes.catalog");
     let out = fs::OpenOptions::new()
