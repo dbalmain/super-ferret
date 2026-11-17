@@ -108,6 +108,8 @@ fn follow(host: &Arc<Host>, engine: &Arc<Engine>) -> io::Result<Option<Duration>
 
 /// Charges `bytes` of index-file transfer to the shared background pacer in
 /// 64 KiB steps. A step that `interrupted` stops fails with `Cancelled`.
+/// Only a merge can be interrupted (by a stop or urgent work); a follow or a
+/// retry slice is already bounded and finishes the transfer it started.
 fn paced(limiter: &Limiter, bytes: usize, interrupted: &dyn Fn() -> bool) -> io::Result<()> {
     for chunk in (0..bytes).step_by(64 << 10) {
         if interrupted() {

@@ -106,7 +106,9 @@ impl Endpoint {
     pub(super) fn remove_socket(&self) -> io::Result<()> {
         fs::remove_file(self.socket())
     }
-    /// The device and inode of the socket, if there is one.
+    /// The device and inode of whatever is at the socket's path, if anything:
+    /// identity only. Its type, owner and mode are the client's checks, in
+    /// `client::connect`'s `open_socket`.
     pub(super) fn socket_identity(&self) -> Option<(u64, u64)> {
         fs::symlink_metadata(self.socket())
             .ok()
