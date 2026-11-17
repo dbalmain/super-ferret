@@ -28,6 +28,7 @@ mod format;
 mod generation;
 mod input;
 mod lock;
+mod names;
 pub mod log;
 mod overlay;
 mod packed;
