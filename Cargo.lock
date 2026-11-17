@@ -153,6 +153,13 @@ name = "ferret-text"
 version = "0.0.0"
 
 [[package]]
+name = "ferret-threads"
+version = "0.0.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "ferret-verify"
 version = "0.0.0"
 dependencies = [

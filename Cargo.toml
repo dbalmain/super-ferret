@@ -17,6 +17,7 @@ ferret-index = { path = "crates/ferret-index" }
 ferret-policy = { path = "crates/ferret-policy" }
 ferret-query = { path = "crates/ferret-query" }
 ferret-text = { path = "crates/ferret-text" }
+ferret-threads = { path = "crates/ferret-threads" }
 ferret-verify = { path = "crates/ferret-verify" }
 # Directory handles for the walker (D21). `fs` is the `*at` calls; `std`
 # is `std::io::Error` conversion. Nothing here needs `unsafe`.

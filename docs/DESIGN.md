@@ -52,6 +52,7 @@ ferret-catalog → blake3 (checkpoint integrity), intpack (git dependency pinned
 ferret-verify  → ferret-text (the phrase matcher tokenizes documents — S2), regex, regex-syntax (the regex-to-trigram derivation — S3), memchr (line ends around a required run's hits)
 ferret-policy  → (std only)
 ferret-text    → (std only)
+ferret-threads → rustix (the descriptor-table reservation)
 ferret-bench   → anything; nothing depends on it
 ```
 
@@ -61,6 +62,7 @@ ferret-bench   → anything; nothing depends on it
 | `ferret-crawl`   | walking roots, `statx`, change detection against the catalog, hashing; the stat/read bracket around reading a document                 | query, index formats                 |
 | `ferret-catalog` | names, inodes, documents, storage, name dictionary and catalog row postings (D54, S1b)                                                 | content tokens and document postings |
 | `ferret-text`    | the tokenizer and identifier splitting (D9); versioned                                                                                 | files, ids                           |
+| `ferret-threads` | starting threads that may be refused, poison-tolerant locks, drop/panic guards, `fan_out`; the per-pass refusal collector (D151, D152) | what a task is; every queue and scheduler |
 | `ferret-index`   | segments over doc ids; each structure is a `Source` of the candidate seam                                                              | source/document files, paths, inodes |
 | `ferret-verify`  | matching a query atom against bytes a host has read (the crawl bracket, adapted by `ferret`); GNU find regex dialects                  | how candidates were found            |
 | `ferret-query`   | query syntax, planning, execution, result rows; find's parser, walk and actions; grep's argv, line records and verification scheduling | any structure's on-disk format       |
