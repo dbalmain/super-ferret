@@ -11,17 +11,13 @@ pub(super) struct Seen {
     pub names: Vec<u64>,
     pub inodes: Vec<u64>,
     pub parents: BTreeMap<InoId, (DirToken, bool)>,
-    pub count: usize,
     last_parent: Option<DirToken>,
     last_included: bool,
 }
-fn insert(words: &mut Vec<u64>, id: u32) -> bool {
+fn insert(words: &mut Vec<u64>, id: u32) {
     let at = id as usize / 64;
     words.resize(words.len().max(at + 1), 0);
-    let bit = 1 << (id % 64);
-    let new = words[at] & bit == 0;
-    words[at] |= bit;
-    new
+    words[at] |= 1 << (id % 64);
 }
 impl Seen {
     pub fn insert(&mut self, parent: DirToken, name: NameId, child: Option<InoId>) {
@@ -32,7 +28,7 @@ impl Seen {
             self.last_parent = Some(parent);
             self.last_included = false;
         }
-        self.count += usize::from(insert(&mut self.names, name.0));
+        insert(&mut self.names, name.0);
         if let Some(child) = child {
             insert(&mut self.inodes, child.0);
             if !self.last_included {

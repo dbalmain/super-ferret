@@ -424,17 +424,6 @@ impl Transaction {
         Ok(crate::WriterSession::with_writer(writer))
     }
 
-    /// Publishes, then calls `after` while the writer lock is still held.
-    /// Failure of the callback does not undo the durable catalog publication.
-    pub fn commit_then<T>(
-        mut self,
-        after: impl FnOnce(&Catalog) -> T,
-    ) -> Result<(Catalog, T), CommitError> {
-        let catalog = self.publish(false)?;
-        let result = after(&catalog);
-        Ok((catalog, result))
-    }
-
     /// Publishes a fresh id epoch containing only the unchanged current roots.
     /// The logical sequence stays unchanged (D52). This deliberately accepts
     /// only roots copied with `keep`, with unchanged policy/sniffer and no

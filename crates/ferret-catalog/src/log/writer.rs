@@ -316,19 +316,7 @@ impl Writer {
         expected: Generation,
         changes: &ChangeSet,
     ) -> Result<Generation, Error> {
-        self.commit_with_sniffer(expected, changes, self.manifest.sniffer)
-    }
-    /// Publishes observations made under a completely refreshed sniffer
-    /// version. A transition requires a nonempty change set, even when
-    /// classifications remain equal; callers include their policy record in
-    /// that case.
-    pub fn commit_with_sniffer(
-        &mut self,
-        expected: Generation,
-        changes: &ChangeSet,
-        sniffer: u32,
-    ) -> Result<Generation, Error> {
-        self.publish_changes(expected, changes, sniffer, None)
+        self.publish_changes(expected, changes, self.manifest.sniffer, None)
     }
 
     pub(crate) fn commit_budgeted(

@@ -159,14 +159,14 @@ pub(super) fn number_names(
                 return Err(BuildError::DuplicateName(name.to_vec()));
             }
             // The prospective end, not the current length: one long name must
-            // not carry the heap past what `write`'s `u32` offsets can hold.
+            // not carry the total past what the name table's `u32` starts hold.
             if name_id >= NONE as usize {
                 return Err(BuildError::TooLarge);
             }
-            plan.heap_len = plan
-                .heap_len
+            plan.name_bytes = plan
+                .name_bytes
                 .checked_add(name.len() + 1)
-                .filter(|&end| end <= heap_limit())
+                .filter(|&end| end <= name_bytes_limit())
                 .ok_or(BuildError::TooLarge)?;
             let entry = entry as usize;
             if entry < dirs {

@@ -225,7 +225,7 @@ impl Log {
     pub(crate) fn frames(&self) -> impl Iterator<Item = (u64, [u32; 3])> {
         self.transactions.iter().map(|t| (t.sequence, t.counters))
     }
-    pub fn record_count(&self) -> u64 {
+    pub(crate) fn record_count(&self) -> u64 {
         self.transactions
             .iter()
             .flat_map(|frame| &frame.blocks)
@@ -235,7 +235,7 @@ impl Log {
     pub fn transaction_count(&self) -> usize {
         self.transactions.len()
     }
-    pub fn committed_end(&self) -> u64 {
+    pub(crate) fn committed_end(&self) -> u64 {
         self.end
     }
     pub fn bytes_read(&self) -> u64 {

@@ -106,10 +106,6 @@ impl Batch {
     pub fn reused_words(&self) -> (&[u64], &[u64]) {
         (&self.reused.names, &self.reused.inodes)
     }
-    /// Number of compact equal observations.
-    pub fn reused_file_count(&self) -> usize {
-        self.reused.count
-    }
     /// Reconstructs an equal observation by its seen NameId, for alias
     /// grouping.
     pub fn reused_name_observation(&self, name: NameId) -> FileObservation<'_> {

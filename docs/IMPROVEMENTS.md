@@ -890,6 +890,14 @@ Say so in the done-note if you find something larger than the items above:
 
 - `ferret-catalog` product code (13,400 lines): `read`, `format`, `overlay`,
   `build` and `log` were sized but not read for simplification.
+  **Surveyed 2026-11-18 (branch `catalog-simplify`):** of 361 public items,
+  only three had no caller (`Transaction::commit_then`,
+  `reused_file_count`, `log::Writer::commit_with_sniffer`, now deleted) and
+  three were used only inside the crate (now crate-private). The wide
+  observation interface on `Batch` is crawl's reconciliation seam, `Tree`'s
+  forwarding methods are item 17's projection, and overlay validation checks
+  log records where `format::check` checks checkpoint bytes: no duplicate.
+  No larger cut was found that keeps the format and behaviour.
 - `ferret/src/daemon/` (4,000 lines) beyond the client (item 19) and the
   batch cut in item 9: `writer/`, `requests.rs` and the endpoint were sized
   but not read.
