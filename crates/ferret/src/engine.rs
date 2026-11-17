@@ -370,7 +370,9 @@ impl Engine {
     /// Opens the content index in `catalog_dir`'s [`CONTENT_DIR`] under the
     /// writer lock this engine holds. An index that does not fit the current
     /// catalog view is discarded, to be rebuilt by [`Engine::follow_content`].
-    /// Segments open on the search thread count.
+    /// Segments open on the search thread count. The index settings'
+    /// `phrase_filter` decides whether it writes pair files (D150 C); an
+    /// unusable settings file leaves them off, as it leaves every default.
     pub fn attach_content(&self, catalog_dir: &Path) -> Result<(), Error> {
         let threads = self.pin().search_threads();
         let mut writer = self.writer.lock().map_err(|_| Error::WriterPanicked)?;
@@ -387,12 +389,18 @@ impl Engine {
             .map_err(|_| Error::WriterPanicked)?
             .content = None;
         writer.set_coverage(None);
-        let opened = IndexWriter::open_with_threads(
+        let mut opened = IndexWriter::open_with_threads(
             &catalog_dir.join(CONTENT_DIR),
             &catalog_view(&view, &live),
             threads,
         )
         .map_err(Error::Content)?;
+        opened.set_pair_filters(
+            crate::settings::Settings::read(catalog_dir)
+                .ok()
+                .flatten()
+                .is_some_and(|settings| settings.phrase_filter),
+        );
         if opened.reset_at_open() || opened.view().manifest().segments.is_empty() {
             let view = writer.clear_dormant().map_err(Error::CatalogWrite)?;
             self.select(view);

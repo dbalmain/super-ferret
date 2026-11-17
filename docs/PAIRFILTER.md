@@ -173,6 +173,10 @@ version stays 1; term/trigram readers refuse the pair dictionary codec.
   touching postings; it can be absent, which gives an opt-out setting and makes
   Rule 3 the natural failure mode; and it keeps the option D66 named (a hard
   index-size budget) one deletion away.
+- **Opt-in (D150 C).** The writer builds and writes filters only with
+  `phrase_filter = on` in the index's settings. Without it, follow, retry
+  and merge write no pair file, and a segment without one reads as absent.
+  The manifest marks that with a zero `pair_bytes`, so the version stays 4.
 
 ## Writing
 
@@ -444,6 +448,7 @@ M1 is the step to give the most review: it decides correctness, and it is about
 
 ## Open points for Dave
 
-D150 remains open. M2 proceeds as option A: always on, with no setting,
-because its code is a subset of option B. This is the implementation scope
-for M2, not an answer closing D150.
+D150 is answered C (2026-11-17): the pair file is opt-in, through
+`phrase_filter = on` in the index's settings file, and its use is
+measured. M2 was built as option A, always on; DECISIONS.md D150's "Acted
+on" note says what switching the setting each way does.

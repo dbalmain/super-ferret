@@ -2573,6 +2573,53 @@ fn text_search_reads_uncovered_documents_and_logs_the_content_plan() {
     }
 }
 
+/// The `.pair` files in `env`'s content index.
+fn pair_files(env: &Env) -> usize {
+    fs::read_dir(env.index().join("index"))
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|x| x == "pair")
+        })
+        .count()
+}
+
+/// D150 C: an index writes no phrase pair file until its settings say
+/// `phrase_filter = on`; then the next `ferret index` writes them for what
+/// it indexes, with no reindex, and phrase queries answer the same rows.
+#[test]
+fn the_phrase_filter_setting_turns_pair_files_on_without_a_reindex() {
+    let env = Env::new("phrase-filter");
+    let near = env.write("a.txt", b"alpha beta\n");
+    env.write("b.txt", b"alpha gamma beta\n");
+    assert_eq!(code(&env.run(&[os("index"), env.tree().as_os_str()])), 0);
+    assert_eq!(pair_files(&env), 0, "off by default");
+    let phrase = [os("search"), os("--scan"), os("text:alpha beta")];
+    let found = env.run(&phrase);
+    assert_eq!(
+        paths(&found),
+        std::slice::from_ref(&near),
+        "{}",
+        stderr(&found)
+    );
+
+    let settings = env.index().join("settings");
+    let text = fs::read_to_string(&settings).unwrap();
+    assert!(text.contains("# phrase_filter = on\n"), "{text}");
+    fs::write(&settings, format!("{text}phrase_filter = on\n")).unwrap();
+    let later = env.write("c.txt", b"so alpha beta again\n");
+    assert_eq!(code(&env.run(&[os("index"), env.tree().as_os_str()])), 0);
+    assert!(pair_files(&env) > 0, "the new segment has one");
+    let mut expected = vec![near, later];
+    expected.sort();
+    let mut got = paths(&env.run(&phrase));
+    got.sort();
+    assert_eq!(got, expected);
+}
+
 /// A file named `OR` is reached through `name:` (folded) or `case:`
 /// (exact); the bare operator is a usage error.
 #[test]

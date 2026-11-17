@@ -274,8 +274,13 @@ impl IndexWriter {
             .iter()
             .map(|segment| PacedInput::open(segment.source(), &merge_pace))
             .collect::<Result<Vec<_>, _>>()?;
-        let pair_inputs = self.current.pairs[run]
+        // A merge carries filters, never builds them: it writes a pair file
+        // only when the writer's pair filters are on and an input has one.
+        let carried = &self.current.pairs[run];
+        let carry = self.pair_filters && carried.iter().any(Option::is_some);
+        let pair_inputs = carried
             .iter()
+            .filter(|_| carry)
             .map(|pair| {
                 pair.as_ref()
                     .map(|pair| PairFile::open(PacedInput::new(pair.source(), &merge_pace)?))
@@ -311,7 +316,7 @@ impl IndexWriter {
             (
                 |file| fill(&inputs, file, false),
                 move |file| fill(&trigram_inputs, file, true),
-                |file| {
+                carry.then_some(|file: &File| {
                     Ok(crate::pair::storage::write(
                         file,
                         (first, last),
@@ -329,7 +334,7 @@ impl IndexWriter {
                         },
                         &merge_pace,
                     )?)
-                },
+                }),
             ),
         )?;
         Ok(written)

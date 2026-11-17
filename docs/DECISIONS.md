@@ -8921,6 +8921,23 @@ forces a reindex.
 > later. Dave opts in on his own index. Record phrase-query use so that call
 > has numbers.
 
+**Acted on (2026-11-18): C, on branch `d150`.** The pair file is off
+unless the index's settings file (`settings` in the index directory, D77)
+holds `phrase_filter = on`. `ferret index` writes that line commented out
+when it creates the file. The writer reads the setting when it opens the
+content index (`ferret index`, or the daemon at start), so changing it
+needs no reindex. On to off: no new pair file is written; existing files
+stay and are still read, since a file that exists is sound, until a merge
+or retry rewrites their segment without one. Off to on: follow and retry
+build filters for the documents they index, and a merge carries filters
+when any input has a file. Documents indexed while off stay without a
+filter, which reads as Maybe (Rule 3), until they are indexed again or
+`ferret index --rebuild` runs. Neither direction makes a merge read a
+document. A binary older than this rejects a settings file holding the
+key and uses default settings. The query-log fields that measure use need
+an edit to `crates/ferret/src/search.rs`, which the build brief kept out
+of scope; they follow as a separate patch.
+
 ## D151 — Where shared thread code lives
 
 From [WORKERS.md](WORKERS.md), IMPROVEMENTS item 8's comparison (2026-11-16).

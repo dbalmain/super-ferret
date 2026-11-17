@@ -170,8 +170,13 @@ fn settings(context: &Context, report: &mut Report) {
             "passed",
             Some(&context.index.join(crate::settings::FILE)),
             format!(
-                "search threads {:?}; absence uses defaults",
-                value.and_then(|s| s.search_threads)
+                "search threads {:?}; phrase filter {}; absence uses defaults",
+                value.and_then(|s| s.search_threads),
+                if value.is_some_and(|s| s.phrase_filter) {
+                    "on"
+                } else {
+                    "off"
+                }
             ),
             "",
         ),

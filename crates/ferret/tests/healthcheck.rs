@@ -66,6 +66,15 @@ impl Fixture {
         );
     }
 
+    /// Indexes as [`Fixture::index`] does, with phrase pair files on in
+    /// the index's settings (D150: they are opt-in).
+    fn index_with_pair_files(&self) {
+        let index = self.0.join("data/ferret");
+        fs::create_dir_all(&index).unwrap();
+        fs::write(index.join("settings"), "version = 1\nphrase_filter = on\n").unwrap();
+        self.index();
+    }
+
     fn plant_unreadables(&self) {
         let _session = ferret_catalog::WriterSession::open(&self.0.join("data/ferret")).unwrap();
         // Rebuild the content index with a reader that fails every document, as
@@ -314,7 +323,7 @@ fn fast_reports_the_corrupt_section_that_local_find_skips() {
 #[test]
 fn fast_reports_a_degraded_phrase_filter_and_counts_pair_files_as_selected() {
     let fixture = Fixture::new("pairs");
-    fixture.index();
+    fixture.index_with_pair_files();
     let output = fixture.run(&["healthcheck", "--json"]);
     assert_eq!(output.status.code(), Some(0));
     let text = json_lines(&output);
@@ -461,7 +470,7 @@ fn full_finds_payload_damage_the_fast_tier_leaves_to_it() {
 #[test]
 fn full_counts_a_damaged_pair_chunk_the_fast_tier_leaves_to_it() {
     let fixture = Fixture::new("pair-payload");
-    fixture.index();
+    fixture.index_with_pair_files();
     let dir = fixture.0.join("data/ferret/index");
     let pair = fs::read_dir(&dir)
         .unwrap()

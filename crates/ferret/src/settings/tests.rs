@@ -80,6 +80,11 @@ fn rendered_settings_parse_back() {
     for settings in [
         Settings {
             search_threads: Some(24),
+            phrase_filter: false,
+        },
+        Settings {
+            search_threads: None,
+            phrase_filter: true,
         },
         Settings::default(),
     ] {
@@ -92,6 +97,15 @@ fn rendered_settings_parse_back() {
 fn hand_edited_settings_parse() {
     let text = "  # tuned by hand\n\nversion=1\n   search_threads   =   12  \n";
     assert_eq!(Settings::parse(text).unwrap().search_threads, Some(12));
+    // D150's one line, off unless it says on.
+    for (line, on) in [
+        ("", false),
+        ("phrase_filter = on\n", true),
+        ("phrase_filter=off\n", false),
+    ] {
+        let parsed = Settings::parse(&format!("version = 1\n{line}")).unwrap();
+        assert_eq!(parsed.phrase_filter, on, "{line:?}");
+    }
 }
 
 #[test]
@@ -111,6 +125,10 @@ fn invalid_settings_are_rejected() {
         (
             "version = 1\nserch_threads = 8\n",
             "line 2: unknown setting `serch_threads`",
+        ),
+        (
+            "version = 1\nphrase_filter = yes\n",
+            "line 2: phrase_filter must be `on` or `off`",
         ),
         (
             "version = 1\nversion = 1\n",
@@ -164,6 +182,7 @@ fn write_new_creates_once_and_keeps_an_existing_file() {
     let index = scratch("write");
     let detected = Settings {
         search_threads: Some(16),
+        phrase_filter: false,
     };
     assert!(detected.write_new(&index).unwrap());
     assert_eq!(Settings::read(&index).unwrap(), Some(detected));

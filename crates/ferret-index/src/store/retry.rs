@@ -3,7 +3,7 @@
 //! v4.
 
 use super::files::retire;
-use super::follow::{drain_buffers, write_drained};
+use super::follow::{Filters, drain_buffers, write_drained};
 use super::paced::PacedInput;
 use super::*;
 use crate::regular;
@@ -65,7 +65,8 @@ impl IndexWriter {
             // Group by the original owner, or the gap before the next range.
             // Publication may insert into a gap, so locate the next group anew.
             let end = owner.map_or_else(|| next.map_or(u32::MAX, |s| s.first - 1), |s| s.last);
-            let mut recovery = Recovery::new(manifest.next_number, budget.buffer);
+            let mut recovery =
+                Recovery::new(manifest.next_number, budget.buffer, self.pair_filters);
             while docs.peek().is_some_and(|&doc| doc <= end) {
                 let Some(doc) = docs.next() else { break };
                 if !catalog.live.contains(doc) {
@@ -166,7 +167,10 @@ impl IndexWriter {
             let _ = fs::remove_file(scratch);
             result
         };
-        let old = owner.and_then(|_| self.current.pairs[at].as_ref());
+        // Off, the output has no pair file, and the owner's is not read.
+        let old = owner
+            .filter(|_| self.pair_filters)
+            .and_then(|_| self.current.pairs[at].as_ref());
         let inputs = recovery
             .pairs
             .iter()
@@ -188,7 +192,7 @@ impl IndexWriter {
             (
                 |file| fill(file, false),
                 |file| fill(file, true),
-                |file| {
+                self.pair_filters.then_some(|file: &File| {
                     Ok(crate::pair::storage::write(
                         file,
                         (first, last),
@@ -215,7 +219,7 @@ impl IndexWriter {
                         },
                         budget.pace,
                     )?)
-                },
+                }),
             ),
         )
     }
@@ -227,7 +231,7 @@ struct Recovery {
     docs: Vec<u32>,
     terms: Inverter,
     pairs: Vec<WrittenPair>,
-    filters: Vec<(u32, Option<PairFilter>)>,
+    filters: Filters,
     filter_bytes: usize,
     /// Tokenizer buffers and pair keys reused across recovered documents.
     scratch: ferret_text::Scratch,
@@ -237,12 +241,12 @@ struct Recovery {
 }
 
 impl Recovery {
-    fn new(next_number: u64, buffer: usize) -> Self {
+    fn new(next_number: u64, buffer: usize, filters: bool) -> Self {
         Self {
             docs: Vec::new(),
             terms: Inverter::new(buffer),
             pairs: Vec::new(),
-            filters: Vec::new(),
+            filters: filters.then(Vec::new),
             filter_bytes: 0,
             scratch: ferret_text::Scratch::default(),
             keys: Vec::new(),
@@ -272,18 +276,26 @@ impl Recovery {
         let mut error = None;
         let terms = &mut self.terms;
         // One tokenize pass serves the term index and the pair filter.
-        let filter = PairFilter::with_terms(bytes, &mut self.scratch, &mut self.keys, |token| {
-            if let Err(fault) = terms.add(doc, ferret_text::cap(token.bytes)) {
-                error = Some(fault);
-            }
-        });
+        let filter = PairFilter::with_terms(
+            self.filters.is_some(),
+            bytes,
+            &mut self.scratch,
+            &mut self.keys,
+            |token| {
+                if let Err(fault) = terms.add(doc, ferret_text::cap(token.bytes)) {
+                    error = Some(fault);
+                }
+            },
+        );
         if let Some(error) = error {
             return Err(error.into());
         }
         writer.trigrams.add(doc, bytes)?;
-        self.filter_bytes +=
-            filter.as_ref().map_or(0, PairFilter::len) + size_of::<(u32, Option<PairFilter>)>();
-        self.filters.push((doc, filter));
+        if let Some(filters) = &mut self.filters {
+            self.filter_bytes +=
+                filter.as_ref().map_or(0, PairFilter::len) + size_of::<(u32, Option<PairFilter>)>();
+            filters.push((doc, filter));
+        }
         self.docs.push(doc);
         Ok(())
     }
@@ -301,7 +313,7 @@ impl Recovery {
             (self.docs.len() - self.start) as u32,
             range,
             budget.pace,
-            (terms, trigrams, std::mem::take(&mut self.filters)),
+            (terms, trigrams, self.filters.as_mut().map(std::mem::take)),
         )?);
         self.filter_bytes = 0;
         self.next_number += 1;
