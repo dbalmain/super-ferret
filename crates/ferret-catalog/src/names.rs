@@ -32,12 +32,18 @@
 //! keys sort as names do. Every packed array is intpack's bit layout, with 8
 //! bytes of padding so a read is one in-bounds load.
 //!
-//! [`Names::open`] checks every structure a read indexes by, so a bad image
-//! is a [`DecodeError`], never a panic: the parts' lengths, every record
-//! inside its block, names strictly ascending and NUL-free, each key a record
-//! start, the counts summing to the rows, and the posting blocks inside the
-//! payload. Posting values are checked as they are decoded: a row past the
-//! end is dropped. The section checksum guards the rest.
+//! [`Names::open`] checks only what costs no more than a pass over the
+//! blocks: the header, each part's length, and that the per-block arrays and
+//! posting offsets ascend inside their parts. It does not visit records, so a
+//! one-shot open of ten million names does not pay for reading them all.
+//! Every read is bounds-checked instead: a malformed table gives wrong
+//! names or rows, never a panic or an endless loop. The checkpoint is
+//! checksummed, and a forged file that passes the checksums is not a threat
+//! this local index defends against; in particular, a posting stream that
+//! passes the open's framing is decoded by intpack, which may panic on a
+//! malformed block. [`Names::verify`] checks the rest,
+//! every record and that names strictly ascend and hold no NUL; the writer
+//! runs it on what it wrote in debug builds.
 
 use std::ops::ControlFlow;
 
@@ -82,7 +88,7 @@ fn corrupt() -> DecodeError {
 
 /// A distinct checkpoint name: its block and its slot there. Keys sort as
 /// their names do. Valid only for the checkpoint that gave it; another
-/// checkpoint's key may name nothing, and its accessors then panic.
+/// checkpoint's key names something else or nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NameKey(pub u32);
 
@@ -98,19 +104,6 @@ impl NameKey {
     fn slot(self) -> usize {
         (self.0 & 0xff) as usize
     }
-}
-
-/// A name pattern [`Names::matching`] answers without decoding every name.
-#[derive(Clone, Copy, Debug)]
-pub enum Match<'p> {
-    /// Exactly these bytes.
-    Literal(&'p [u8]),
-    /// These bytes, ASCII letters in either case.
-    FoldedLiteral(&'p [u8]),
-    /// Names starting with these bytes.
-    Prefix(&'p [u8]),
-    /// Names ending with these bytes.
-    Suffix(&'p [u8]),
 }
 
 /// An intpack array: `u64` width, `u64` length, the values, 8 zero bytes.
@@ -183,14 +176,14 @@ pub struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
-    /// Checks `image` as the names of `rows` rows and views it. See the
-    /// module doc for what is checked.
+    /// Checks `image`'s framing as the names of `rows` rows and views it.
+    /// See the module doc for what is checked, and what is not.
     pub(crate) fn open(image: &'a [u8], rows: u32) -> Result<Self, DecodeError> {
         let names = Self::parse(image)?;
         if names.rows != rows {
             return Err(corrupt());
         }
-        names.check()?;
+        names.check_frame()?;
         Ok(names)
     }
 
@@ -259,16 +252,6 @@ impl<'a> Names<'a> {
         Ok(names)
     }
 
-    /// Name rows.
-    pub fn rows(&self) -> u32 {
-        self.rows
-    }
-
-    /// Distinct names.
-    pub fn distinct(&self) -> u32 {
-        self.distinct
-    }
-
     /// The image's bytes.
     pub fn bytes(&self) -> usize {
         self.size
@@ -286,24 +269,37 @@ impl<'a> Names<'a> {
         )
     }
 
-    /// The record at `p`, which must be a record's start.
+    /// The records' byte at `at`; zero past the end, so a malformed table
+    /// reads wrong bytes rather than panicking.
+    #[inline]
+    fn byte(&self, at: usize) -> u8 {
+        self.records.get(at).copied().unwrap_or(0)
+    }
+
+    /// `records[from..to]`, cut to the records.
+    #[inline]
+    fn slice(&self, from: usize, to: usize) -> &'a [u8] {
+        let to = to.min(self.records.len());
+        &self.records[from.min(to)..to]
+    }
+
+    /// The record at `p`, which should be a record's start.
     #[inline]
     fn record(&self, p: usize) -> Record {
-        let r = self.records;
-        let shared = usize::from(r[p]);
-        let len = usize::from(r[p + 1]);
+        let shared = usize::from(self.byte(p));
+        let len = self.byte(p + 1);
         if len < 255 {
             Record {
                 shared,
                 suffix: p + 2,
-                end: p + 2 + len,
+                end: p + 2 + usize::from(len),
             }
         } else {
-            let len = usize::from(u16::from_le_bytes([r[p + 2], r[p + 3]]));
+            let len = u16::from_le_bytes([self.byte(p + 2), self.byte(p + 3)]);
             Record {
                 shared,
                 suffix: p + 4,
-                end: p + 4 + len,
+                end: p + 4 + usize::from(len),
             }
         }
     }
@@ -312,14 +308,10 @@ impl<'a> Names<'a> {
     #[inline]
     fn name_at(&self, at: usize, p: usize) -> NameBytes<'a> {
         let record = self.record(p);
-        let head = if self.records[at + 1] < 255 {
-            at + 2
-        } else {
-            at + 4
-        };
+        let head = if self.byte(at + 1) < 255 { at + 2 } else { at + 4 };
         NameBytes::new(
-            &self.records[head..head + record.shared],
-            &self.records[record.suffix..record.end],
+            self.slice(head, head + record.shared),
+            self.slice(record.suffix, record.end),
         )
     }
 
@@ -342,7 +334,7 @@ impl<'a> Names<'a> {
         assert!(row.0 < self.rows, "name row {} out of range", row.0);
         let p = self.keys.get(row.0 as usize) as usize;
         let unit = (p >> UNIT_SHIFT) as u64;
-        let block = partition_point(self.blocks(), |b| self.units.get(b) <= unit) - 1;
+        let block = partition_point(self.blocks(), |b| self.units.get(b) <= unit).saturating_sub(1);
         let mut found = 0;
         self.records(block, |slot, at, _| {
             found = slot;
@@ -355,29 +347,15 @@ impl<'a> Names<'a> {
         NameKey::new(block, found)
     }
 
-    /// The bytes of `key`.
-    pub fn get(&self, key: NameKey) -> NameBytes<'a> {
-        let at = self.span(key.block()).0;
-        let mut found = None;
-        self.records(key.block(), |slot, p, _| {
-            if slot == key.slot() {
-                found = Some(p);
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        });
-        let p = found.unwrap_or_else(|| panic!("no name {key:?}"));
-        self.name_at(at, p)
-    }
-
     /// Calls `f(slot, position, record)` for each record of `block`, in
-    /// order, until it breaks.
+    /// order, until it breaks. Stops at 256 records, the most a key's slot
+    /// holds, and at the records' end.
     #[inline]
     fn records(&self, block: usize, mut f: impl FnMut(usize, usize, Record) -> ControlFlow<()>) {
         let (at, end) = self.span(block);
+        let end = end.min(self.records.len());
         let (mut p, mut slot) = (at, 0);
-        while p < end && self.records[p] != END {
+        while p < end && slot < 256 && self.records[p] != END {
             let record = self.record(p);
             if f(slot, p, record).is_break() {
                 return;
@@ -402,36 +380,38 @@ impl<'a> Names<'a> {
             return;
         }
         while at < end {
-            out.push(take_varint(self.counts, &mut at).unwrap_or(0) as u32);
+            let Some(count) = take_varint(self.counts, &mut at) else {
+                return;
+            };
+            out.push(count as u32);
         }
     }
 
-    /// The rows named `key`.
-    pub fn count(&self, key: NameKey) -> u32 {
-        let (at, end) = (
-            self.counts_at.get(key.block()) as usize,
-            self.counts_at.get(key.block() + 1) as usize,
-        );
-        if at == end {
-            return 1;
-        }
-        let mut at = at;
-        let mut count = 0;
-        for _ in 0..=key.slot() {
-            count = take_varint(self.counts, &mut at).unwrap_or(0);
-        }
-        count as u32
-    }
-
-    /// Calls `f(key, name, rows)` for every distinct name in order until it
-    /// breaks. `name` is rebuilt in a buffer, valid only for the call.
-    pub fn scan(&self, mut f: impl FnMut(NameKey, &[u8], u32) -> ControlFlow<()>) {
+    /// Calls `f(key, name, rows)` for each distinct name in order until it
+    /// breaks: every name, or with `only` (ascending) just those, reading
+    /// each of their blocks once. `name` is rebuilt in a buffer, valid only
+    /// for the call.
+    pub fn scan(
+        &self,
+        only: Option<&[NameKey]>,
+        mut f: impl FnMut(NameKey, &[u8], u32) -> ControlFlow<()>,
+    ) {
         let (mut buf, mut counts) = (Vec::with_capacity(256), Vec::new());
-        for block in 0..self.blocks() {
+        let mut visit = |block: usize, keys: Option<&[NameKey]>| {
             self.block_counts(block, &mut counts);
             let at = self.span(block).0;
+            let mut want = keys.map(|keys| keys.iter().map(|key| key.slot()).peekable());
             let mut stop = false;
             self.records(block, |slot, p, _| {
+                if let Some(want) = &mut want {
+                    match want.peek() {
+                        None => return ControlFlow::Break(()),
+                        Some(&next) if next != slot => return ControlFlow::Continue(()),
+                        Some(_) => {
+                            want.next();
+                        }
+                    }
+                }
                 buf.clear();
                 self.name_at(at, p).push_to(&mut buf);
                 let rows = counts.get(slot).copied().unwrap_or(0);
@@ -439,39 +419,28 @@ impl<'a> Names<'a> {
                 stop = flow.is_break();
                 flow
             });
-            if stop {
-                return;
-            }
-        }
-    }
-
-    /// Calls `f(key, name, rows)` for each of `keys`, which must ascend, as
-    /// [`Names::scan`] does for all of them: each block is read once.
-    pub fn each_of(&self, keys: &[NameKey], mut f: impl FnMut(NameKey, &[u8], u32)) {
-        debug_assert!(keys.is_sorted());
-        let (mut buf, mut counts) = (Vec::with_capacity(256), Vec::new());
-        let mut rest = keys;
-        while let Some(&first) = rest.first() {
-            let block = first.block();
-            let here = rest.partition_point(|key| key.block() == block);
-            let (mine, after) = rest.split_at(here);
-            rest = after;
-            self.block_counts(block, &mut counts);
-            let at = self.span(block).0;
-            let mut want = mine.iter().peekable();
-            self.records(block, |slot, p, _| {
-                let Some(&&key) = want.peek() else {
-                    return ControlFlow::Break(());
-                };
-                if key.slot() == slot {
-                    want.next();
-                    buf.clear();
-                    self.name_at(at, p).push_to(&mut buf);
-                    f(key, &buf, counts.get(slot).copied().unwrap_or(0));
+            stop
+        };
+        match only {
+            None => {
+                for block in 0..self.blocks() {
+                    if visit(block, None) {
+                        return;
+                    }
                 }
-                ControlFlow::Continue(())
-            });
-            assert!(want.peek().is_none(), "no name {:?}", want.peek());
+            }
+            Some(keys) => {
+                debug_assert!(keys.is_sorted());
+                let mut rest = keys;
+                while let Some(first) = rest.first() {
+                    let block = first.block();
+                    let (mine, after) = rest.split_at(rest.partition_point(|k| k.block() == block));
+                    rest = after;
+                    if block < self.blocks() && visit(block, Some(mine)) {
+                        return;
+                    }
+                }
+            }
         }
     }
 
@@ -494,22 +463,12 @@ impl<'a> Names<'a> {
                 }
                 starts.push(at as u32);
             }
-            let (from, to) = (starts[key.slot()], starts[key.slot() + 1]);
-            postings.rows(from as usize, to as usize, out);
+            if let (Some(&from), Some(&to)) = (starts.get(key.slot()), starts.get(key.slot() + 1)) {
+                postings.rows(from as usize, to as usize, out);
+            }
         }
     }
 
-    /// Appends to `out` the keys of the names `pattern` matches, ascending.
-    pub fn matching(&self, pattern: Match<'_>, out: &mut Vec<NameKey>) {
-        let first = out.len();
-        match pattern {
-            Match::Literal(name) => out.extend(self.find(name)),
-            Match::FoldedLiteral(name) => self.folded(name, out),
-            Match::Prefix(prefix) => self.prefixed(prefix, |_| true, out),
-            Match::Suffix(suffix) => self.suffixed(suffix, out),
-        }
-        out[first..].sort_unstable();
-    }
 }
 
 /// The first `i` in `0..n` where `below(i)` is false, `below` being true
@@ -549,23 +508,29 @@ impl<'n, 'a> Postings<'n, 'a> {
             return;
         }
         let names = self.names;
+        self.values.clear();
+        self.block = block;
+        if block + 1 >= names.offsets.len {
+            return;
+        }
         let (from, to) = (
             names.offsets.get(block) as usize,
             names.offsets.get(block + 1) as usize,
         );
-        self.values.clear();
-        pfor128::decode(VALUES, &names.payload[from..to], &mut self.values);
-        self.block = block;
+        if let Some(payload) = names.payload.get(from..to) {
+            pfor128::decode(VALUES, payload, &mut self.values);
+        }
     }
 
     /// Appends the rows at stream indexes `from..to`, one name's: its first
     /// row, then gaps. A row past the last is dropped, never returned.
     fn rows(&mut self, from: usize, to: usize, out: &mut Vec<u32>) {
         let rows = self.names.rows;
+        let to = to.min((self.names.offsets.len - 1) * VALUES);
         let mut row = 0u32;
         for i in from..to {
             self.load(i / VALUES);
-            let value = self.values[i % VALUES];
+            let value = self.values.get(i % VALUES).copied().unwrap_or(u32::MAX);
             row = if i == from {
                 value
             } else {

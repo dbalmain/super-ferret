@@ -141,12 +141,12 @@ fn batches_commit_and_reopen() {
     distinct.sort();
     distinct.dedup();
     let mut table = Vec::new();
-    catalog.name_table().scan(|_, name, _| {
+    catalog.name_table().scan(None, |_, name, _| {
         table.push(name.to_vec());
         std::ops::ControlFlow::Continue(())
     });
     assert_eq!(table, distinct);
-    assert_eq!(catalog.name_table().rows() as usize, rows.len());
+    assert_eq!(catalog.name_count() as usize, rows.len());
     // Lookup by name within a directory.
     let src = at(&catalog, "/r/src");
     assert_eq!(

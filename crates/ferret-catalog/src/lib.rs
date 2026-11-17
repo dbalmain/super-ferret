@@ -63,7 +63,7 @@ pub const FORMAT_VERSION: u32 = format::VERSION;
 pub use dormant::Coverage;
 pub use generation::{Generation, Handle, RetryFromCurrent};
 pub use input::{InputBudget, InputLimits, InputUsage};
-pub use names::{Match, NameBytes, NameKey, Names};
+pub use names::{NameBytes, NameKey, Names};
 pub use packed_lists::{PackedNameLists, PackedStrings};
 pub use read::{
     Catalog, Contents, Entry, Fields, Inode, Kind, Kinds, LazyCatalog, Name, NameReader, NameRuns,

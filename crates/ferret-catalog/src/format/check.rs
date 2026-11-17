@@ -309,8 +309,10 @@ fn check_dictionary(l: &Layout, column: Column, bytes: &[u8]) -> Result<(), Deco
 
 /// Name rows: ids in range and parents in order, because readers
 /// binary-search them, and siblings in strictly increasing byte order,
-/// because `lookup` binary-searches them by name. The name table's check
-/// proved its keys order as their names do, so siblings compare by key.
+/// because `lookup` binary-searches them by name. Siblings compare by key,
+/// which orders as the names do in any table the checkpoint writer made;
+/// one that does not (a forged file, which the open does not read every
+/// record to catch) makes lookups miss, never panic.
 /// Returns the names whose child is a directory, for [`check_dir_names`].
 ///
 /// A large table is checked in row ranges on a few threads, since this pass

@@ -739,7 +739,7 @@ fn assert_projection(pin: &QuerySession, tree: &Tree) {
     let base = disk.checkpoint_base();
     let names = pin.catalog().name_table();
     let mut table = Vec::new();
-    names.scan(|key, name, count| {
+    names.scan(None, |key, name, count| {
         table.push((key, name.to_vec(), count));
         ControlFlow::Continue(())
     });
@@ -763,7 +763,6 @@ fn assert_projection(pin: &QuerySession, tree: &Tree) {
             .collect();
         assert_eq!(postings, expected);
         assert_eq!(count, expected.len() as u32);
-        assert_eq!(names.count(key), count);
     }
     for text in [
         "*",

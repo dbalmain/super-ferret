@@ -352,12 +352,15 @@ impl NameIndex {
             }
         };
         if terms.is_empty() {
-            names.scan(|key, name, rows| {
+            names.scan(None, |key, name, rows| {
                 keep(key, name, rows);
                 ControlFlow::Continue(())
             });
         } else {
-            names.each_of(&self.term_keys(&names, terms), keep);
+            names.scan(Some(&self.term_keys(&names, terms)), |key, name, rows| {
+                keep(key, name, rows);
+                ControlFlow::Continue(())
+            });
         }
         let mut delta = Vec::new();
         for (name, rows) in &self.delta {
@@ -444,7 +447,7 @@ fn build_terms(names: &Names<'_>) -> TermIndex {
     let started = std::time::Instant::now();
     let mut terms: BTreeMap<Vec<u8>, Vec<u32>> = BTreeMap::new();
     let mut tokens = Vec::new();
-    names.scan(|key, name, _| {
+    names.scan(None, |key, name, _| {
         tokens.clear();
         ferret_text::tokens(name, |token| tokens.push(token.to_vec()));
         tokens.sort_unstable();

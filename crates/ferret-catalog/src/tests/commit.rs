@@ -258,7 +258,7 @@ fn projections_share_lazy_checked_buffers_after_checkpoint_retirement() {
     let bytes = lazy.bytes_read();
     lazy.project(&[crate::Section::Names]).unwrap();
     assert_eq!(lazy.bytes_read(), bytes);
-    let first = |c: &crate::Catalog| c.name(crate::NameId(0)).bytes.parts()[1].as_ptr();
+    let first = |c: &crate::Catalog| c.name(crate::NameId(0)).bytes.contiguous().map(<[u8]>::as_ptr);
     assert_eq!(first(&reader), first(&shared));
     assert_eq!(reader.generation(), shared.generation());
     assert_eq!(names(&reader), ["/g/old"]);

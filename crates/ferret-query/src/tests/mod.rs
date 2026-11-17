@@ -150,7 +150,7 @@ fn lazy_term_table_matches_eager_terms_on_generated_names() {
     let catalog = sample(&scratch);
     let names = catalog.name_table();
     let mut eager: BTreeMap<Vec<u8>, Vec<ferret_catalog::NameKey>> = BTreeMap::new();
-    names.scan(|key, name, _| {
+    names.scan(None, |key, name, _| {
         let mut tokens = Vec::new();
         ferret_text::tokens(name, |token| tokens.push(token.to_vec()));
         tokens.sort_unstable();

@@ -26,11 +26,6 @@ impl<'a> NameBytes<'a> {
         Self { head, tail }
     }
 
-    /// The parts, in order.
-    pub fn parts(&self) -> [&'a [u8]; 2] {
-        [self.head, self.tail]
-    }
-
     /// The bytes as one borrowed slice when they are one already.
     pub fn contiguous(&self) -> Option<&'a [u8]> {
         match (self.head.is_empty(), self.tail.is_empty()) {
@@ -44,10 +39,6 @@ impl<'a> NameBytes<'a> {
         self.head.len() + self.tail.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
     /// Appends the bytes to `out`.
     pub fn push_to(&self, out: &mut Vec<u8>) {
         out.reserve(self.len());
@@ -55,6 +46,7 @@ impl<'a> NameBytes<'a> {
         out.extend_from_slice(self.tail);
     }
 
+    /// The bytes, owned.
     pub fn to_vec(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.len());
         self.push_to(&mut out);
@@ -78,24 +70,8 @@ impl<'a> NameBytes<'a> {
         }
     }
 
-    /// The bytes in order, one at a time.
-    pub fn iter(&self) -> impl Iterator<Item = u8> + 'a {
-        self.head.iter().chain(self.tail).copied()
-    }
-
-    pub fn starts_with(&self, prefix: &[u8]) -> bool {
-        let n = self.head.len().min(prefix.len());
-        self.head[..n] == prefix[..n] && self.tail.starts_with(&prefix[n..])
-    }
-
-    pub fn ends_with(&self, suffix: &[u8]) -> bool {
-        let n = self.tail.len().min(suffix.len());
-        let (rest, end) = suffix.split_at(suffix.len() - n);
-        self.tail.ends_with(end) && self.head.ends_with(rest)
-    }
-
     /// Compares with a slice, without joining the parts.
-    pub fn cmp_bytes(&self, other: &[u8]) -> Ordering {
+    pub(crate) fn cmp_bytes(&self, other: &[u8]) -> Ordering {
         let n = self.head.len().min(other.len());
         self.head[..n].cmp(&other[..n]).then_with(|| {
             if n < self.head.len() {

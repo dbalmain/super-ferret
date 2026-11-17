@@ -661,11 +661,11 @@ fn a_name_that_makes_a_directory_its_own_descendant_is_rejected() {
 }
 
 #[test]
-fn siblings_out_of_order_are_rejected() {
+fn siblings_out_of_order_fail_verify() {
     // Root /s holds c, d and sub. Rewriting c to g leaves every record well
     // formed, but the siblings read g, d, sub, and `lookup(root, "d")` would
-    // binary-search past d and miss it. The name table's names must ascend,
-    // so its own check refuses it.
+    // binary-search past d and miss it: wrong answers, not a panic. The
+    // name table's names must ascend, so its full check refuses it.
     let scratch = Scratch::new("decode-order");
     let catalog = commit(&scratch.path, |txn| {
         let mut w = txn.batch();
@@ -682,7 +682,7 @@ fn siblings_out_of_order_are_rejected() {
     let head = record(&bytes, 0);
     assert_eq!(bytes[head..head + 3], [0, 1, b'c']);
     bytes[head + 2] = b'g';
-    assert_corrupt(bytes, "names");
+    assert_opens_but_fails_verify(bytes);
 }
 
 /// Where row `row`'s record starts in the name table of `bytes`.
@@ -712,6 +712,19 @@ fn files_under_root(name: &str, files: &[&[u8]]) -> Vec<u8> {
     std::fs::read(super::snapshot(&scratch.path)).unwrap()
 }
 
+/// `bytes` opens, since an open reads no records, reads every name without
+/// a panic, and the name table's full check refuses it.
+fn assert_opens_but_fails_verify(bytes: Vec<u8>) {
+    let catalog = Catalog::from_bytes(resigned(bytes)).unwrap();
+    for id in 0..catalog.name_count() {
+        catalog.name(NameId(id)).bytes.to_vec();
+    }
+    assert_eq!(
+        catalog.name_table().verify(),
+        Err(DecodeError::Corrupt("names"))
+    );
+}
+
 fn assert_corrupt(bytes: Vec<u8>, what: &'static str) {
     assert_eq!(
         Catalog::from_bytes(resigned(bytes)).err(),
@@ -720,26 +733,26 @@ fn assert_corrupt(bytes: Vec<u8>, what: &'static str) {
 }
 
 #[test]
-fn a_name_with_a_nul_inside_is_rejected() {
+fn a_name_with_a_nul_inside_fails_verify() {
     // One file `ab`: one record, shares 0, length 2. Rewritten to `a\0` it
     // is still well formed and alone, so only the NUL check sees it.
     let mut bytes = files_under_root("decode-nul-inside", &[b"ab"]);
     let at = record(&bytes, 0);
     assert_eq!(bytes[at..at + 4], [0, 2, b'a', b'b']);
     bytes[at + 3] = 0;
-    assert_corrupt(bytes, "names");
+    assert_opens_but_fails_verify(bytes);
 }
 
 #[test]
-fn an_empty_name_is_rejected() {
+fn an_empty_name_fails_verify() {
     // Files `a` and `bc` in one block. The second record's length set to 0
-    // leaves its bytes to be read as the next record's, so an empty name
-    // is refused before anything after it is read.
+    // leaves its bytes to be read as the next record's: an empty name, and
+    // `bc` read as a record of its own.
     let mut bytes = files_under_root("decode-empty-name", &[b"a", b"bc"]);
     let at = record(&bytes, 1);
     assert_eq!(bytes[at..at + 4], [0, 2, b'b', b'c']);
     bytes[at + 1] = 0;
-    assert_corrupt(bytes, "names");
+    assert_opens_but_fails_verify(bytes);
 }
 
 #[test]
@@ -1255,7 +1268,7 @@ fn a_load_is_the_same_whatever_threads_start() {
         let names = converted
             .map(|catalog| {
                 let mut names = Vec::new();
-                catalog.name_table().scan(|_, name, _| {
+                catalog.name_table().scan(None, |_, name, _| {
                     names.push(name.to_vec());
                     std::ops::ControlFlow::Continue(())
                 });
@@ -1322,9 +1335,11 @@ fn a_small_load_starts_no_thread() {
 /// between the two seed rows, then at the edge itself, then between the
 /// seed rows again, with directory children in every range. Every row near
 /// an edge, and the table's ends, gets each corruption below, and each must
-/// be rejected the same way; so must a name made out of order or given a
-/// NUL in each quarter of the name table's blocks, which its own check
-/// takes in ranges, and pairs of errors in different ranges.
+/// be rejected the same way, and so must pairs of errors in different
+/// ranges. A name made out of order or given a NUL in each quarter of the
+/// name table's blocks opens, since an open reads no records, and
+/// [`Names::verify`](crate::names::Names::verify), which takes the table in
+/// ranges, refuses it on any number of threads.
 #[test]
 fn a_names_table_checked_in_ranges_fails_as_one_pass_does() {
     use crate::fan_out::seam::Seams;
@@ -1428,25 +1443,33 @@ fn a_names_table_checked_in_ranges_fails_as_one_pass_does() {
         let second = at + 2 + usize::from(bytes[at + 1]);
         let last = second + 2 + usize::from(bytes[second + 1]) - 1;
         for byte in [0, b'~'] {
-            case(format!("quarter {quarter} last byte {byte}"), &|b| {
-                b[last] = byte;
-                true
-            });
+            let mut corrupt = bytes.clone();
+            corrupt[last] = byte;
+            for cores in [1, 4] {
+                let seams = Seams {
+                    cores: Some(cores),
+                    ..Seams::default()
+                };
+                let _seams = seams.set();
+                let catalog = Catalog::from_bytes(resigned(corrupt.clone())).unwrap();
+                assert_eq!(
+                    catalog.name_table().verify(),
+                    Err(DecodeError::Corrupt("names")),
+                    "quarter {quarter} last byte {byte} on {cores}"
+                );
+            }
         }
     }
-    // A parent error in the first row range and a name-table error in the
-    // last block range, then each alone: the name table is checked first.
+    // A parent error in the first row range, and with another in the last.
     let mut two = bytes.clone();
     assert!(set_value(&mut two, Column::NameParent, 10_046, 3));
     assert_eq!(decode(&two, 4).0, Err(DecodeError::Corrupt("names")));
     cases.push(("two: parent alone".into(), two.clone()));
-    let at = record(&bytes, rows.len() - 1);
-    two[at + 2] = 0;
-    assert_eq!(decode(&two, 4).0, Err(DecodeError::Corrupt("names")));
-    cases.push(("two: parent, then a NUL".into(), two));
+    assert!(set_value(&mut two, Column::NameParent, rows.len() - 1, 9));
+    cases.push(("two: parents in the first and last ranges".into(), two));
     // Every corruption the loops above make changes the file; one that
     // stopped doing so would drop out here.
-    assert_eq!(cases.len(), 69);
+    assert_eq!(cases.len(), 61);
     for (label, case) in &cases {
         let (serial, _) = decode(case, 1);
         assert!(serial.is_err(), "{label}: accepted");

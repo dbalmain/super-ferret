@@ -514,6 +514,10 @@ fn encode(sorted: &Sorted<'_>) -> Option<Vec<u8>> {
     for part in &parts {
         image.extend_from_slice(part);
     }
+    debug_assert!(
+        super::Names::open(&image, ids.len() as u32).and_then(|names| names.verify()).is_ok(),
+        "the names image written fails its own check"
+    );
     Some(image)
 }
 

@@ -1,6 +1,7 @@
-//! [`Names::open`]'s check of everything a read indexes by, so that no read
-//! of a checked image panics or loops, and that names ascend, so a key's
-//! order is its name's.
+//! The names checks: [`Names::check_frame`], what every open pays for, a
+//! pass over the blocks; and [`Names::verify`], every record, that names
+//! strictly ascend and that each key is a record start, so a key's order is
+//! its name's.
 
 use std::ops::Range;
 
@@ -21,7 +22,9 @@ fn ok(cond: bool) -> Result<(), DecodeError> {
 }
 
 impl Names<'_> {
-    pub(super) fn check(&self) -> Result<(), DecodeError> {
+    /// The per-block arrays and the posting offsets ascend from zero to
+    /// their parts' ends, and the padding is zeros: O(blocks + rows / 128).
+    pub(super) fn check_frame(&self) -> Result<(), DecodeError> {
         let blocks = self.blocks();
         let records = self.records.len() - PAD;
         ok(self.units.get(0) == 0 && self.units.get(blocks) as usize == records >> UNIT_SHIFT)?;
@@ -39,8 +42,17 @@ impl Names<'_> {
             ok(offset >= last)?;
             last = offset;
         }
-        ok(last as usize == self.payload.len())?;
+        ok(last as usize == self.payload.len())
+    }
 
+    /// Everything [`Names::check_frame`] leaves: each record inside its
+    /// block, names strictly ascending, NUL-free and non-empty, the counts
+    /// summing to the rows, and each key a record start. Reads all of the
+    /// records, on up to [`THREADS`] threads.
+    pub(crate) fn verify(&self) -> Result<(), DecodeError> {
+        self.check_frame()?;
+        let blocks = self.blocks();
+        let records = self.records.len() - PAD;
         let threads = match self.rows < PARALLEL_ROWS {
             true => 1,
             false => cores().min(THREADS),

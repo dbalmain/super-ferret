@@ -25,10 +25,15 @@ pub(crate) fn once(dir: &Path) -> Result<()> {
     let (rss, peak) = memory()?;
     let rss_kib: u64 = rss.split_whitespace().next().ok_or("RSS")?.parse()?;
     let names = catalog.name_table();
+    let mut distinct = 0u64;
+    names.scan(None, |_, _, _| {
+        distinct += 1;
+        std::ops::ControlFlow::Continue(())
+    });
     println!(
         "name-open names={} distinct={} load_ms={:.3} index_ms={:.3} full_ms={:.3} rss_kib={} peak={} bytes_per_name={:.3} table_bytes={} index_payload_bytes={}",
         catalog.name_count(),
-        names.distinct(),
+        distinct,
         duration_ms(load),
         duration_ms(index_time),
         duration_ms(full),
