@@ -13,6 +13,8 @@ mod pattern;
 pub(crate) use fxhash::FxHashMap;
 pub(crate) use pattern::{Pattern, RuleText};
 
+use ferret_glob::Shape;
+
 /// What the last matching rule says about an entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Match {
@@ -153,27 +155,29 @@ impl Gitignore {
             result: pattern.result,
             directory_only: pattern.directory_only,
         };
-        if let Some(literal) = pattern.literal_basename() {
-            self.literals.entry(literal).or_default().push(fast);
-        } else if let Some(extension) = pattern.simple_extension() {
-            self.extensions.entry(extension).or_default().push(fast);
-        } else if let Some(prefix) = pattern.basename_prefix() {
-            self.prefixes.push(ByteFastMatch {
-                bytes: prefix,
-                action: fast,
-            });
-        } else if let Some(suffix) = pattern.basename_suffix() {
-            self.suffixes.push(ByteFastMatch {
-                bytes: suffix,
-                action: fast,
-            });
-        } else if let Some(needle) = pattern.basename_contains() {
-            self.contains.push(ByteFastMatch {
-                bytes: needle,
-                action: fast,
-            });
-        } else {
-            self.general.push(pattern);
+        let byte_fast = |bytes: &[u8]| ByteFastMatch {
+            bytes: bytes.to_vec(),
+            action: fast,
+        };
+        match pattern.basename_shape() {
+            Shape::Exact(literal) => self
+                .literals
+                .entry(literal.to_vec())
+                .or_default()
+                .push(fast),
+            // `*.rs`: one dot, leading, with something after it.
+            Shape::Suffix(suffix)
+                if suffix.len() >= 2 && suffix[0] == b'.' && !suffix[1..].contains(&b'.') =>
+            {
+                self.extensions
+                    .entry(suffix.to_vec())
+                    .or_default()
+                    .push(fast);
+            }
+            Shape::Prefix(prefix) => self.prefixes.push(byte_fast(prefix)),
+            Shape::Suffix(suffix) => self.suffixes.push(byte_fast(suffix)),
+            Shape::Contains(needle) => self.contains.push(byte_fast(needle)),
+            Shape::Everything | Shape::Other => self.general.push(pattern),
         }
     }
 }

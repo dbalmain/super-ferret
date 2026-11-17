@@ -10,7 +10,7 @@ use ferret_verify::{Finder, GrepError, GrepFlags, Regex, RegexError, Text};
 
 use crate::content::ContentAtom;
 use crate::expr::{self, Node, Test, Token};
-use crate::pattern::{PathGlob, glob_literal, regex_literal};
+use crate::pattern::{PathGlob, regex_literal};
 
 /// A parsed and compiled query. Build one with [`Query::parse`] or
 /// [`Query::from_args`]; run it with [`Query::run`](crate::Query::run).
@@ -248,8 +248,8 @@ impl Query {
                 Atom::PathGlob(glob, text) => {
                     // The last component matches the name, so its literal
                     // can still drive the scan; the path test does the rest.
-                    if let Some(literal) = glob.name().and_then(glob_literal) {
-                        literals.push((literal, fold, usize::MAX));
+                    if let Some(literal) = glob.name().and_then(Glob::required_literal) {
+                        literals.push((literal.to_vec(), fold, usize::MAX));
                     }
                     query.paths.push(PathTest::Glob(glob, text));
                 }
@@ -505,7 +505,8 @@ fn word(atom: &[u8], fold: bool, arg: &[u8]) -> Result<Atom, ParseError> {
             Atom::PathGlob(PathGlob::new(atom, fold).map_err(error)?, atom.to_vec())
         } else {
             let glob = Glob::new(atom, Dialect::Search { fold }).map_err(error)?;
-            let literal = glob_literal(&glob);
+            // Under folding the scanner folds the literal too.
+            let literal = glob.required_literal().map(<[u8]>::to_vec);
             Atom::Name(NameTest::Glob(glob, atom.to_vec()), literal)
         });
     }

@@ -14,7 +14,13 @@
 //! unknown name       error          -          matches nothing   -
 //! reversed range     first byte     error      empty range       error
 //! ASCII folding      no             no         `fold`            `fold`
+//! folded range       -              -          folded endpoints  range + cases
 //! ```
+//!
+//! Under folding, find compares the lowercased byte with the lowercased
+//! endpoints, as GNU does, so `[Z-a]` is empty; search takes the range as
+//! written plus the other case of each letter in it, as the regex it
+//! replaced did, so `[A-z]` also matches `_`.
 
 use crate::{Class, Dialect, Error};
 
@@ -87,6 +93,7 @@ pub(crate) fn parse(
         let name = &pattern[name_start..name_start + length];
         at = name_start + length + 2;
         if dialect == Dialect::Gitignore
+            && !name.contains(&b'\\')
             && let Some(Member::Byte {
                 value: b'-',
                 plain: true,
@@ -94,9 +101,10 @@ pub(crate) fn parse(
             }) = members.last()
         {
             // In git, a POSIX-looking token after a range hyphen is raw
-            // bracket syntax: its `]` ends the class, which keeps the
-            // single bytes before the hyphen, and the bracket's own final
-            // `]` is then an ordinary pattern byte.
+            // bracket syntax (one with an escape is an unknown name below): its
+            // `]` ends the class, which keeps the single bytes
+            // before the hyphen, and the bracket's own final `]` is
+            // then an ordinary pattern byte.
             members.pop();
             if members.is_empty() {
                 return Err(Error::Class);
@@ -180,31 +188,16 @@ fn assemble(members: &[Member], dialect: Dialect) -> Result<Option<Class>, Error
                     Dialect::Find { .. } => {}
                 }
             }
-            let (low, high) = if fold {
-                (first.to_ascii_lowercase(), last.to_ascii_lowercase())
-            } else {
-                (first, last)
-            };
-            for byte in 0..=u8::MAX {
-                let candidate = if fold {
-                    byte.to_ascii_lowercase()
-                } else {
-                    byte
-                };
-                if (low..=high).contains(&candidate) {
-                    class.insert(byte);
-                }
+            let gnu = dialect == Dialect::Find { fold: true };
+            let key = |byte: u8| if gnu { byte.to_ascii_lowercase() } else { byte };
+            for byte in (0..=u8::MAX).filter(|byte| (key(first)..=key(last)).contains(&key(*byte)))
+            {
+                class.insert_cases(byte, fold);
             }
             continue;
         }
         match members[at] {
-            Member::Byte { value, exact, .. } => {
-                class.insert(value);
-                if fold && !exact {
-                    class.insert(value.to_ascii_lowercase());
-                    class.insert(value.to_ascii_uppercase());
-                }
-            }
+            Member::Byte { value, exact, .. } => class.insert_cases(value, fold && !exact),
             // C-locale classes ignore folding: `[[:upper:]]` matches only
             // upper case under find's `-iname`.
             Member::Set(set) => {
@@ -257,6 +250,15 @@ impl Class {
 
     fn insert(&mut self, byte: u8) {
         self.0[usize::from(byte >> 6)] |= 1 << (byte & 63);
+    }
+
+    /// Inserts `byte`, and with `fold` its other ASCII case.
+    fn insert_cases(&mut self, byte: u8, fold: bool) {
+        self.insert(byte);
+        if fold {
+            self.insert(byte.to_ascii_lowercase());
+            self.insert(byte.to_ascii_uppercase());
+        }
     }
 
     fn complement(self) -> Self {

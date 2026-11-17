@@ -3,7 +3,7 @@
 
 use ferret_glob::{Dialect, Glob};
 
-use crate::pattern::{PathGlob, glob_literal, regex_literal};
+use crate::pattern::{PathGlob, regex_literal};
 
 /// The literal the planner takes from a search glob: a name glob's own, or
 /// a path glob's last component's.
@@ -12,9 +12,13 @@ fn search_glob_literal(glob: &[u8]) -> Option<Vec<u8>> {
         PathGlob::new(glob, false)
             .unwrap()
             .name()
-            .and_then(glob_literal)
+            .and_then(Glob::required_literal)
+            .map(<[u8]>::to_vec)
     } else {
-        glob_literal(&Glob::new(glob, Dialect::Search { fold: false }).unwrap())
+        Glob::new(glob, Dialect::Search { fold: false })
+            .unwrap()
+            .required_literal()
+            .map(<[u8]>::to_vec)
     }
 }
 

@@ -12,7 +12,7 @@
 
 use std::sync::OnceLock;
 
-use ferret_glob::{Atom, Dialect, Glob};
+use ferret_glob::{Dialect, Glob, Shape};
 
 use super::Match;
 
@@ -228,52 +228,11 @@ impl Pattern {
         self.components.len()
     }
 
-    pub(super) fn literal_basename(&self) -> Option<Vec<u8>> {
-        let [Atom::Literal(literal)] = self.basename_glob()?.atoms() else {
-            return None;
-        };
-        Some(literal.to_vec())
-    }
-
-    pub(super) fn simple_extension(&self) -> Option<Vec<u8>> {
-        let glob = self.basename_glob()?;
-        let [Atom::Star, Atom::Literal(suffix)] = glob.atoms() else {
-            return None;
-        };
-        if suffix.len() < 2 || suffix[0] != b'.' || suffix[1..].contains(&b'.') {
-            return None;
-        }
-        Some(suffix.to_vec())
-    }
-
-    pub(super) fn basename_prefix(&self) -> Option<Vec<u8>> {
-        let glob = self.basename_glob()?;
-        let [Atom::Literal(prefix), Atom::Star] = glob.atoms() else {
-            return None;
-        };
-        Some(prefix.to_vec())
-    }
-
-    pub(super) fn basename_suffix(&self) -> Option<Vec<u8>> {
-        let glob = self.basename_glob()?;
-        let [Atom::Star, Atom::Literal(suffix)] = glob.atoms() else {
-            return None;
-        };
-        Some(suffix.to_vec())
-    }
-
-    pub(super) fn basename_contains(&self) -> Option<Vec<u8>> {
-        let glob = self.basename_glob()?;
-        let [Atom::Star, Atom::Literal(needle), Atom::Star] = glob.atoms() else {
-            return None;
-        };
-        Some(needle.to_vec())
-    }
-
-    fn basename_glob(&self) -> Option<&Glob> {
+    /// A basename pattern's glob shape, for the literal buckets.
+    pub(super) fn basename_shape(&self) -> Shape<'_> {
         match self.components.as_ref() {
-            [Component::Glob(glob)] if self.basename_only => Some(glob),
-            _ => None,
+            [Component::Glob(glob)] if self.basename_only => glob.shape(),
+            _ => Shape::Other,
         }
     }
 
@@ -389,7 +348,7 @@ impl Pattern {
             let glob = match target? {
                 ANY => any.clone()?,
                 at => match &self.components[at] {
-                    Component::Glob(glob) if glob.atoms() == [Atom::Star] => any.clone()?,
+                    Component::Glob(glob) if glob.shape() == Shape::Everything => any.clone()?,
                     Component::Glob(glob) => glob.clone(),
                     Component::Globstar { .. } | Component::Never => return None,
                 },

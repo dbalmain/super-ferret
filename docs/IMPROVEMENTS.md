@@ -313,9 +313,10 @@ special cases that outweigh the shared code, leave it out and say which.
 std-only crate `ferret-glob` holds one tokeniser, one bracket parser and one
 matcher; `Dialect` names the four (`Gitignore`, `Override`, `Find { fold }`,
 `Search { fold }`), and their differences sit in one table in `class.rs`.
-Public surface: `Glob::new`, `matches`, `atoms` (the policy buckets and the
-search literal read glob shapes), `can_match`, and the `Atom`, `Class`,
-`Dialect` and `Error` types. A `Glob` never splits its subject; gitignore
+Public surface: `Glob::new`, `matches`, `shape` (exact, prefix, suffix or
+contains literal, read by the policy buckets; folding globs have none),
+`required_literal` (the search name scan), `can_match`, and the `Dialect`,
+`Error` and `Shape` types. A `Glob` never splits its subject; gitignore
 and rg keep their component layer (`**`, anchoring, cursor stepping) in
 `ferret-policy`, and search path globs keep a 70-line component layer
 (`PathGlob`) in `pattern.rs` in place of lowering to a regex string. rg's
@@ -334,10 +335,7 @@ runs: total 1.70-1.76 s before, 0.85 s after (-50%). Every gitignore row is
 47-72% faster, star-heavy find rows 13-40% faster; find `*.rs` and
 `Cargo.toml` are level. Two cheap find rows stay slower by about 0.6 ns a
 name: `*.[ch]` (+11-17%) and `-iname '*.RS'` (+5-10%); a 256-byte class
-table, main's find representation, made every row slower. One divergence:
-search globs fold class ranges as GNU find does, where the regex lowering
-closed them under case, so `-i` with a range straddling letter case such as
-`[Z-a]` differs (GNU folds it to an empty range).
+table, main's find representation, made every row slower.
 
 ### 8. One worker-pool primitive instead of six
 
@@ -836,6 +834,9 @@ warnings.
 
 ### Noted, not listed
 
+- Gitignore `q[a-[:alpha:]]`: git also matches `ql]` and `q:]`, reading
+  `:alpha:` as members after the range, where ferret keeps only `{a}`. The
+  gap predates `ferret-glob`; worth a D16 oracle row.
 - Consider reusing `ferret-verify`'s `scan::Finder` for content verification;
   the earlier source comment proposed this, but it is not a scheduled change.
 - Consider a lazy document-to-name inverse for content following and search;

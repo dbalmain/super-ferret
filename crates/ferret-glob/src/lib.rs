@@ -15,7 +15,8 @@
 //! without recursion or allocation; a glob whose only star leads it checks
 //! the subject's fixed-width tail directly. Seams: `ferret-policy` (ignore
 //! files and rg overrides) and `ferret-query` (find and search) compile
-//! here; the policy buckets and the query name scan read [`Glob::atoms`].
+//! here; the policy buckets read [`Glob::shape`] and the query name scan
+//! [`Glob::required_literal`].
 
 mod class;
 
@@ -83,13 +84,11 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// One element of a compiled glob, for callers that index globs by shape
-/// rather than match them one by one. Adjacent literal bytes, escaped or
-/// not, form one [`Atom::Literal`], and a run of stars is one
-/// [`Atom::Star`]. Under a folding dialect a literal is compared ignoring
-/// ASCII case.
+/// One element of a compiled glob. Adjacent literal bytes, escaped or not,
+/// form one [`Atom::Literal`], and a run of stars is one [`Atom::Star`].
+/// Under a folding dialect a literal is compared ignoring ASCII case.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Atom {
+pub(crate) enum Atom {
     Literal(Box<[u8]>),
     /// `?`: any one byte.
     Any,
@@ -101,7 +100,25 @@ pub enum Atom {
 /// The set of bytes one bracket expression matches, folding and negation
 /// already applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Class([u64; 4]);
+pub(crate) struct Class([u64; 4]);
+
+/// A glob that a caller can answer without the matcher, for indexing rules
+/// by literal. Every folding glob is [`Shape::Other`], so a literal here is
+/// always compared byte for byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape<'a> {
+    /// `name`: the subject is these bytes.
+    Exact(&'a [u8]),
+    /// `name*`.
+    Prefix(&'a [u8]),
+    /// `*name`.
+    Suffix(&'a [u8]),
+    /// `*name*`.
+    Contains(&'a [u8]),
+    /// `*`: every subject, the empty one included.
+    Everything,
+    Other,
+}
 
 /// A compiled glob. Equal globs match the same subjects, so a caller may
 /// deduplicate rules by glob.
@@ -185,9 +202,31 @@ impl Glob {
         self.matches_observed(subject, || {})
     }
 
-    /// The compiled atoms, in pattern order.
-    pub fn atoms(&self) -> &[Atom] {
-        &self.atoms
+    /// The glob's shape when it is a literal with stars only at its ends.
+    pub fn shape(&self) -> Shape<'_> {
+        match &*self.atoms {
+            [Atom::Star] => Shape::Everything,
+            _ if self.fold => Shape::Other,
+            [Atom::Literal(run)] => Shape::Exact(run),
+            [Atom::Literal(run), Atom::Star] => Shape::Prefix(run),
+            [Atom::Star, Atom::Literal(run)] => Shape::Suffix(run),
+            [Atom::Star, Atom::Literal(run), Atom::Star] => Shape::Contains(run),
+            _ => Shape::Other,
+        }
+    }
+
+    /// The longest literal run every matching subject contains, the first
+    /// of equal runs; under a folding dialect it occurs ignoring ASCII
+    /// case.
+    pub fn required_literal(&self) -> Option<&[u8]> {
+        self.atoms
+            .iter()
+            .rev()
+            .filter_map(|atom| match atom {
+                Atom::Literal(run) => Some(&**run),
+                _ => None,
+            })
+            .max_by_key(|run| run.len())
     }
 
     /// Whether some subject matches: false when a class matches no byte.

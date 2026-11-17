@@ -71,6 +71,8 @@ fn dialects_read_the_same_bytes_differently() {
         (b"[a-[:alpha:]]", &[GITIGNORE], b"a]", Ok(true)),
         (b"[a-[:alpha:]]", &[GITIGNORE], b"b]", Ok(false)),
         (b"[a-[:alpha:]]", &[FIND], b"a]", Ok(false)),
+        // ... but not one with an escape, which git rejects as unknown.
+        (b"q[a-[:x\\y:]]", &[GITIGNORE], b"qa]", Err(Error::Class)),
         // Reversed ranges.
         (b"[z-a]", &[GITIGNORE], b"z", Ok(true)),
         (b"[z-a]", &[GITIGNORE], b"m", Ok(false)),
@@ -89,6 +91,22 @@ fn dialects_read_the_same_bytes_differently() {
         (b"[[:upper:]]", &[IFIND], b"a", Ok(false)),
         (b"[[=A=]]", &[IFIND], b"a", Ok(false)),
         (b"[[=A=]-C]", &[IFIND], b"b", Ok(true)),
+        // A folded range straddling letters: find folds its endpoints, as
+        // GNU does; search takes the range plus each letter's other case,
+        // as the regex lowering it replaced did.
+        (b"[A-z]", &[ISEARCH], b"_", Ok(true)),
+        (b"[A-z]", &[IFIND], b"_", Ok(false)),
+        (b"[A-z]", &[IFIND, ISEARCH], b"Q", Ok(true)),
+        (b"[0-_]", &[ISEARCH], b"q", Ok(true)),
+        (b"[0-_]", &[IFIND], b"q", Ok(false)),
+        (b"[0-_]", &[IFIND], b"5", Ok(true)),
+        (b"[Z-a]", &[ISEARCH], b"z", Ok(true)),
+        (b"[Z-a]", &[ISEARCH], b"_", Ok(true)),
+        (b"[Z-a]", &[IFIND], b"z", Ok(false)),
+        (b"[Z-a]", &[IFIND], b"_", Ok(false)),
+        (b"[0-Z]", &[IFIND, ISEARCH], b"q", Ok(true)),
+        (b"[0-Z]", &[ISEARCH], b"_", Ok(false)),
+        (b"[0-Z]", &[IFIND], b"_", Ok(true)),
     ];
     for (pattern, dialects, subject, expected) in rows {
         for dialect in *dialects {
@@ -107,8 +125,8 @@ fn dialects_read_the_same_bytes_differently() {
 #[test]
 fn atoms_join_literal_runs_and_star_runs() {
     let glob = Glob::new(b"a\\*b**[x]?", GITIGNORE).unwrap();
-    let [Atom::Literal(run), Atom::Star, Atom::Class(_), Atom::Any] = glob.atoms() else {
-        panic!("{:?}", glob.atoms());
+    let [Atom::Literal(run), Atom::Star, Atom::Class(_), Atom::Any] = &*glob.atoms else {
+        panic!("{:?}", glob.atoms);
     };
     assert_eq!(&**run, b"a*b");
     assert!(glob.can_match());
@@ -195,7 +213,7 @@ fn gitignore_classes_match_the_git_254_byte_tables() {
 fn reference(glob: &Glob, text: &[u8]) -> bool {
     let mut row = vec![false; text.len() + 1];
     row[0] = true;
-    for atom in glob.atoms() {
+    for atom in &glob.atoms {
         let mut next = vec![false; row.len()];
         for at in 0..row.len() {
             if !row[at] {

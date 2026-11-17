@@ -6,7 +6,7 @@
 //! every name the pattern matches, and `None` means "scan every name", never
 //! a wrong answer.
 
-use ferret_glob::{Atom, Dialect, Glob};
+use ferret_glob::{Dialect, Glob};
 
 /// A search glob with a `/`: it matches a path's trailing components, or
 /// the whole path when it starts with `/`. Each component is a
@@ -88,20 +88,6 @@ impl PathGlob {
             }
         }
     }
-}
-
-/// The longest literal run of a search glob, which every matching name
-/// contains. Under folding the scanner folds it too.
-pub(crate) fn glob_literal(glob: &Glob) -> Option<Vec<u8>> {
-    glob.atoms()
-        .iter()
-        .rev()
-        .filter_map(|atom| match atom {
-            Atom::Literal(run) => Some(&**run),
-            _ => None,
-        })
-        .max_by_key(|run| run.len())
-        .map(<[u8]>::to_vec)
 }
 
 /// A literal every match of `pattern` (a `regex`-crate pattern) must
