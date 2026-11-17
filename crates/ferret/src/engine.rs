@@ -178,12 +178,11 @@ impl Engine {
         };
         #[cfg(test)]
         tests::catalog_load_checkpoint();
-        let (catalog, names) = if one_shot {
-            (catalog.load_all()?, Arc::default())
+        let catalog = catalog.load_all()?;
+        let names = if one_shot {
+            Arc::default()
         } else {
-            let catalog = catalog.into_resident()?;
-            let names = Arc::new(OnceLock::from(NameIndex::new(&catalog)));
-            (catalog, names)
+            Arc::new(OnceLock::from(NameIndex::new(&catalog)))
         };
         Ok(Some(Self::query_only(catalog, names, threads)))
     }

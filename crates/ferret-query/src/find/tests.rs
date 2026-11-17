@@ -1057,7 +1057,7 @@ fn check_listing_cancellation(opaque: bool) {
         batch.entry_count(listed, FILES as u32);
     }
     transaction.add(batch);
-    let catalog = transaction.commit().unwrap().into_resident();
+    let catalog = transaction.commit().unwrap();
     let resolved = catalog.resolve(directory.as_os_str().as_bytes()).unwrap();
     assert_eq!(
         catalog.contents(resolved.target),

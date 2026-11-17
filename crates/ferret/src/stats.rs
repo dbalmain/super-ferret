@@ -208,7 +208,7 @@ impl Census {
             self.name_len.add_kept(name.bytes.len() as u32);
             if kind == Kind::File && matches!(name.target(), Target::Inode(_)) {
                 let size = catalog.size(name.child);
-                let entry = self.extensions.entry(extension(name.bytes)).or_default();
+                let entry = self.extensions.entry(name.bytes.with(extension)).or_default();
                 entry.0 += 1;
                 entry.1 += size;
             }
@@ -522,7 +522,7 @@ pub(crate) fn json_fields(o: &mut crate::json::Object<'_>, session: &crate::engi
             .int("planner_bytes", names.bytes() as u64)
             .int(
                 "name_postings_bytes",
-                catalog.resident_names().map_or(0, |n| n.bytes()) as u64,
+                catalog.name_table().bytes() as u64,
             )
             .int("term_postings_bytes", postings as u64)
             .int("scope_counts_bytes", scopes as u64)

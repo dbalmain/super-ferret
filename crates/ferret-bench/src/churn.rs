@@ -379,9 +379,10 @@ fn replay_churn(
                 return Ok((Vec::new(), budget.usage()));
             }
             let edge = old.name(name);
+            let bytes = edge.bytes.to_vec();
             let Target::Inode(id) = edge.target() else {
                 if let Target::Ignored(kind) = edge.target() {
-                    batch.ignored(token, edge.bytes, kind);
+                    batch.ignored(token, &bytes, kind);
                 }
                 continue;
             };
@@ -403,19 +404,19 @@ fn replay_churn(
             match old.kind(id) {
                 Kind::Dir => {
                     let next = if old.is_traversed(id) {
-                        batch.traversed_dir(token, edge.bytes, stat)
+                        batch.traversed_dir(token, &bytes, stat)
                     } else {
-                        batch.dir(token, edge.bytes, stat)
+                        batch.dir(token, &bytes, stat)
                     };
                     queue.push((id, next));
                 }
                 Kind::Symlink => batch.symlink(
                     token,
-                    edge.bytes,
+                    &bytes,
                     stat,
                     old.link_target(id).ok_or("missing target")?,
                 ),
-                _ => batch.file(token, edge.bytes, stat, content),
+                _ => batch.file(token, &bytes, stat, content),
             }
         }
         batch.finish_observations();

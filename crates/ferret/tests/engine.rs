@@ -737,26 +737,30 @@ fn a_moved_cwd_with_an_external_symlink_back_to_a_catalog_ancestor_reports_the_f
 fn assert_projection(pin: &QuerySession, tree: &Tree) {
     let disk = Catalog::open(&tree.index()).unwrap().unwrap();
     let base = disk.checkpoint_base();
-    let names = pin.catalog().resident_names().unwrap();
+    let names = pin.catalog().name_table();
+    let mut table = Vec::new();
+    names.scan(|key, name, count| {
+        table.push((key, name.to_vec(), count));
+        ControlFlow::Continue(())
+    });
     let mut distinct: Vec<_> = base.names().map(|(_, name)| name.to_vec()).collect();
     distinct.sort();
     distinct.dedup();
     assert_eq!(
-        (0..names.distinct_count())
-            .map(|key| names.distinct_name(key).to_vec())
-            .collect::<Vec<_>>(),
+        table.iter().map(|(_, name, _)| name.clone()).collect::<Vec<_>>(),
         distinct
     );
-    for key in 0..names.distinct_count() {
+    for (key, name, count) in table {
         let mut postings = Vec::new();
-        names.postings(key, &mut postings);
+        names.rows_of(&[key], &mut postings);
         let expected: Vec<_> = base
             .names()
-            .filter(|(_, name)| *name == names.distinct_name(key))
+            .filter(|(_, bytes)| *bytes == name[..])
             .map(|(id, _)| id.0)
             .collect();
         assert_eq!(postings, expected);
-        assert_eq!(names.count(key), expected.len() as u32);
+        assert_eq!(count, expected.len() as u32);
+        assert_eq!(names.count(key), count);
     }
     for text in [
         "*",

@@ -11,15 +11,12 @@ use ferret_query::Query;
 
 use crate::{Result, memory, open_catalog};
 
-/// The same catalog conversion and name index used by Engine, with each
+/// The same catalog load and name index used by Engine, with each
 /// construction phase separate. No CLI logging or extra engine dependency.
 pub(crate) fn once(dir: &Path) -> Result<()> {
     let started = Instant::now();
     let catalog = open_catalog(dir)?;
     let load = started.elapsed();
-    let projection_started = Instant::now();
-    let catalog = catalog.into_resident();
-    let projection = projection_started.elapsed();
     let index_started = Instant::now();
     let index = ferret_query::NameIndex::new(&catalog);
     index.warm(&catalog).map_err(|_| "stale query index")?;
@@ -27,13 +24,12 @@ pub(crate) fn once(dir: &Path) -> Result<()> {
     let full = started.elapsed();
     let (rss, peak) = memory()?;
     let rss_kib: u64 = rss.split_whitespace().next().ok_or("RSS")?.parse()?;
-    let names = catalog.resident_names().ok_or("resident projection")?;
+    let names = catalog.name_table();
     println!(
-        "name-open names={} distinct={} load_ms={:.3} projection_ms={:.3} index_ms={:.3} full_ms={:.3} rss_kib={} peak={} bytes_per_name={:.3} projection_bytes={} index_payload_bytes={}",
+        "name-open names={} distinct={} load_ms={:.3} index_ms={:.3} full_ms={:.3} rss_kib={} peak={} bytes_per_name={:.3} table_bytes={} index_payload_bytes={}",
         catalog.name_count(),
-        names.distinct_count(),
+        names.distinct(),
         duration_ms(load),
-        duration_ms(projection),
         duration_ms(index_time),
         duration_ms(full),
         rss_kib,
@@ -160,7 +156,7 @@ pub(crate) fn query(dir: &Path, scope_path: &str, text: &str, plan: &str) -> Res
         "walk" => ferret_query::NamePlan::ScopeWalk,
         _ => return Err("--plan must be postings or walk".into()),
     };
-    let catalog = open_catalog(dir)?.into_resident();
+    let catalog = open_catalog(dir)?;
     let index = ferret_query::NameIndex::new(&catalog);
     let scope = if scope_path == "-" {
         None
@@ -310,16 +306,14 @@ pub(crate) fn compact(dir: &Path) -> Result<()> {
     let next = ferret_query::NameIndex::adopt(&current, Some(&index));
     next.warm(&current).map_err(|_| "stale query index")?;
     let query_cache = started.elapsed();
-    let names = current.resident_names().ok_or("resident compaction view")?;
     let (before_drop_rss, peak) = memory()?;
     drop((index, previous));
     let (after_drop_rss, _) = memory()?;
     drop(session);
     let (after_writer_drop_rss, _) = memory()?;
     println!(
-        "name-compact setup_ms={setup_ms:.3} writer_pause_ms={:.3} projection_build_ms={:.3} query_cache_ms={:.3} pause_ms={:.3} rss_before_drop={} rss_after_drop={} rss_after_writer_drop={} peak={} old_epoch={} epoch={} sequence={} index_payload_bytes={}",
+        "name-compact setup_ms={setup_ms:.3} writer_pause_ms={:.3} query_cache_ms={:.3} pause_ms={:.3} rss_before_drop={} rss_after_drop={} rss_after_writer_drop={} peak={} old_epoch={} epoch={} sequence={} index_payload_bytes={}",
         duration_ms(writer_pause),
-        duration_ms(names.build_time()),
         duration_ms(query_cache),
         duration_ms(writer_pause + query_cache),
         before_drop_rss.replace(' ', ""),

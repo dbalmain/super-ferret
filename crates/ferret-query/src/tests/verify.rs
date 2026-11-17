@@ -86,7 +86,7 @@ fn fixture(name: &str, files: &[(&str, u64, u8)]) -> Fixture {
     }
     txn.add(w);
     txn.commit().unwrap();
-    let catalog = reopen(&scratch).into_resident();
+    let catalog = reopen(&scratch);
     Fixture::of(scratch, catalog)
 }
 
@@ -952,7 +952,7 @@ fn content_query_stops_inside_a_disjoint_cursor_advance() {
     }
     txn.add(batch);
     txn.commit().unwrap();
-    let catalog = reopen(&scratch).into_resident();
+    let catalog = reopen(&scratch);
     let fx = Fixture::of(scratch, catalog);
     assert_eq!(fx.live.len(), DOCUMENTS);
     let catalog = CatalogView {

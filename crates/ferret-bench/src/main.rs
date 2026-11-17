@@ -313,10 +313,17 @@ fn describe(dir: &Path, catalog: &Catalog) -> Result<()> {
 fn scan(dir: &Path, needles: &[String]) -> Result<()> {
     let catalog = open_catalog(dir)?;
     describe(dir, &catalog)?;
-    let heap = catalog.name_heap();
+    // The names joined with a NUL after each, as the name heap held them
+    // before D149: the finder's throughput, not the name table's.
+    let mut joined = Vec::new();
+    for (_, name) in catalog.names() {
+        name.push_to(&mut joined);
+        joined.push(0);
+    }
+    let heap = &joined[..];
     let lowered = heap.to_ascii_lowercase();
     println!(
-        "heap {:.1} MB, warm, median of {WARM_RUNS}\n",
+        "joined names {:.1} MB, warm, median of {WARM_RUNS}\n",
         heap.len() as f64 / 1e6
     );
     println!("| needle | case | hits | arm | ms | GB/s |");

@@ -226,7 +226,7 @@ fn catalog(scratch: &Scratch, docs: &[Doc]) -> Catalog {
     }
     txn.add(w);
     txn.commit().unwrap();
-    reopen(scratch).into_resident()
+    reopen(scratch)
 }
 
 /// Copies an index directory, then lets `change` damage the copy.
@@ -327,7 +327,8 @@ impl Fixture {
         let texts = &self.history.docs;
         let catalog = &self.catalog;
         let mut reader = |name, request: ReadRequest<'_>| {
-            let name = std::str::from_utf8(catalog.name(name).bytes).unwrap();
+            let name = catalog.name(name).bytes.to_vec();
+            let name = std::str::from_utf8(&name).unwrap();
             let bytes = texts[name.parse::<usize>().unwrap()].text.as_bytes();
             match request {
                 ReadRequest::Bytes(out, _) => {

@@ -357,7 +357,7 @@ fn scoped(catalog: &Catalog, report: &mut Report) {
             {
                 stack.push((
                     child,
-                    path.join(OsStr::from_bytes(name.bytes)),
+                    path.join(OsStr::from_bytes(&name.bytes.to_vec())),
                     Some(Parents::clone(&rules)),
                 ));
             }

@@ -77,7 +77,7 @@ pub(crate) fn catalog_fields(o: &mut Object<'_>, session: &QuerySession) {
         .int("planner_bytes", session.name_index().bytes() as u64)
         .int(
             "name_postings_bytes",
-            catalog.resident_names().map_or(0, |n| n.bytes()) as u64,
+            catalog.name_table().bytes() as u64,
         );
 }
 

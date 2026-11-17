@@ -14,7 +14,7 @@ use ferret_catalog::Catalog;
 use ferret_index::{Budget, CatalogView, DocSet, Fault, IndexWriter, Stopped};
 
 pub(crate) fn run(dir: &Path, output: &Path) -> crate::Result<()> {
-    let catalog = crate::open_catalog(dir)?.into_resident();
+    let catalog = crate::open_catalog(dir)?;
     let (mut writer, live) = follow(&catalog, output)?;
     let view = CatalogView {
         incarnation: catalog.generation().incarnation,

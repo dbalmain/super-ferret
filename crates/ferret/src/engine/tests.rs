@@ -994,9 +994,9 @@ fn text_files(session: &QuerySession) -> usize {
     rows
 }
 
-/// A one-shot engine keeps the raw name heap and builds the name planner's
-/// interned names itself, on the first name query. Over a view with overlay
-/// births and deaths it answers every plan as the resident engine does.
+/// A one-shot engine builds its name planner on the first name query, the
+/// resident one at open. Over a view with overlay births and deaths it
+/// answers every plan as the resident engine does.
 #[test]
 fn a_one_shot_engine_answers_name_queries_as_the_resident_one_does() {
     let tree = Tree::with_files(300);
@@ -1020,8 +1020,7 @@ fn a_one_shot_engine_answers_name_queries_as_the_resident_one_does() {
         .unwrap()
         .unwrap()
         .pin();
-    assert!(resident.catalog().resident_names().is_some());
-    assert!(one_shot.catalog().resident_names().is_none());
+    assert!(resident.names.get().is_some(), "built at open");
     assert!(one_shot.names.get().is_none(), "built before a name query");
     assert!(one_shot.catalog().suppressed_base_names().count() > 0);
     let rows = |session: &QuerySession, words: &[&[u8]]| {

@@ -47,7 +47,7 @@ pub(crate) fn hashed_documents(catalog: &Catalog) -> Vec<HashedDoc> {
             doc,
             hash,
             size: catalog.size(inode),
-            extension: extension(edge.bytes),
+            extension: edge.bytes.with(extension),
             name,
         });
     }

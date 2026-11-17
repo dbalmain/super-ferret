@@ -9,17 +9,6 @@ use super::{DAY, Scratch, dir, file, find, now, paths, reopen, sample, stat};
 use crate::{Query, Strategy};
 
 #[test]
-fn resident_catalog_without_name_index_scans_all_names() {
-    let scratch = Scratch::new("resident-no-index");
-    let plain = sample(&scratch);
-    let resident = reopen(&scratch).into_resident();
-    let query = Query::parse("readme", now()).unwrap();
-    assert_eq!(query.strategy(), Strategy::HeapScan);
-    assert_eq!(paths(&resident, "readme"), paths(&plain, "readme"));
-    assert_eq!(paths(&resident, "readme").len(), 2);
-}
-
-#[test]
 fn each_atom_finds_what_it_says() {
     let scratch = Scratch::new("atoms");
     let catalog = sample(&scratch);

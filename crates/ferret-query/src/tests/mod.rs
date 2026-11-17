@@ -147,29 +147,26 @@ fn lazy_term_table_matches_eager_terms_on_generated_names() {
     use std::collections::BTreeMap;
 
     let scratch = Scratch::new("lazy-terms");
-    let catalog = sample(&scratch).into_resident();
-    let names = catalog.resident_names().unwrap();
-    let mut eager: BTreeMap<Vec<u8>, Vec<u32>> = BTreeMap::new();
-    for key in 0..names.distinct_count() {
+    let catalog = sample(&scratch);
+    let names = catalog.name_table();
+    let mut eager: BTreeMap<Vec<u8>, Vec<ferret_catalog::NameKey>> = BTreeMap::new();
+    names.scan(|key, name, _| {
         let mut tokens = Vec::new();
-        ferret_text::tokens(names.distinct_name(key), |token| {
-            tokens.push(token.to_vec())
-        });
+        ferret_text::tokens(name, |token| tokens.push(token.to_vec()));
         tokens.sort_unstable();
         tokens.dedup();
         for token in tokens {
             eager.entry(token).or_default().push(key);
         }
-    }
+        ControlFlow::Continue(())
+    });
     let index = crate::NameIndex::new(&catalog);
     let before_terms = index.bytes();
     for (term, keys) in eager {
         let selection = index.select(&catalog, None, &[&term], |_| true).unwrap();
         let actual = selection.rows(&catalog).unwrap();
         let mut expected = Vec::new();
-        for key in keys {
-            names.postings(key, &mut expected);
-        }
+        names.rows_of(&keys, &mut expected);
         expected.sort_unstable();
         assert_eq!(
             actual,
