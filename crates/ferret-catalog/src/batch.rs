@@ -16,7 +16,7 @@
 /// Maximum temporary file rows before local reconciliation releases them.
 pub const OBSERVATION_ROWS: usize = 4096;
 /// Maximum temporary name/target bytes between local reductions.
-pub const OBSERVATION_BYTES: usize = 1 << 20;
+pub(crate) const OBSERVATION_BYTES: usize = 1 << 20;
 
 mod checkpoint;
 mod observe;
