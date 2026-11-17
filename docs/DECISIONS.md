@@ -2968,7 +2968,7 @@ B or C in M5. C is expected fastest, A simplest, so this brief requires Dave's
 choice rather than silently exchanging the existing reader corruption contract.
 The current section reader owns checked buffers; adding actual mmap is a
 separate mechanism, not an existing format feature. Part A's detailed analysis
-is in `/home/dave/w/super-ferret/.ai/s1plus-m5-done.md`.
+is in `~/w/super-ferret/.ai/s1plus-m5-done.md`.
 
 **Fact that would change it:** a required cold name open below roughly 0.8 s at
 2%, or a C prototype meeting that goal with acceptable publication latency,

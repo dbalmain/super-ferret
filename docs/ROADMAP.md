@@ -376,9 +376,9 @@ export FERRET_INDEX=/tmp/s1plus-m1-measure/index
 ```
 
 Source commands below abbreviate
-`B=/home/dave/w/super-ferret-wt/s1plus/target/release/ferret-bench` and
+`B=~/w/super-ferret-wt/s1plus/target/release/ferret-bench` and
 `I=/tmp/s1plus-m1-measure/index`. The runner
-`/home/dave/w/super-ferret/.ai/s1plus-m1-measurements/run.py` checks `uptime` and
+`~/w/super-ferret/.ai/s1plus-m1-measurements/run.py` checks `uptime` and
 `pgrep -af 'harness.run|ferret_timing|ignore_timing|synthetic|ferret-bench'`
 before **every** invocation; no competing timing process was present. The
 runner excludes itself and its ancestors from pgrep's matches. Raw commands,
@@ -486,13 +486,13 @@ fixture. The actual v3 comparison uses pre-M1 **`db80b2f`**, rather than present
 v2 as v3. Only identical fresh-process `open-once` timing/RSS instrumentation was
 added to that isolated baseline's benchmark driver; its catalog code is unchanged.
 The patch, fixture SHA256s, complete commands, load checks, raw samples and traces
-are preserved in `/home/dave/w/super-ferret/.ai/s1plus-m2-measurements/`.
+are preserved in `~/w/super-ferret/.ai/s1plus-m2-measurements/`.
 
 Warm opens have one unreported warm-up and **13 samples per version/set**. Each
 v3/v4 pair alternates its ordering (AB/BA) to balance drift; the matched-section
 v4 full load follows each full pair. RSS is fresh-process Linux `VmHWM` in MiB.
 `B3=/tmp/s1plus-m2-v3/target/release/ferret-bench`,
-`B4=/home/dave/w/super-ferret-wt/s1plus/target/release/ferret-bench`, and
+`B4=~/w/super-ferret-wt/s1plus/target/release/ferret-bench`, and
 `I=/tmp/s1plus-m2-measure` in the commands below.
 
 | Open | Warm median (range), ms | Snapshot bytes read | Peak RSS median, MiB | Source command | Commit | Load ranges (1 / 5 / 15 min) |
@@ -601,7 +601,7 @@ were isolated under `/tmp/s1plus-m3-measure`.
 Binaries were `/tmp/s1plus-m3-{serial,parallel}-bench`,
 `I=/tmp/s1plus-m3-measure/index`; complete commands, individual load checks,
 raw samples/RSS, compiler and binary/patch SHA256s are preserved in
-`/home/dave/w/super-ferret/.ai/s1plus-m3-measurements/`. The saved prototype can
+`~/w/super-ferret/.ai/s1plus-m3-measurements/`. The saved prototype can
 be applied to the recorded baseline to reproduce the parallel arm. A dominant
 NameHeap section limits concurrency between sections; recovering the remaining
 cost needs work beyond this requested small experiment.
@@ -615,11 +615,11 @@ No competing timing was found: before **every invocation**, the host runner
 checked `uptime` and `pgrep -af 'harness.run|ferret_timing|ignore_timing|synthetic|ferret-bench'`.
 All four XDG directories and `FERRET_INDEX` were isolated under
 `/tmp/s1plus-m3-overlays`. Full command/env/load records, binary SHA256, raw samples,
-summary and runner are in `/home/dave/w/super-ferret/.ai/s1plus-m3-measurements/`.
+summary and runner are in `~/w/super-ferret/.ai/s1plus-m3-measurements/`.
 The interrupted 8e95513 preparation and superseded ebeda64 runs are archived;
 none of their figures enter the tables below.
 
-Here `B=/home/dave/w/super-ferret-wt/s1plus/target/release/ferret-bench` and
+Here `B=~/w/super-ferret-wt/s1plus/target/release/ferret-bench` and
 `I=/tmp/s1plus-m3-overlays/p{0,1,2}` denotes a **separate invocation per fixture**.
 The 1/2% labels mean 100k/200k distinct names **and** 100k/200k distinct inode
 field replacements per nominal 10M entries. One transaction appends `.m3` to
@@ -744,14 +744,14 @@ ran during timing. Before every invocation, the host-visible guard checks
 `pgrep -af 'harness.run|ferret_timing|ignore_timing|synthetic|ferret-bench'`;
 only runner ancestors and pgrep itself are excluded. No competing benchmark was
 present. Commands, per-invocation loads, binary SHA-256s, outputs and environments
-are archived under `/home/dave/w/super-ferret/.ai/s1plus-m4-measurements/`, in
+are archived under `~/w/super-ferret/.ai/s1plus-m4-measurements/`, in
 `recrawl-samples.json`; `recrawl-run.py` is the runner.
 
 Commands abbreviate:
 
 ```sh
-B=/home/dave/w/super-ferret-wt/s1plus/target/release/ferret-bench
-P=/home/dave/w/super-ferret-wt/s1plus/target/release/examples/recrawl
+B=~/w/super-ferret-wt/s1plus/target/release/ferret-bench
+P=~/w/super-ferret-wt/s1plus/target/release/examples/recrawl
 export XDG_CONFIG_HOME=/tmp/s1plus-m4-measure/config
 export XDG_DATA_HOME=/tmp/s1plus-m4-measure/data
 export XDG_STATE_HOME=/tmp/s1plus-m4-measure/state
@@ -830,12 +830,12 @@ invocation, the host-visible runner checks `uptime` and
 `pgrep -af 'harness.run|ferret_timing|ignore_timing|synthetic|ferret-bench'`,
 excluding only itself/ancestors and pgrep. No competing benchmark or compilation
 ran during timing. Evidence, commands, binary SHA-256s, environments and all loads
-are in `/home/dave/w/super-ferret/.ai/s1plus-m4b-measurements/recrawl-samples.json`;
+are in `~/w/super-ferret/.ai/s1plus-m4b-measurements/recrawl-samples.json`;
 `recrawl-run.py` is the guard/runner and `report.py` generates these tables.
 
 ```sh
-B=/home/dave/w/super-ferret-wt/s1plus/target/release/ferret-bench
-P=/home/dave/w/super-ferret-wt/s1plus/target/release/examples/recrawl
+B=~/w/super-ferret-wt/s1plus/target/release/ferret-bench
+P=~/w/super-ferret-wt/s1plus/target/release/examples/recrawl
 export XDG_CONFIG_HOME=/tmp/s1plus-m4b-measure/config
 export XDG_DATA_HOME=/tmp/s1plus-m4b-measure/data
 export XDG_STATE_HOME=/tmp/s1plus-m4b-measure/state
@@ -930,12 +930,12 @@ runner checks `uptime` and
 `pgrep -af 'harness.run|ferret_timing|ignore_timing|synthetic|ferret-bench'`,
 excluding only runner ancestors and pgrep. No competing benchmark or compilation
 ran during timing. Commands, all loads, environments, binary SHA-256s and samples:
-`/home/dave/w/super-ferret/.ai/s1plus-m5-measurements/recrawl-samples.json`;
+`~/w/super-ferret/.ai/s1plus-m5-measurements/recrawl-samples.json`;
 `recrawl-run.py` guards/runs it, and `report.py` produces the medians.
 
 ```sh
-B=/home/dave/w/super-ferret-wt/s1plus/target/release/ferret-bench
-P=/home/dave/w/super-ferret-wt/s1plus/target/release/examples/recrawl
+B=~/w/super-ferret-wt/s1plus/target/release/ferret-bench
+P=~/w/super-ferret-wt/s1plus/target/release/examples/recrawl
 export XDG_CONFIG_HOME=/tmp/s1plus-m5-measure/config
 export XDG_DATA_HOME=/tmp/s1plus-m5-measure/data
 export XDG_STATE_HOME=/tmp/s1plus-m5-measure/state
@@ -1032,13 +1032,13 @@ Before every invocation, the runner checks `uptime` and
 excluding only its own ancestors and pgrep. No competing benchmark was found;
 we ran no compilation/gates during timings. All samples, commands, private
 environments, loads and binary SHA-256s are saved in
-`/home/dave/w/super-ferret/.ai/s1plus-m6-measurements/recrawl-samples.json`;
+`~/w/super-ferret/.ai/s1plus-m6-measurements/recrawl-samples.json`;
 `run.py` guards the runs, `report.py` derives `summary.json`, and `machine.json`
 records the host/method.
 
 ```sh
-B=/home/dave/w/super-ferret-wt/s1plus/target/release/ferret-bench
-P=/home/dave/w/super-ferret-wt/s1plus/target/release/examples/recrawl
+B=~/w/super-ferret-wt/s1plus/target/release/ferret-bench
+P=~/w/super-ferret-wt/s1plus/target/release/examples/recrawl
 export XDG_CONFIG_HOME=/tmp/s1plus-m6-measure/config
 export XDG_DATA_HOME=/tmp/s1plus-m6-measure/data
 export XDG_STATE_HOME=/tmp/s1plus-m6-measure/state
@@ -1110,11 +1110,11 @@ page cache. Churn is two consecutive rounds per process. Every reported timing
 uses a **host-visible** uptime/pgrep guard including ferret-bench; no competitor
 was present. Earlier sandbox-guarded trials are discarded. No gates or builds
 ran during timings. Raw commands, loads, environments, binary hashes and output:
-`/home/dave/w/super-ferret/.ai/s1plus-m7-measurements/{headline,cold,churn,budgets}.json`.
+`~/w/super-ferret/.ai/s1plus-m7-measurements/{headline,cold,churn,budgets}.json`.
 
 ```sh
-B=/home/dave/w/super-ferret-wt/s1plus/target/release/ferret-bench
-P=/home/dave/w/super-ferret-wt/s1plus/target/release/examples/recrawl
+B=~/w/super-ferret-wt/s1plus/target/release/ferret-bench
+P=~/w/super-ferret-wt/s1plus/target/release/examples/recrawl
 I=/tmp/s1plus-m7-measure
 export XDG_CONFIG_HOME=$I/config XDG_DATA_HOME=$I/data
 export XDG_STATE_HOME=$I/state XDG_CACHE_HOME=$I/cache
@@ -1216,7 +1216,7 @@ Production code **`6dd6d87`**, same release build and 10M fixture as M7.
 Host-visible uptime/pgrep guards found no competing benchmark before each run;
 private XDG directories and FERRET_INDEX were used throughout. Raw commands,
 loads, environments, binary hashes and output are archived under
-`/home/dave/w/super-ferret/.ai/s1plus-r1-measurements/`.
+`~/w/super-ferret/.ai/s1plus-r1-measurements/`.
 Use `$B` and `$P` from M7, with `$I=/tmp/s1plus-r1-measure` and the same private
 XDG exports. Churn is two consecutive rounds in one process per percentage;
 no-change is one warm-up plus three fresh-process samples, warm OS cache.
@@ -1319,7 +1319,7 @@ Every timing used a host-visible uptime/pgrep guard (including ferret-bench and
 the recrawl example), with no competitor present. One benchmark at a time;
 no builds/gates during timings. Raw commands, loads, private environments,
 binary hashes and stdout/stderr are under
-`/home/dave/w/super-ferret/.ai/s1plus-r2-measurements/{churn,fault-churn}.json`.
+`~/w/super-ferret/.ai/s1plus-r2-measurements/{churn,fault-churn}.json`.
 Two consecutive rounds per process; one process per percentage/variant, warm
 OS cache. `$B` and `$P` are the same binaries as R1; use `$I=/tmp/s1plus-r2-measure`
 and private XDG directories and FERRET_INDEX as above.
@@ -1615,7 +1615,7 @@ costs, without writer lookup caches, concurrent old pins, D54 indexes or watches
 
 Build: `nix develop --command cargo build -p ferret --release --example engine_open`.
 `$I=/tmp/s1plus-m3-overlays`; `$B=/tmp/s1b-m1-ferret-bench` is a symlink to
-`/home/dave/w/super-ferret-wt/s1b/target/release/examples/engine_open`, so other
+`~/w/super-ferret-wt/s1b/target/release/examples/engine_open`, so other
 agents' benchmark guards see it. The serial runner is
 `python3 /tmp/s1b_m1_measure.py`; raw samples and every pre-run uptime/pgrep
 check are in `/tmp/s1b-m1-measure/{samples,guards}.jsonl`. Each process isolates
