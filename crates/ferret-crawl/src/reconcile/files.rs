@@ -226,7 +226,8 @@ impl Final<'_> {
             let parent = dirs[tokens[&f.parent]]
                 .id
                 .ok_or_else(|| invalid("collapsed file parent"))?;
-            f.name.with(|name| self.edge(parent, id, name, f.revealed))?;
+            f.name
+                .with(|name| self.edge(parent, id, name, f.revealed))?;
         }
         Ok(())
     }

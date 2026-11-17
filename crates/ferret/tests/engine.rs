@@ -747,7 +747,10 @@ fn assert_projection(pin: &QuerySession, tree: &Tree) {
     distinct.sort();
     distinct.dedup();
     assert_eq!(
-        table.iter().map(|(_, name, _)| name.clone()).collect::<Vec<_>>(),
+        table
+            .iter()
+            .map(|(_, name, _)| name.clone())
+            .collect::<Vec<_>>(),
         distinct
     );
     for (key, name, count) in table {

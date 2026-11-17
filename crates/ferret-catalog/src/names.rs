@@ -44,7 +44,7 @@ use std::ops::ControlFlow;
 use intpack::{bits, pfor128};
 
 use crate::NameId;
-use crate::format::DecodeError;
+use crate::format::{DecodeError, u32_at, u64_at};
 
 mod build;
 mod bytes;
@@ -134,11 +134,7 @@ impl<'a> Packed<'a> {
     }
 
     fn open(bytes: &'a [u8]) -> Result<Self, DecodeError> {
-        let word = |at: usize| {
-            bytes
-                .get(at..at + 8)
-                .map(|w| u64::from_le_bytes(w.try_into().expect("8 bytes")))
-        };
+        let word = |at: usize| (at + 8 <= bytes.len()).then(|| u64_at(bytes, at));
         let (Some(width), Some(len)) = (word(0), word(8)) else {
             return Err(corrupt());
         };
@@ -208,12 +204,12 @@ impl<'a> Names<'a> {
         if image.len() < HEADER {
             return Err(corrupt());
         }
-        let word = |at: usize| u32::from_le_bytes(image[at..at + 4].try_into().expect("4 bytes"));
+        let word = |at: usize| u32_at(image, at);
         let (rows, distinct, blocks) = (word(0), word(4), word(8));
         let mut at = HEADER;
         let mut parts = [&image[..0]; PARTS];
         for (i, part) in parts.iter_mut().enumerate() {
-            let len = u64::from_le_bytes(image[16 + 8 * i..24 + 8 * i].try_into().expect("8"));
+            let len = u64_at(image, 16 + 8 * i);
             let end = usize::try_from(len)
                 .ok()
                 .and_then(|len| at.checked_add(len))
@@ -222,7 +218,16 @@ impl<'a> Names<'a> {
             *part = &image[at..end];
             at = end;
         }
-        let [records, units, starts, counts_at, counts, keys, offsets, payload] = parts;
+        let [
+            records,
+            units,
+            starts,
+            counts_at,
+            counts,
+            keys,
+            offsets,
+            payload,
+        ] = parts;
         let names = Self {
             rows,
             distinct,

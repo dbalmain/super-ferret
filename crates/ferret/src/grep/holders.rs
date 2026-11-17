@@ -49,7 +49,9 @@ impl Holders {
                 continue;
             };
             if let Some(doc) = catalog.doc(inode) {
-                if candidates.contains(doc.0, stopped) && !name.bytes.with(|bytes| selection.rejects_name(bytes)) {
+                if candidates.contains(doc.0, stopped)
+                    && !name.bytes.with(|bytes| selection.rejects_name(bytes))
+                {
                     held.push(name.parent);
                 }
             } else if catalog.is_directory(inode) {

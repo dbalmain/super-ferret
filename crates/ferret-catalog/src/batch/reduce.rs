@@ -119,7 +119,10 @@ impl Batch {
                     old.lookup(InoId(file.parent.old), name)
                         .map(|id| (id, names.get(id)))
                 } else {
-                    while children.peek().is_some_and(|(_, edge)| edge.bytes.cmp_bytes(name).is_lt()) {
+                    while children
+                        .peek()
+                        .is_some_and(|(_, edge)| edge.bytes.cmp_bytes(name).is_lt())
+                    {
                         children.next();
                     }
                     children

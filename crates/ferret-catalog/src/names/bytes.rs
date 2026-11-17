@@ -85,8 +85,7 @@ impl<'a> NameBytes<'a> {
 
     pub fn starts_with(&self, prefix: &[u8]) -> bool {
         let n = self.head.len().min(prefix.len());
-        self.head[..n] == prefix[..n]
-            && self.tail.starts_with(&prefix[n..])
+        self.head[..n] == prefix[..n] && self.tail.starts_with(&prefix[n..])
     }
 
     pub fn ends_with(&self, suffix: &[u8]) -> bool {

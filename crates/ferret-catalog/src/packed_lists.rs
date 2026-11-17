@@ -17,10 +17,7 @@ impl Keys {
     fn from_values(values: impl ExactSizeIterator<Item = u64> + Clone) -> Self {
         let len = values.len();
         let width = u64::BITS - values.clone().max().unwrap_or(0).leading_zeros();
-        assert!(
-            width <= 57,
-            "packed offset exceeds addressable codec width"
-        );
+        assert!(width <= 57, "packed offset exceeds addressable codec width");
         let mut bytes = Vec::with_capacity((values.len() * width as usize).div_ceil(8) + 8);
         let mut writer = bits::Writer::new(&mut bytes);
         for value in values {

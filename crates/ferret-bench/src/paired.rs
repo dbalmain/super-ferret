@@ -81,9 +81,7 @@ mod tests {
     #[test]
     fn a_death_and_merge_between_pair_reads_cannot_lose_candidates() {
         let fixture = Fixture::new("paired-death-merge");
-        let catalog = fixture
-            .commit(&[("a", b"alpha one"), ("b", b"alpha two")], &[])
-            ;
+        let catalog = fixture.commit(&[("a", b"alpha one"), ("b", b"alpha two")], &[]);
         let dir = fixture.catalog_dir();
         let index_dir = fixture.out("index");
         let mut writer = WriterSession::open(&dir).unwrap();

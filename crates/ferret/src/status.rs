@@ -75,10 +75,7 @@ pub(crate) fn catalog_fields(o: &mut Object<'_>, session: &QuerySession) {
             session.content().map_or(0, |v| v.resident_bytes()) as u64,
         )
         .int("planner_bytes", session.name_index().bytes() as u64)
-        .int(
-            "name_postings_bytes",
-            catalog.name_table().bytes() as u64,
-        );
+        .int("name_postings_bytes", catalog.name_table().bytes() as u64);
 }
 
 /// Local status, used when no daemon is running. The printed sizes are the

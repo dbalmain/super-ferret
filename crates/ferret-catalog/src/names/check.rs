@@ -26,8 +26,7 @@ impl Names<'_> {
         let records = self.records.len() - PAD;
         ok(self.units.get(0) == 0 && self.units.get(blocks) as usize == records >> UNIT_SHIFT)?;
         ok(self.starts.get(0) == 0 && self.starts.get(blocks) == u64::from(self.rows))?;
-        ok(self.counts_at.get(0) == 0
-            && self.counts_at.get(blocks) as usize == self.counts.len())?;
+        ok(self.counts_at.get(0) == 0 && self.counts_at.get(blocks) as usize == self.counts.len())?;
         ok(self.records[records..].iter().all(|&b| b == 0))?;
         for block in 0..blocks {
             ok(self.units.get(block) < self.units.get(block + 1)
@@ -61,9 +60,11 @@ impl Names<'_> {
             work.push((first..end, bits));
             word = to;
         }
-        let distinct = fan_out(work, threads, |(range, bits)| self.check_blocks(range, bits))
-            .into_iter()
-            .sum::<Result<u64, _>>()?;
+        let distinct = fan_out(work, threads, |(range, bits)| {
+            self.check_blocks(range, bits)
+        })
+        .into_iter()
+        .sum::<Result<u64, _>>()?;
         ok(distinct == u64::from(self.distinct))?;
 
         // Each row's key is a record's start.
@@ -175,7 +176,10 @@ impl Names<'_> {
             }
             f(
                 p,
-                super::NameBytes::new(&r[head.start..head.start + shared], &r[suffix..suffix + len]),
+                super::NameBytes::new(
+                    &r[head.start..head.start + shared],
+                    &r[suffix..suffix + len],
+                ),
             )?;
             p = suffix + len;
         }

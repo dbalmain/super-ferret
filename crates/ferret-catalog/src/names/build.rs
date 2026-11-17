@@ -363,8 +363,8 @@ fn put_record(out: &mut Vec<u8>, shared: usize, suffix: &[u8]) {
         Ok(len) if len < 255 => out.push(len),
         _ => {
             out.push(255);
-            let len = u16::try_from(suffix.len()).expect("a name is under 64 KiB, checked at add");
-            out.extend_from_slice(&len.to_le_bytes());
+            // A name is under 64 KiB, checked as it was added.
+            out.extend_from_slice(&(suffix.len() as u16).to_le_bytes());
         }
     }
     out.extend_from_slice(suffix);
@@ -480,8 +480,16 @@ fn encode(sorted: &Sorted<'_>) -> Option<Vec<u8>> {
     }
 
     let mut parts: [Vec<u8>; super::PARTS] = Default::default();
-    let [records, units, starts, counts_at, counts_part, keys, offsets_part, payload_part] =
-        &mut parts;
+    let [
+        records,
+        units,
+        starts,
+        counts_at,
+        counts_part,
+        keys,
+        offsets_part,
+        payload_part,
+    ] = &mut parts;
     *records = blocks.records;
     Packed::write(blocks.units.into_iter(), units);
     Packed::write(blocks.starts.into_iter(), starts);

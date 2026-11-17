@@ -989,7 +989,12 @@ const ACCESSORS: &[Accessor] = {
         }),
         (&[Names], "lookup", |c| {
             ids(c)
-                .filter(|&i| c.name(i).bytes.with(|b| c.lookup(c.name(i).parent, b)).is_some())
+                .filter(|&i| {
+                    c.name(i)
+                        .bytes
+                        .with(|b| c.lookup(c.name(i).parent, b))
+                        .is_some()
+                })
                 .count()
         }),
         (&[DirNames], "dir_name", |c| {
@@ -1418,7 +1423,7 @@ fn a_names_table_checked_in_ranges_fails_as_one_pass_does() {
     for quarter in 0..4 {
         let from = table + quarter * records / 4;
         let at = (from..)
-            .find(|&at| (at - table) % 512 == 0)
+            .find(|&at| (at - table).is_multiple_of(512))
             .unwrap();
         let second = at + 2 + usize::from(bytes[at + 1]);
         let last = second + 2 + usize::from(bytes[second + 1]) - 1;

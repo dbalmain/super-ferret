@@ -32,16 +32,19 @@ impl<'a> Names<'a> {
     /// The key of exactly `name`.
     pub(super) fn find(&self, name: &[u8]) -> Option<NameKey> {
         // The last block whose head is not above `name`.
-        let block = super::partition_point(self.blocks(), |b| self.head(b) <= name).checked_sub(1)?;
+        let block =
+            super::partition_point(self.blocks(), |b| self.head(b) <= name).checked_sub(1)?;
         let at = self.span(block).0;
         let mut found = None;
-        self.records(block, |slot, p, _| match self.name_at(at, p).cmp_bytes(name) {
-            Ordering::Less => ControlFlow::Continue(()),
-            Ordering::Equal => {
-                found = Some(NameKey::new(block, slot));
-                ControlFlow::Break(())
+        self.records(block, |slot, p, _| {
+            match self.name_at(at, p).cmp_bytes(name) {
+                Ordering::Less => ControlFlow::Continue(()),
+                Ordering::Equal => {
+                    found = Some(NameKey::new(block, slot));
+                    ControlFlow::Break(())
+                }
+                Ordering::Greater => ControlFlow::Break(()),
             }
-            Ordering::Greater => ControlFlow::Break(()),
         });
         found
     }

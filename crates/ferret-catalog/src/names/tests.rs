@@ -22,15 +22,16 @@ fn image(names: &[Vec<u8>], threads: usize) -> Vec<u8> {
 
 /// Names on the layout's edges, each repeated by row as `copies` says.
 fn edge_names() -> Vec<Vec<u8>> {
-    let mut names: Vec<Vec<u8>> = Vec::new();
     // A head longer than a unit, a name of 255 bytes and one longer (the
     // u16 length), and names sharing 254 or more bytes with their head.
-    names.push(vec![b'h'; UNIT + 100]);
-    names.push([vec![b'h'; UNIT + 100], b"x".to_vec()].concat());
-    names.push(vec![b'l'; 255]);
-    names.push(vec![b'l'; 254]);
-    names.push([vec![b'l'; 300], b"tail".to_vec()].concat());
-    names.push([vec![b'l'; 300], vec![b'm'; 256]].concat());
+    let mut names: Vec<Vec<u8>> = vec![
+        vec![b'h'; UNIT + 100],
+        [vec![b'h'; UNIT + 100], b"x".to_vec()].concat(),
+        vec![b'l'; 255],
+        vec![b'l'; 254],
+        [vec![b'l'; 300], b"tail".to_vec()].concat(),
+        [vec![b'l'; 300], vec![b'm'; 256]].concat(),
+    ];
     // Runs long enough to fill units exactly and spill: names of 30 bytes
     // sharing most of their head, then sharing nothing with it but much with
     // the name before.
@@ -49,8 +50,18 @@ fn edge_names() -> Vec<Vec<u8>> {
     // Case variants for a folded match, and straddling suffixes: each of
     // these shares its head's bytes up to the last one or two.
     for name in [
-        "Makefile", "MAKEFILE", "makefile", "makeFile", "Makefile.am", "data.tar.gz",
-        "data.tar.gzz", "data.tar.gzip", "a.rs", "b.rs", "x", "xs",
+        "Makefile",
+        "MAKEFILE",
+        "makefile",
+        "makeFile",
+        "Makefile.am",
+        "data.tar.gz",
+        "data.tar.gzz",
+        "data.tar.gzip",
+        "a.rs",
+        "b.rs",
+        "x",
+        "xs",
     ] {
         names.push(name.as_bytes().to_vec());
     }
@@ -158,7 +169,9 @@ fn each_of_some_keys_reads_what_a_scan_does() {
         .collect();
     let keys: Vec<_> = some.iter().map(|k| k.0).collect();
     let mut got = Vec::new();
-    names.each_of(&keys, |key, name, count| got.push((key, name.to_vec(), count)));
+    names.each_of(&keys, |key, name, count| {
+        got.push((key, name.to_vec(), count))
+    });
     assert_eq!(got, some);
 }
 
@@ -173,7 +186,15 @@ fn containing_agrees_with_a_filter_over_every_name() {
     let mut needles: Vec<Vec<u8>> = vec![b"".to_vec(), b"zz-no-such".to_vec()];
     for (_, name, _) in all.iter().step_by(17) {
         let n = name.len();
-        needles.extend([&name[..1], &name[n / 3..n.min(n / 3 + 4)], &name[n - 1..], &name[..]].map(<[u8]>::to_vec));
+        needles.extend(
+            [
+                &name[..1],
+                &name[n / 3..n.min(n / 3 + 4)],
+                &name[n - 1..],
+                &name[..],
+            ]
+            .map(<[u8]>::to_vec),
+        );
     }
     for needle in needles {
         let mut got = Vec::new();
@@ -186,7 +207,10 @@ fn containing_agrees_with_a_filter_over_every_name() {
         );
         let want: Vec<_> = all
             .iter()
-            .filter(|(_, name, _)| name.windows(needle.len().max(1)).any(|w| needle.is_empty() || w == &needle[..]))
+            .filter(|(_, name, _)| {
+                name.windows(needle.len().max(1))
+                    .any(|w| needle.is_empty() || w == &needle[..])
+            })
             .map(|k| k.0)
             .collect();
         assert_eq!(got, want, "{:?}", needle.escape_ascii().to_string());
@@ -214,8 +238,22 @@ fn matching_agrees_with_a_filter_over_every_name() {
     let mut patterns: Vec<Vec<u8>> = edge_names();
     patterns.extend(
         [
-            "", "gz", "gzz", "zz", "zip", ".rs", "s", "rs", "x", "makefile", "MAKEFILE.AM",
-            "run-", "q0", "-shared-with-the-name-before", "tail", "not-there",
+            "",
+            "gz",
+            "gzz",
+            "zz",
+            "zip",
+            ".rs",
+            "s",
+            "rs",
+            "x",
+            "makefile",
+            "MAKEFILE.AM",
+            "run-",
+            "q0",
+            "-shared-with-the-name-before",
+            "tail",
+            "not-there",
         ]
         .iter()
         .map(|p| p.as_bytes().to_vec()),
@@ -226,15 +264,32 @@ fn matching_agrees_with_a_filter_over_every_name() {
     patterns.push(vec![0xaa, b'.', b'r', b's']);
     for p in &patterns {
         check_match(&names, Match::Literal(p), |n| n == &p[..]);
-        check_match(&names, Match::FoldedLiteral(p), |n| n.eq_ignore_ascii_case(p));
+        check_match(&names, Match::FoldedLiteral(p), |n| {
+            n.eq_ignore_ascii_case(p)
+        });
         check_match(&names, Match::Prefix(p), |n| n.starts_with(p));
         check_match(&names, Match::Suffix(p), |n| n.ends_with(p));
     }
     // A whole name is one match; its case variants are four.
-    assert_eq!(check_match(&names, Match::Literal(b"data.tar.gz"), |n| n == b"data.tar.gz"), 1);
-    assert_eq!(check_match(&names, Match::FoldedLiteral(b"MAKEFILE"), |n| n.eq_ignore_ascii_case(b"makefile")), 4);
+    assert_eq!(
+        check_match(&names, Match::Literal(b"data.tar.gz"), |n| n
+            == b"data.tar.gz"),
+        1
+    );
+    assert_eq!(
+        check_match(&names, Match::FoldedLiteral(b"MAKEFILE"), |n| n
+            .eq_ignore_ascii_case(b"makefile")),
+        4
+    );
     // Folding leaves non-ASCII bytes alone.
-    assert_eq!(check_match(&names, Match::FoldedLiteral(&[0xe2, 0x84, 0xaa, b'.', b'r', b's']), |n| n.eq_ignore_ascii_case(&[0xe2, 0x84, 0xaa, b'.', b'r', b's'])), 2);
+    assert_eq!(
+        check_match(
+            &names,
+            Match::FoldedLiteral(&[0xe2, 0x84, 0xaa, b'.', b'r', b's']),
+            |n| n.eq_ignore_ascii_case(&[0xe2, 0x84, 0xaa, b'.', b'r', b's'])
+        ),
+        2
+    );
 }
 
 /// Disabling the straddle (reading a short suffix alone) loses these: each
@@ -345,19 +400,20 @@ fn a_changed_byte_is_refused_or_reads_safely() {
     let rows = edge_rows();
     let image = image(&rows, 1);
     // The posting payload is intpack's to frame; see the module doc.
-    let payload = image.len() - Names::open(&image, rows.len() as u32).unwrap().payload.len();
+    let payload = image.len()
+        - Names::open(&image, rows.len() as u32)
+            .unwrap()
+            .payload
+            .len();
     for at in (0..payload).step_by(3) {
         for flip in [0x01, 0xff] {
             let mut bad = image.clone();
             bad[at] ^= flip;
-            match Names::open(&bad, rows.len() as u32) {
-                Ok(names) => {
-                    // A change inside a name that keeps the order is a
-                    // different valid image; a change to the header never.
-                    assert!(at >= super::HEADER, "header byte {at} accepted");
-                    read_all(&names);
-                }
-                Err(_) => {}
+            if let Ok(names) = Names::open(&bad, rows.len() as u32) {
+                // A change inside a name that keeps the order is a different
+                // valid image; a change to the header never.
+                assert!(at >= super::HEADER, "header byte {at} accepted");
+                read_all(&names);
             }
         }
     }

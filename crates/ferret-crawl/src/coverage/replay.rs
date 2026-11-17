@@ -272,9 +272,9 @@ fn copy_edge(
     };
     if old.is_directory(id) {
         let revealed = old.is_revealed(name);
-        return edge.bytes.with(|name| {
-            copy_subtree(old, batch, id, Some(parent), name, revealed, markers)
-        });
+        return edge
+            .bytes
+            .with(|name| copy_subtree(old, batch, id, Some(parent), name, revealed, markers));
     }
     let inode = old.inode(id);
     if old.kind(id) == Kind::Symlink {

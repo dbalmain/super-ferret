@@ -147,7 +147,10 @@ impl NameIndex {
                 old.generation.checkpoint == catalog.generation().checkpoint
                     && old.generation.incarnation == catalog.generation().incarnation
             })
-            .map_or_else(|| Arc::new(Base::build(&checkpoint)), |old| old.base.clone());
+            .map_or_else(
+                || Arc::new(Base::build(&checkpoint)),
+                |old| old.base.clone(),
+            );
         let mut out = Self {
             generation: catalog.generation(),
             base,
@@ -407,7 +410,11 @@ impl NameIndex {
                 Some(current) => current.retain(|key| keys.binary_search(key).is_ok()),
             }
         }
-        candidates.unwrap_or_default().into_iter().map(NameKey).collect()
+        candidates
+            .unwrap_or_default()
+            .into_iter()
+            .map(NameKey)
+            .collect()
     }
 
     /// How many name rows `scope` holds, or the whole catalog's for none;

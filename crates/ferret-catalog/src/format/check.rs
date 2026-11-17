@@ -328,9 +328,11 @@ fn check_names(l: &Layout, rows: &[u8], table: &[u8]) -> Result<usize, DecodeErr
     let ranges: Vec<_> = (0..threads)
         .map(|k| (k * per).min(l.names)..((k + 1) * per).min(l.names))
         .collect();
-    fan_out(ranges, threads, |range| check_name_rows(l, rows, &names, range))
-        .into_iter()
-        .sum()
+    fan_out(ranges, threads, |range| {
+        check_name_rows(l, rows, &names, range)
+    })
+    .into_iter()
+    .sum()
 }
 
 /// Names tables smaller than this are checked on the calling thread.
@@ -351,10 +353,12 @@ fn check_name_rows(
     let parents = l.blocked(Column::NameParent, rows);
     let children = l.blocked(Column::NameChild, rows);
     // The row before: its parent and its name's order.
-    let mut previous = range
-        .start
-        .checked_sub(1)
-        .map(|before| (parents.get(before), names.order(crate::NameId(before as u32))));
+    let mut previous = range.start.checked_sub(1).map(|before| {
+        (
+            parents.get(before),
+            names.order(crate::NameId(before as u32)),
+        )
+    });
     let mut dir_children = 0;
     let mut block = [[0; RUN]; 2];
     for first in range.clone().step_by(RUN) {

@@ -463,16 +463,18 @@ fn stats_counts_documents_sparsely_and_survives_a_corrupt_reference() {
         .unwrap();
     fs::remove_file(snapshot).unwrap();
     fs::remove_file(env.index().join("current")).unwrap();
-    // A v6 checkpoint with a sparse two-billion-document high water.
+    // A v7 checkpoint with a sparse two-billion-document high water: three
+    // files, two alike, committed through ferret-catalog's test helpers,
+    // then the header's next_doc set to 2^31 and every checksum redone.
     for (name, bytes) in [
-        ("current", &include_bytes!("fixtures/sparse-v6/current")[..]),
+        ("current", &include_bytes!("fixtures/sparse-v7/current")[..]),
         (
             "snapshot.0",
-            &include_bytes!("fixtures/sparse-v6/snapshot.0")[..],
+            &include_bytes!("fixtures/sparse-v7/snapshot.0")[..],
         ),
         (
             "changes.0",
-            &include_bytes!("fixtures/sparse-v6/changes.0")[..],
+            &include_bytes!("fixtures/sparse-v7/changes.0")[..],
         ),
     ] {
         fs::write(env.index().join(name), bytes).unwrap();
