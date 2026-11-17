@@ -492,7 +492,7 @@ are [D149](DECISIONS.md); commands, samples and size accounting are in
 
 **Done (2026-11-18, D149's `fc4-512`, format v7).** Commits `7fff4105` to
 `fd9ba6fa` on branch `d149` (a streaming-writer attempt and its revert
-included), then the doc commit. One name table replaces the raw heap, the
+included), then the doc commit and a doc-comment fix, `9d2d7caa`. One name table replaces the raw heap, the
 offset column and the resident build; every name accessor has one branch.
 Lines, `a9f53cfb..fd9ba6fa` by file: product +2,410 / -1,399 (net
 +1,011), test files +624 / -407 (net +217). The 1,399 removed include
