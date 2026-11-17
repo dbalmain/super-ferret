@@ -193,97 +193,6 @@ impl Part {
     }
 }
 
-/// How [`sort`] divides its rows: into `parts` name ranges, and into row
-/// chunks of `chunk` for the passes that go by row, on up to `threads`
-/// threads.
-struct Split {
-    parts: usize,
-    chunk: usize,
-    threads: usize,
-}
-
-impl Split {
-    /// Pass 1, by row chunk: each row's part, and each chunk's count per part.
-    fn assign(&self, names: &RowNames, splitters: &[u64]) -> (Vec<u8>, Vec<Vec<usize>>) {
-        let (parts, chunk) = (self.parts, self.chunk);
-        let mut part = vec![0u8; names.rows()];
-        let counts = fan_out(
-            part.chunks_mut(chunk).enumerate().collect(),
-            self.threads,
-            |(c, out)| {
-                let mut counts = vec![0; parts];
-                for (i, slot) in out.iter_mut().enumerate() {
-                    let key = prefix(names.get((c * chunk + i) as u32));
-                    let p = splitters.partition_point(|&s| s <= key);
-                    *slot = p as u8;
-                    counts[p] += 1;
-                }
-                counts
-            },
-        );
-        (part, counts)
-    }
-
-    /// Pass 2, by row chunk: rows grouped by part, ascending within each.
-    /// Chunk c's rows of part p go after earlier chunks' rows of part p.
-    fn group(&self, part: &[u8], counts: &[Vec<usize>]) -> Vec<u32> {
-        let (parts, chunk) = (self.parts, self.chunk);
-        let mut by_part = vec![0u32; part.len()];
-        let mut slots: Vec<Vec<&mut [u32]>> = (0..counts.len()).map(|_| Vec::new()).collect();
-        let mut rest = &mut by_part[..];
-        for p in 0..parts {
-            for (c, counts) in counts.iter().enumerate() {
-                let (here, tail) = rest.split_at_mut(counts[p]);
-                slots[c].push(here);
-                rest = tail;
-            }
-        }
-        let work = slots.into_iter().enumerate().zip(part.chunks(chunk));
-        fan_out(work.collect(), self.threads, |((c, mut slots), part)| {
-            let mut next = vec![0; parts];
-            for (i, &p) in part.iter().enumerate() {
-                let p = p as usize;
-                slots[p][next[p]] = (c * chunk + i) as u32;
-                next[p] += 1;
-            }
-        });
-        by_part
-    }
-
-    /// Pass 4, by row chunk: each row's global id, read back in row order
-    /// from its part's local keys (now in `by_part`).
-    fn ids(
-        &self,
-        part: &[u8],
-        counts: &[Vec<usize>],
-        sizes: &[usize],
-        by_part: &[u32],
-        firsts: &[u32],
-    ) -> Vec<u32> {
-        let (parts, chunk) = (self.parts, self.chunk);
-        let mut ids = vec![0u32; part.len()];
-        let mut starts = vec![0usize; parts];
-        for p in 1..parts {
-            starts[p] = starts[p - 1] + sizes[p - 1];
-        }
-        let mut work = Vec::new();
-        for ((ids, part), counts) in ids.chunks_mut(chunk).zip(part.chunks(chunk)).zip(counts) {
-            work.push((ids, part, starts.clone()));
-            for p in 0..parts {
-                starts[p] += counts[p];
-            }
-        }
-        fan_out(work, self.threads, |(ids, part, mut next)| {
-            for (id, &p) in ids.iter_mut().zip(part) {
-                let p = p as usize;
-                *id = firsts[p] + by_part[next[p]];
-                next[p] += 1;
-            }
-        });
-        ids
-    }
-}
-
 /// Sorts on `threads` threads, the calling thread among them
 /// ([`fan_out`]); the result is the same at every count, and with one
 /// nothing is spawned.
@@ -292,68 +201,87 @@ impl Split {
 /// [`prefix`] splitters, so every part's distinct names sort after the
 /// previous part's and the parts' sorted tables concatenate into the whole
 /// one. Each part sorts and posts its own names; no merge is needed. A part
-/// sorts 16 bytes per row; the split adds a byte and a row number per row.
+/// sorts 16 bytes per row; the split adds a byte per row.
 fn sort(names: &RowNames, threads: usize) -> Sorted {
     // Four parts a thread, so that the parts being sorted at once hold a
     // quarter of the rows' sort entries.
     let parts = (4 * threads).clamp(1, u8::MAX as usize);
-    let total = names.rows();
+    let rows = names.rows();
     let splitters = splitters(names, parts);
-    let split = Split {
-        parts,
-        chunk: total.div_ceil(parts).max(1),
+    // Each row's part, by row chunk.
+    let chunk = rows.div_ceil(threads * 16).max(1);
+    let mut part = vec![0u8; rows];
+    fan_out(
+        part.chunks_mut(chunk).enumerate().collect(),
         threads,
-    };
-    let (part, counts) = split.assign(names, &splitters);
-    let sizes: Vec<usize> = (0..parts)
-        .map(|p| counts.iter().map(|c| c[p]).sum())
-        .collect();
-    let mut by_part = split.group(&part, &counts);
-    // Pass 3, by part: intern, sort and post. A part's postings take the
-    // same span of the row array as its rows, since its keys are
-    // contiguous; its local keys then overwrite its rows.
-    let mut posts = vec![0u32; total];
-    let built = {
-        let (mut rows_rest, mut posts_rest) = (&mut by_part[..], &mut posts[..]);
-        let spans = sizes
-            .iter()
-            .map(|&size| {
-                let (rows, tail) = std::mem::take(&mut rows_rest).split_at_mut(size);
-                rows_rest = tail;
-                let (posts, tail) = std::mem::take(&mut posts_rest).split_at_mut(size);
-                posts_rest = tail;
-                (rows, posts)
-            })
-            .collect();
-        fan_out(spans, threads, |(rows, posts)| {
-            Part::build(names, rows, posts)
-        })
-    };
-    let firsts: Vec<u32> = built
+        |(c, out)| {
+            for (i, slot) in out.iter_mut().enumerate() {
+                let key = prefix(names.get((c * chunk + i) as u32));
+                *slot = splitters.partition_point(|&s| s <= key) as u8;
+            }
+        },
+    );
+    // By part: its rows, ascending, sorted and posted, in its span of one
+    // array for each; its rows' places then hold their local keys.
+    let mut sizes = vec![0; parts];
+    for &p in &part {
+        sizes[usize::from(p)] += 1;
+    }
+    let (mut by_part, mut posts) = (vec![0u32; rows], vec![0u32; rows]);
+    let spans = (0..parts as u8)
+        .zip(spans(&mut by_part, &sizes))
+        .zip(spans(&mut posts, &sizes));
+    let built = fan_out(spans.collect(), threads, |((p, rows), posts)| {
+        let mine = (0..part.len() as u32).filter(|&row| part[row as usize] == p);
+        for (slot, row) in rows.iter_mut().zip(mine) {
+            *slot = row;
+        }
+        Part::build(names, rows, posts)
+    });
+    // Each row's distinct name, read back in row order: its part's first
+    // name, then its local key.
+    let (mut next, mut firsts) = (Vec::with_capacity(parts), Vec::with_capacity(parts));
+    let (mut at, mut distinct_count) = (0, 0);
+    for (part, size) in built.iter().zip(&sizes) {
+        next.push(at);
+        firsts.push(distinct_count as u32);
+        at += size;
+        distinct_count += part.firsts.len();
+    }
+    let ids = part
         .iter()
-        .scan(0u32, |next, part| {
-            let first = *next;
-            *next += part.firsts.len() as u32;
-            Some(first)
+        .map(|&p| {
+            let p = usize::from(p);
+            next[p] += 1;
+            firsts[p] + by_part[next[p] - 1]
         })
         .collect();
-    let ids = split.ids(&part, &counts, &sizes, &by_part, &firsts);
     drop((part, by_part));
-    let distinct_count = built.iter().map(|part| part.firsts.len()).sum();
-    let (mut distinct, mut all_counts) = (
+    let (mut distinct, mut counts) = (
         Vec::with_capacity(distinct_count),
         Vec::with_capacity(distinct_count),
     );
     for part in built {
         distinct.extend(part.firsts);
-        all_counts.extend(part.counts);
+        counts.extend(part.counts);
     }
     Sorted {
         distinct,
-        counts: all_counts,
+        counts,
         posts,
         ids,
     }
+}
+
+/// `all` cut into consecutive spans of `sizes`.
+fn spans<'a>(mut all: &'a mut [u32], sizes: &[usize]) -> Vec<&'a mut [u32]> {
+    let mut spans = Vec::with_capacity(sizes.len());
+    for &size in sizes {
+        let (span, rest) = std::mem::take(&mut all).split_at_mut(size);
+        spans.push(span);
+        all = rest;
+    }
+    spans
 }
 
 /// Writes a record at the start of `out`, which holds it.
@@ -440,10 +368,10 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
         pfor128::encode(block, payload);
         offsets.push(payload.len() as u64);
     };
-    let mut at = 0;
+    let mut posts = posts.iter().copied();
     for &count in &counts {
         let mut previous = None;
-        for &row in &posts[at..at + count as usize] {
+        for row in posts.by_ref().take(count as usize) {
             block[n] = previous.map_or(row, |p: u32| row - p - 1);
             previous = Some(row);
             n += 1;
@@ -452,7 +380,6 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
                 n = 0;
             }
         }
-        at += count as usize;
     }
     if n > 0 {
         block[n..].fill(0);
