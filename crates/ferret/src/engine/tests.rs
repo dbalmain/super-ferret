@@ -497,8 +497,8 @@ fn cancelling_partway_through_a_derived_build_leaves_the_cache_empty() {
     let cold = engine.pin();
     assert!(cold.catalog().docs().count() >= FILES);
 
-    // DocNames asks at entry, after loading, then every CHECK_EVERY names:
-    // the fourth ask is the second in its first pass, with more to come.
+    // DocNames asks at entry, then every CHECK_EVERY names: the fourth ask
+    // is the third in its first pass, with more to come.
     let asks = Cell::new(0);
     let fourth = || {
         asks.set(asks.get() + 1);
@@ -599,10 +599,10 @@ fn doc_names_stop_in_the_prefix_pass_over_a_sparse_bound() {
     let (_tree, engine) = mostly_deleted(DocSet::CHECK_EVERY);
     let cold = engine.pin();
     assert!(cold.catalog().next_doc().0 as usize >= 4 * DocSet::CHECK_EVERY);
-    // Entry, after loading, and each name pass's asks, then the prefix
-    // pass's asks at ids 0 and CHECK_EVERY.
+    // Entry and each name pass's asks, then the prefix pass's asks at ids 0
+    // and CHECK_EVERY.
     let names = cold.catalog().name_reader().runs_from(NameId(0)).count();
-    let prefix = 2 + names / DocSet::CHECK_EVERY + 2;
+    let prefix = 1 + names / DocSet::CHECK_EVERY + 2;
     let asks = Cell::new(0);
     assert!(cold.doc_names(&from_ask(&asks, prefix)).unwrap().is_none());
     assert_eq!(asks.get(), prefix, "DocNames did not stop at the flag");
