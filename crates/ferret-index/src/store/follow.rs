@@ -56,11 +56,12 @@ impl IndexWriter {
                                 let (dir, pace) = (&dir, budget.pace);
                                 #[cfg(test)]
                                 let inherit = seams();
-                                let handle = ferret_threads::fork(scope, "ferret-index", move || {
-                                    #[cfg(test)]
-                                    inherit();
-                                    drained.write(dir, pace)
-                                });
+                                let handle =
+                                    ferret_threads::fork(scope, "ferret-index", move || {
+                                        #[cfg(test)]
+                                        inherit();
+                                        drained.write(dir, pace)
+                                    });
                                 writing = Some((handle, doc));
                             }
                         }
@@ -371,9 +372,8 @@ pub(super) fn drain_buffers(
     // The two drains share nothing: terms sort on a second thread while the
     // trigram pairs radix-sort here.
     let (terms, trigrams) = std::thread::scope(|scope| {
-        let terms = ferret_threads::fork(scope, "ferret-index", || {
-            inverter.drain_into(first, last)
-        });
+        let terms =
+            ferret_threads::fork(scope, "ferret-index", || inverter.drain_into(first, last));
         let trigrams = trigrams.drain_into(first, last);
         (terms.join(), trigrams)
     });

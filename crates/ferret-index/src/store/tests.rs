@@ -1910,9 +1910,8 @@ fn a_pass_with_refused_threads_writes_the_same_files() {
     for (refused, running) in [(0, 0), (2, 2)] {
         let _hooks = ferret_threads::Hooks::refusing(refused..usize::MAX).set();
         let name = format!("refused-from-{refused}");
-        let (followed, shortfall) = ferret_threads::noting(|| {
-            follow_with_readers(&name, 4, &catalog, &corpus, &many)
-        });
+        let (followed, shortfall) =
+            ferret_threads::noting(|| follow_with_readers(&name, 4, &catalog, &corpus, &many));
         assert_eq!(followed, expected, "refused from {refused}");
         let shortfall = shortfall.expect("a refused thread is noted");
         assert_eq!((shortfall.running, shortfall.asked), (running, 4));

@@ -532,6 +532,15 @@ from the root one checked step at a time, which bounds the walker at 128 + 4N
 descriptors. `walk` is the same code with one worker. By default N is the
 available parallelism capped at 16 (D24).
 
+A thread the system refuses costs speed, not the index (D152 B), as in grep:
+the walk goes on with the workers that started, or on the calling thread; each
+`ferret-index` fork (a pair's trigram write, a follow's drain and segment
+write, a merge job, a sort part) runs on the caller; extraction reads with the
+readers that started. Each notes a `Shortfall` for `ferret_threads::noting`,
+which the host wraps around a pass to warn once: an explicit `ferret index` or
+rebuild on stderr or in the daemon's reply, background daemon passes once per
+process on its log, since a follow slice is a pass.
+
 What the walker hands the catalog, besides decisions and stats: each directory
 it enters carries a small token the visitor chose, returned from that
 directory's `Decided` (or from `root` for the root), and every child event

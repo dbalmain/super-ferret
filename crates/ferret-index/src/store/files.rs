@@ -130,7 +130,6 @@ pub(super) fn open_pairs(
     Ok((segments, trigrams, filters, bad))
 }
 
-
 /// Unlinks merged-away segments. Open views keep their descriptors (D32);
 /// a crash before this leaves orphans the next open removes.
 pub(super) fn retire(dir: &Path, retired: &[SegmentEntry]) {

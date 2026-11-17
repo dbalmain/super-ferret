@@ -207,7 +207,10 @@ fn holding<'a, E>(
     match consumed {
         Some(consumed) => consumed,
         None => {
-            let docs = claims.into_inner().unwrap_or_else(PoisonError::into_inner).docs;
+            let docs = claims
+                .into_inner()
+                .unwrap_or_else(PoisonError::into_inner)
+                .docs;
             one_reader(docs, filters, readers[0], consume)
         }
     }

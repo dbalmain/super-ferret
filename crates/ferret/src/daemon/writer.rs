@@ -39,8 +39,9 @@ pub(super) struct CommandReply {
     content: Result<(), String>,
     /// A deferred command with no watch must arm the fallback backstop again.
     arm_fallback: bool,
-    /// Why the index settings could not be applied, for the client's stderr.
-    warning: Option<String>,
+    /// Why the index settings could not be applied, or that the pass ran on
+    /// fewer threads than it asked for, for the client's stderr.
+    warnings: Vec<String>,
 }
 pub(super) enum Message {
     Command(Box<Command>),
@@ -145,6 +146,19 @@ impl Drop for Operation<'_> {
         self.0.writer_running.store(false, Ordering::Release);
         super::wake_listener(self.0);
     }
+}
+/// Runs a background pass, warning on the daemon's log the first time one
+/// starts fewer threads than it asked for (D152). Only the first: a follow
+/// slice is a pass, and would repeat the warning every tenth of a second.
+fn background_pass<R>(pass: impl FnOnce() -> R) -> R {
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    let (result, shortfall) = ferret_threads::noting(pass);
+    if let Some(shortfall) = shortfall
+        && !WARNED.swap(true, Ordering::Relaxed)
+    {
+        crate::cli::warn(&crate::index::shortfall_warning(&shortfall));
+    }
+    result
 }
 fn timestamp() -> u64 {
     SystemTime::now()
@@ -338,7 +352,7 @@ fn serve(
         }
         background.backstop_if_due();
         background.poll_if_due();
-        background.turn()?;
+        background_pass(|| background.turn())?;
     }
     drop(background);
     // The merge worker is joined. This thread still holds the catalog lock
@@ -484,7 +498,7 @@ pub(super) fn execute(host: &Host, request: &Request, destination: &Destination)
         rendered.exit as u8
     };
     let mut stderr = rendered.diagnostics;
-    if let Some(warning) = &reply.warning {
+    for warning in &reply.warnings {
         stderr.push_str(&format!("ferret: warning: {warning}\n"));
     }
     if let Err(error) = &reply.content {

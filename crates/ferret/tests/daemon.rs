@@ -2562,6 +2562,30 @@ fn daemon_grep_reports_thread_shortfalls_once_per_request() {
     }
 }
 
+/// An index command whose crawl threads are all refused runs on the
+/// daemon's command thread, and its reply warns once for the pass (D152).
+#[test]
+#[cfg(debug_assertions)]
+fn daemon_index_reports_thread_shortfalls_once_per_command() {
+    let tree = Tree::new();
+    let pid = tree.start(&[("FERRET_TEST_REFUSE_THREADS", "ferret-crawl=0")]);
+    fs::write(tree.base.join("src/refused.txt"), "x").unwrap();
+    let indexed = tree.run(&["index", "src"]);
+    let stderr = String::from_utf8_lossy(&indexed.stderr);
+    assert!(indexed.status.success(), "{stderr}");
+    let warnings: Vec<_> = stderr
+        .lines()
+        .filter(|l| l.contains("threads started"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{stderr}");
+    assert!(
+        warnings[0].starts_with("ferret: warning: index: 0 of "),
+        "{stderr}"
+    );
+    assert!(tree.local(&["search", "refused.txt"]).status.success());
+    assert_eq!(number(&tree.connect().1, "pid"), Some(pid));
+}
+
 #[test]
 fn grep_falls_back_when_a_peer_closes_before_hello_or_refuses_it() {
     for args in [&["grep", "main", "src"][..], &["grep", "--files", "src"]] {

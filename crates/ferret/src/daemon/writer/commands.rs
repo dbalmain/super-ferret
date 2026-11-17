@@ -131,15 +131,21 @@ fn command_loop(
             done,
         } = job;
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run_explicit(
-                &host,
-                &engine,
-                &scheduler,
-                watch.as_ref(),
-                &context,
-                &request,
-                &mut options,
-            )
+            let (mut reply, shortfall) = ferret_threads::noting(|| {
+                run_explicit(
+                    &host,
+                    &engine,
+                    &scheduler,
+                    watch.as_ref(),
+                    &context,
+                    &request,
+                    &mut options,
+                )
+            });
+            reply
+                .warnings
+                .extend(shortfall.map(|s| crate::index::shortfall_warning(&s)));
+            reply
         }));
         if done.send(outcome).is_err() {
             break;
@@ -157,12 +163,12 @@ fn run_explicit(
 ) -> CommandReply {
     // The settings file may have changed since this host attached: an
     // explicit index or rebuild applies it, as a one-shot command would.
-    let warning = match request.op {
+    let warnings = match request.op {
         Op::Index | Op::IndexRebuild => match engine.apply_settings(&host.index) {
-            Ok(warning) => warning,
-            Err(error) => Some(format!("index settings not applied: {error}")),
+            Ok(warning) => Vec::from_iter(warning),
+            Err(error) => vec![format!("index settings not applied: {error}")],
         },
-        _ => None,
+        _ => Vec::new(),
     };
     if request.op == Op::IndexRebuild {
         let content = content::follow_explicit(host, engine, crate::engine::Pass::Rebuild);
@@ -170,7 +176,7 @@ fn run_explicit(
             result: Ok(ferret_crawl::Report::default()),
             content,
             arm_fallback: false,
-            warning,
+            warnings,
         };
     }
     let result = change_roots(engine, scheduler, request, options);
@@ -203,7 +209,7 @@ fn run_explicit(
         result,
         content,
         arm_fallback,
-        warning,
+        warnings,
     }
 }
 

@@ -227,7 +227,9 @@ fn sort_terms(terms: &mut [(Key, Docs)]) {
             let (part, tail) = std::mem::take(&mut rest).split_at_mut(part);
             rest = tail;
             // A refused thread sorts its part here; the scope joins the rest.
-            ferret_threads::fork(scope, "ferret-index", move || part.sort_unstable_by(compare));
+            ferret_threads::fork(scope, "ferret-index", move || {
+                part.sort_unstable_by(compare)
+            });
         }
     });
 }
