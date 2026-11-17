@@ -75,6 +75,8 @@ struct Host {
     permits: Permits,
     format: u64,
     writer_send: writer::Queue,
+    /// The politeness controller every background and command pass asks.
+    scheduler: Arc<crate::scheduler::Scheduler>,
     writer_status: Mutex<writer::Status>,
     writer_running: AtomicBool,
     writer_pending: AtomicUsize,
@@ -195,6 +197,13 @@ fn run(args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let (server_send, server_receive) = mpsc::channel();
     spawn_accept(listener, server_send.clone(), endpoint_lock.try_clone()?);
     let (writer_send, writer_receive) = writer::Queue::new(32);
+    let scheduler = Arc::new(crate::scheduler::Scheduler::new(
+        crate::config::Controller::from_env(),
+        std::thread::available_parallelism().map_or(1, |n| n.get()),
+        index.clone(),
+        Box::new(crate::politeness::Linux::from_env()),
+        Arc::new(ferret_catalog::bulk::Monotonic::default()),
+    ));
     let host = Arc::new(Host {
         engine: Mutex::new(Loaded::Loading),
         engine_ready: Condvar::new(),
@@ -211,6 +220,7 @@ fn run(args: impl Iterator<Item = OsString>) -> io::Result<()> {
         ),
         format: advertised_format(),
         writer_send,
+        scheduler,
         writer_status: Mutex::new(writer::Status::default()),
         writer_running: AtomicBool::new(false),
         writer_pending: AtomicUsize::new(0),

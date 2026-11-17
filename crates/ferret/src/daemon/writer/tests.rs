@@ -128,18 +128,15 @@ fn deferred_writer(reason: Blocked) {
         permits: crate::daemon::Permits::new(1),
         format: ferret_catalog::FORMAT_VERSION as u64,
         writer_send: send,
-        writer_status: Mutex::new(Status {
-            scheduler: Some(scheduler.clone()),
-            ..Status::default()
-        }),
+        scheduler: scheduler.clone(),
+        writer_status: Mutex::new(Status::default()),
         writer_running: AtomicBool::new(false),
         writer_pending: AtomicUsize::new(0),
         fatal: std::sync::Mutex::new(None),
         stop: AtomicBool::new(false),
     });
     let writer_host = host.clone();
-    let control = scheduler.clone();
-    let writer = std::thread::spawn(move || serve(&writer_host, receive, control));
+    let writer = std::thread::spawn(move || serve(&writer_host, receive));
     let engine = {
         let mut loaded = host.engine.lock().unwrap_or_else(|e| panic!("engine: {e}"));
         while matches!(*loaded, Loaded::Loading) {

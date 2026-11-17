@@ -31,25 +31,15 @@ impl CommandLane {
     pub(super) fn spawn(
         host: &Arc<Host>,
         engine: &Arc<Engine>,
-        scheduler: &Arc<crate::scheduler::Scheduler>,
         watch: &Option<Arc<Watch>>,
     ) -> io::Result<Self> {
         let (job_send, job_recv) = mpsc::channel();
         let command_host = host.clone();
         let command_engine = engine.clone();
-        let command_scheduler = scheduler.clone();
         let command_watch = watch.clone();
         let thread = std::thread::Builder::new()
             .name("ferret-command".into())
-            .spawn(move || {
-                command_loop(
-                    command_host,
-                    command_engine,
-                    command_scheduler,
-                    command_watch,
-                    job_recv,
-                )
-            })?;
+            .spawn(move || command_loop(command_host, command_engine, command_watch, job_recv))?;
         Ok(Self {
             jobs: Some(job_send),
             thread: Some(thread),
@@ -64,12 +54,11 @@ pub(super) fn run_command(
     host: &Host,
     lane: &CommandLane,
     options: &IndexOptions,
-    scheduler: &Arc<crate::scheduler::Scheduler>,
     command: Command,
 ) -> io::Result<bool> {
     let mut command_options = options.clone();
-    command_options.workers = scheduler.configured_workers();
-    command_options.bulk = Some(scheduler.command_control());
+    command_options.workers = host.scheduler.configured_workers();
+    command_options.bulk = Some(host.scheduler.command_control());
     let _operation = Operation::start(
         host,
         if matches!(command.request.op, Op::Index | Op::IndexRebuild) {
@@ -117,7 +106,6 @@ pub(super) fn run_command(
 fn command_loop(
     host: Arc<Host>,
     engine: Arc<Engine>,
-    scheduler: Arc<crate::scheduler::Scheduler>,
     watch: Option<Arc<Watch>>,
     jobs: mpsc::Receiver<CommandJob>,
 ) {
@@ -136,7 +124,6 @@ fn command_loop(
                 run_explicit(
                     &host,
                     &engine,
-                    &scheduler,
                     watch.as_ref(),
                     &context,
                     &request,
@@ -156,7 +143,6 @@ fn command_loop(
 fn run_explicit(
     host: &Host,
     engine: &Engine,
-    scheduler: &crate::scheduler::Scheduler,
     watch: Option<&Arc<Watch>>,
     context: &crate::cli::Context,
     request: &Request,
@@ -180,7 +166,7 @@ fn run_explicit(
             warnings,
         };
     }
-    let result = change_roots(engine, scheduler, request, options);
+    let result = change_roots(engine, &host.scheduler, request, options);
     let mut arm_fallback = false;
     match &result {
         Ok(report) => {

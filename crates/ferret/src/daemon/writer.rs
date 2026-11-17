@@ -129,7 +129,6 @@ pub(super) struct Status {
     pub merge_running: bool,
     pub input_usage: ferret_catalog::InputUsage,
     pub error: Option<String>,
-    pub scheduler: Option<Arc<crate::scheduler::Scheduler>>,
     pub blocked: Option<ferret_catalog::bulk::Blocked>,
     pub fallback_backstop: bool,
 }
@@ -171,20 +170,11 @@ pub(super) fn start(
     host: Arc<Host>,
     receive: mpsc::Receiver<Message>,
 ) -> io::Result<std::thread::JoinHandle<()>> {
-    let scheduler = Arc::new(crate::scheduler::Scheduler::new(
-        crate::config::Controller::from_env(),
-        std::thread::available_parallelism().map_or(1, |n| n.get()),
-        host.index.clone(),
-        Box::new(crate::politeness::Linux::from_env()),
-        Arc::new(ferret_catalog::bulk::Monotonic::default()),
-    ));
-    lock(&host.writer_status).scheduler = Some(scheduler.clone());
     let signal_host = host.clone();
-    let signals = scheduler.clone();
     std::thread::spawn(move || {
         while !signal_host.stop.load(Ordering::Acquire) {
             std::thread::sleep(Duration::from_secs(1));
-            signals.sample();
+            signal_host.scheduler.sample();
         }
     });
     // Named so that threads it starts without a name of their own inherit
@@ -193,9 +183,8 @@ pub(super) fn start(
     std::thread::Builder::new()
         .name("ferret-writer".into())
         .spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                serve(&host, receive, scheduler)
-            }));
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(&host, receive)));
             let Some(error) = stopped_cause(result) else {
                 return;
             };
@@ -259,10 +248,7 @@ fn release_freed_memory() {
 /// Opens the catalog, or creates it, as this writer's session, attaches
 /// the content index and starts the watch, then publishes the engine to
 /// waiting clients. The host reports loading throughout.
-fn load(
-    host: &Arc<Host>,
-    scheduler: &crate::scheduler::Scheduler,
-) -> io::Result<(Arc<Engine>, Option<Arc<Watch>>)> {
+fn load(host: &Arc<Host>) -> io::Result<(Arc<Engine>, Option<Arc<Watch>>)> {
     let loading = Operation::start(host, "loading");
     #[cfg(debug_assertions)]
     std::thread::sleep(duration(
@@ -291,7 +277,7 @@ fn load(
         .attach_content(&host.index)
         .map_err(io::Error::other)?;
     let watch = open_watch();
-    scheduler.watch(watch.clone());
+    host.scheduler.watch(watch.clone());
     lock(&host.writer_status).watch = watch.clone();
     if let Some(watch) = &watch {
         watch.backstop(RefreshReason::Backstop);
@@ -301,12 +287,8 @@ fn load(
     drop(loading);
     Ok((engine, watch))
 }
-fn serve(
-    host: &Arc<Host>,
-    receive: mpsc::Receiver<Message>,
-    scheduler: Arc<crate::scheduler::Scheduler>,
-) -> io::Result<()> {
-    let (engine, watch) = load(host, &scheduler)?;
+fn serve(host: &Arc<Host>, receive: mpsc::Receiver<Message>) -> io::Result<()> {
+    let (engine, watch) = load(host)?;
     if let Some(watch) = &watch {
         spawn_intake(host, watch.clone())?;
     }
@@ -320,9 +302,9 @@ fn serve(
     // runs here and its crawl workers inherit this nice. The writer then
     // lowers itself to nice 19 for background refresh and follow, and blocks
     // here until the command finishes, which keeps a watch refresh queued.
-    let lane = CommandLane::spawn(host, &engine, &scheduler, &watch)?;
+    let lane = CommandLane::spawn(host, &engine, &watch)?;
     ferret_crawl::lower_index_priority(crate::environment::get().nice())?;
-    let mut background = Background::new(host, &engine, &scheduler, &watch, context);
+    let mut background = Background::new(host, &engine, &watch, context);
     loop {
         if host.stop.load(Ordering::Acquire) {
             break;
@@ -339,7 +321,7 @@ fn serve(
         );
         match message {
             Ok(Message::Command(command)) => {
-                if run_command(host, &lane, &background.options, &scheduler, *command)? {
+                if run_command(host, &lane, &background.options, *command)? {
                     background.initial = true;
                 }
                 background.content_due = Instant::now();
@@ -592,11 +574,9 @@ pub(super) fn fields(host: &Host, o: &mut crate::json::Object<'_>) {
             host.writer_pending.load(Ordering::Acquire) as u64,
         )
         .bool("writer_busy", host.writer_running.load(Ordering::Acquire));
-    if let Some(scheduler) = &s.scheduler {
-        o.object("controller", |o| controller_fields(scheduler, s.blocked, o));
-    } else {
-        o.null("controller");
-    }
+    o.object("controller", |o| {
+        controller_fields(&host.scheduler, s.blocked, o)
+    });
     o.opt_str("refresh_error", s.error.as_deref());
 }
 impl Status {

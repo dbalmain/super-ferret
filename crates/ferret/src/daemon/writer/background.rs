@@ -10,7 +10,6 @@ use super::*;
 pub(super) struct Background<'h> {
     host: &'h Arc<Host>,
     engine: &'h Arc<Engine>,
-    scheduler: &'h Arc<crate::scheduler::Scheduler>,
     watch: &'h Option<Arc<Watch>>,
     context: crate::cli::Context,
     pub(super) options: IndexOptions,
@@ -32,7 +31,6 @@ impl<'h> Background<'h> {
     pub(super) fn new(
         host: &'h Arc<Host>,
         engine: &'h Arc<Engine>,
-        scheduler: &'h Arc<crate::scheduler::Scheduler>,
         watch: &'h Option<Arc<Watch>>,
         context: crate::cli::Context,
     ) -> Self {
@@ -48,12 +46,11 @@ impl<'h> Background<'h> {
         Self {
             host,
             engine,
-            scheduler,
             watch,
             context,
             options: IndexOptions {
                 watch: watch.clone(),
-                bulk: Some(scheduler.clone()),
+                bulk: Some(host.scheduler.clone()),
                 ..crate::environment::get().index_options()
             },
             hourly,
@@ -78,7 +75,7 @@ impl<'h> Background<'h> {
             deadline = deadline.min(self.content_due);
         }
         if let Some(retry) = self.retry_due {
-            deadline = deadline.min(now + retry.saturating_sub(self.scheduler.now()));
+            deadline = deadline.min(now + retry.saturating_sub(self.host.scheduler.now()));
         }
         if self.retry_due.is_none()
             && let Some(due) = self.watch.as_ref().and_then(|w| w.next_due())
@@ -125,7 +122,7 @@ impl<'h> Background<'h> {
     /// One background turn: wait out a retry or a pause, take a content
     /// turn, or refresh.
     pub(super) fn turn(&mut self) -> io::Result<()> {
-        let scheduler = self.scheduler;
+        let scheduler = &self.host.scheduler;
         if self.retry_due.is_some_and(|retry| scheduler.now() < retry) {
             return Ok(());
         }
@@ -154,7 +151,7 @@ impl<'h> Background<'h> {
         if burst.is_none() && !self.initial {
             if Instant::now() >= self.content_due {
                 self.content_due = Instant::now()
-                    + content::turn(self.host, self.engine, scheduler, &mut self.content_state)?;
+                    + content::turn(self.host, self.engine, &mut self.content_state)?;
             }
             return Ok(());
         }
@@ -273,7 +270,7 @@ impl<'h> Background<'h> {
                 // observe the queued work; resolve the complete marker again.
                 self.initial = true;
                 lock(&self.host.writer_status).fallback_backstop = self.watch.is_none();
-                self.retry_due = Some(self.scheduler.now());
+                self.retry_due = Some(self.host.scheduler.now());
             }
             Ok(_) if deferred.is_some() => {
                 lock(&self.host.writer_status).blocked = deferred;
@@ -281,7 +278,7 @@ impl<'h> Background<'h> {
                     self.initial = true;
                     lock(&self.host.writer_status).fallback_backstop = true;
                 }
-                self.retry_due = Some(self.scheduler.now() + Duration::from_secs(1));
+                self.retry_due = Some(self.host.scheduler.now() + Duration::from_secs(1));
             }
             Ok(report) => {
                 global_inputs(self.watch.as_ref(), self.engine, &self.context);
@@ -296,8 +293,7 @@ impl<'h> Background<'h> {
                     }
                 }
                 if reason == RefreshReason::Backstop
-                    && let Err(error) =
-                        content::retry_backstop(self.host, self.engine, self.scheduler)
+                    && let Err(error) = content::retry_backstop(self.host, self.engine)
                 {
                     lock(&self.host.writer_status).error = Some(error.to_string());
                 }
@@ -307,7 +303,7 @@ impl<'h> Background<'h> {
             }
             Err(error) => {
                 lock(&self.host.writer_status).error = Some(error.to_string());
-                self.retry_due = Some(self.scheduler.now() + Duration::from_secs(1));
+                self.retry_due = Some(self.host.scheduler.now() + Duration::from_secs(1));
             }
         }
     }
