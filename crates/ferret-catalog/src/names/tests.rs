@@ -17,7 +17,7 @@ fn rows(names: &[Vec<u8>]) -> RowNames {
 }
 
 fn image(names: &[Vec<u8>], threads: usize) -> Vec<u8> {
-    write_with(&rows(names), threads).expect("fits")
+    write_with(rows(names), threads).expect("fits")
 }
 
 /// Names on the layout's edges, each repeated by row as `copies` says.

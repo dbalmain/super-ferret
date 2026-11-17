@@ -131,14 +131,13 @@ fn head(
         sizes.value(Column::NameParent, Some(u64::from(name.parent)));
         sizes.value(Column::NameChild, Some(u64::from(name.child)));
         if !rows.push(name.bytes) {
-            return Err(invalid("name length limit"));
+            return Err(invalid("name table limit"));
         }
         sizes.lens[Section::Revealed as usize] += u64::from(name.revealed) * 4;
     }
     // The table sorts the names, so it is built whole before the file is
     // started, which needs its length.
-    let table = names::write(&rows).ok_or_else(|| invalid("name table limit"))?;
-    drop(rows);
+    let table = names::write(rows).ok_or_else(|| invalid("name table limit"))?;
     sizes.lens[Section::NameTable as usize] = table.len() as u64;
     // Full builds have always framed DirName over all possible name ids.
     // Retaining that frame keeps their snapshots byte-identical.

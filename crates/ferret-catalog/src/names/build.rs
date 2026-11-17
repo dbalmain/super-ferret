@@ -56,12 +56,13 @@ const BUILD_THREADS: usize = 8;
 
 /// The names image of `names`, or `None` when its records would pass the
 /// 4 GiB a row key addresses.
-pub(crate) fn write(names: &RowNames) -> Option<Vec<u8>> {
+pub(crate) fn write(names: RowNames) -> Option<Vec<u8>> {
     let threads = match names.rows() < PARALLEL_ROWS {
         true => 1,
         false => crate::fan_out::cores().min(BUILD_THREADS),
     };
-    encode(names, sort(names, threads))
+    let sorted = sort(&names, threads);
+    encode(names, sorted)
 }
 
 /// The rows' names sorted and interned: each distinct name in order with
@@ -291,7 +292,9 @@ impl Split {
 /// one. Each part sorts and posts its own names; no merge is needed. A part
 /// sorts 16 bytes per row; the split adds a byte and a row number per row.
 fn sort(names: &RowNames, threads: usize) -> Sorted {
-    let parts = threads.clamp(1, u8::MAX as usize);
+    // Four parts a thread, so that the parts being sorted at once hold a
+    // quarter of the rows' sort entries.
+    let parts = (4 * threads).clamp(1, u8::MAX as usize);
     let total = names.rows();
     let splitters = splitters(names, parts);
     let split = Split {
@@ -423,21 +426,54 @@ impl Blocks {
 }
 
 /// Front-codes `sorted`, whose names are `names`', into an image (module
-/// doc), writing each part after the records into the one buffer.
-fn encode(names: &RowNames, sorted: Sorted) -> Option<Vec<u8>> {
+/// doc), in the one buffer. Each input is dropped once read: postings
+/// first, then the records, which are the last to need the names, then the
+/// keys.
+fn encode(names: RowNames, sorted: Sorted) -> Option<Vec<u8>> {
     let Sorted {
-        distinct,
+        mut distinct,
         counts,
         posts,
-        ids,
+        mut ids,
     } = sorted;
+    let rows = ids.len();
+    let distinct_count = distinct.len();
+
+    // Postings: per name, its first row and then gaps, in blocks of VALUES.
+    let (mut payload, mut offsets) = (Vec::new(), vec![0u64]);
+    let (mut block, mut n) = ([0u32; VALUES], 0);
+    let mut flush = |block: &[u32; VALUES], payload: &mut Vec<u8>| {
+        pfor128::encode(block, payload);
+        offsets.push(payload.len() as u64);
+    };
+    let mut at = 0;
+    for &count in &counts {
+        let mut previous = None;
+        for &row in &posts[at..at + count as usize] {
+            block[n] = previous.map_or(row, |p: u32| row - p - 1);
+            previous = Some(row);
+            n += 1;
+            if n == VALUES {
+                flush(&block, &mut payload);
+                n = 0;
+            }
+        }
+        at += count as usize;
+    }
+    if n > 0 {
+        block[n..].fill(0);
+        flush(&block, &mut payload);
+    }
+    drop(posts);
+
+    // Records. Each distinct name's first row becomes its key as it is
+    // written.
     let mut blocks = Blocks::new();
-    let mut key_of = vec![0u32; distinct.len()];
     let mut start = 0u64;
     // The open block: where it starts, its head, and its first name.
     let mut open: Option<(usize, &[u8], usize)> = None;
-    for (id, &first) in distinct.iter().enumerate() {
-        let name = names.get(first);
+    for id in 0..distinct_count {
+        let name = names.get(distinct[id]);
         if let Some((at, head, first)) = open {
             let shared = head
                 .iter()
@@ -447,7 +483,7 @@ fn encode(names: &RowNames, sorted: Sorted) -> Option<Vec<u8>> {
                 .min(MAX_SHARED);
             let pos = blocks.len() - at;
             if pos + record_len(name.len() - shared) <= UNIT {
-                key_of[id] = u32::try_from(blocks.len()).ok()?;
+                distinct[id] = u32::try_from(blocks.len()).ok()?;
                 put_record(&mut blocks.image, shared, &name[shared..]);
                 start += u64::from(counts[id]);
                 continue;
@@ -455,7 +491,7 @@ fn encode(names: &RowNames, sorted: Sorted) -> Option<Vec<u8>> {
             blocks.close(at, &counts[first..id]);
         }
         let at = blocks.open(start);
-        key_of[id] = u32::try_from(at).ok()?;
+        distinct[id] = u32::try_from(at).ok()?;
         put_record(&mut blocks.image, 0, name);
         start += u64::from(counts[id]);
         open = Some((at, name, id));
@@ -468,13 +504,18 @@ fn encode(names: &RowNames, sorted: Sorted) -> Option<Vec<u8>> {
     if let Some((at, _, first)) = open {
         blocks.close(at, &counts[first..]);
     }
+    drop((names, counts));
     let block_count = blocks.units.len();
     blocks.open(start);
     if blocks.len() >= 1 << 32 {
         return None;
     }
-    let distinct_count = distinct.len();
+    for id in &mut ids {
+        *id = distinct[*id as usize];
+    }
     drop(distinct);
+    let key_of = ids;
+
     let Blocks {
         mut image,
         units,
@@ -497,63 +538,34 @@ fn encode(names: &RowNames, sorted: Sorted) -> Option<Vec<u8>> {
     });
     part(4, &mut image, &mut |out| out.extend_from_slice(&counts_part));
     part(5, &mut image, &mut |out| {
-        Packed::write(ids.iter().map(|&id| u64::from(key_of[id as usize])), out)
+        Packed::write(key_of.iter().map(|&key| u64::from(key)), out)
     });
     drop(key_of);
-
-    // Postings: per name, its first row and then gaps, in blocks of VALUES.
-    let (mut payload, mut offsets) = (Vec::new(), vec![0u64]);
-    let (mut block, mut n) = ([0u32; VALUES], 0);
-    let mut at = 0;
-    let mut flush = |block: &[u32; VALUES], payload: &mut Vec<u8>| {
-        pfor128::encode(block, payload);
-        offsets.push(payload.len() as u64);
-    };
-    for &count in &counts {
-        let rows = &posts[at..at + count as usize];
-        let mut previous = None;
-        for &row in rows {
-            block[n] = previous.map_or(row, |p: u32| row - p - 1);
-            previous = Some(row);
-            n += 1;
-            if n == VALUES {
-                flush(&block, &mut payload);
-                n = 0;
-            }
-        }
-        at += count as usize;
-    }
-    if n > 0 {
-        block[n..].fill(0);
-        flush(&block, &mut payload);
-    }
     part(6, &mut image, &mut |out| {
         Packed::write(offsets.iter().copied(), out)
     });
     part(7, &mut image, &mut |out| out.extend_from_slice(&payload));
+    drop(payload);
 
-    for (i, word) in [
-        ids.len() as u32,
-        distinct_count as u32,
-        block_count as u32,
-        0,
-    ]
-    .into_iter()
-    .enumerate()
+    for (i, word) in [rows as u32, distinct_count as u32, block_count as u32, 0]
+        .into_iter()
+        .enumerate()
     {
         image[4 * i..4 * i + 4].copy_from_slice(&word.to_le_bytes());
     }
     for (i, len) in lens.iter().enumerate() {
         image[16 + 8 * i..24 + 8 * i].copy_from_slice(&len.to_le_bytes());
     }
+    image.shrink_to_fit();
     debug_assert!(
-        super::Names::open(&image, ids.len() as u32).and_then(|names| names.verify()).is_ok(),
+        super::Names::open(&image, rows as u32).and_then(|names| names.verify()).is_ok(),
         "the names image written fails its own check"
     );
     Some(image)
 }
 
 #[cfg(test)]
-pub(super) fn write_with(names: &RowNames, threads: usize) -> Option<Vec<u8>> {
-    encode(names, sort(names, threads))
+pub(super) fn write_with(names: RowNames, threads: usize) -> Option<Vec<u8>> {
+    let sorted = sort(&names, threads);
+    encode(names, sorted)
 }
