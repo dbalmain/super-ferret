@@ -5,14 +5,12 @@ use super::*;
 use crate::packed::Blocked;
 use crate::seek::seek;
 
-/// The name columns and the name heap of one generation, resolved once
+/// The name columns and the name table of one generation, resolved once
 /// ([`Catalog::name_reader`]), so that a query reading many names looks up
 /// no section per name.
 #[derive(Clone, Copy)]
 pub struct NameReader<'c> {
-    pub(super) heap: &'c [u8],
-    pub(super) offsets: Option<Blocked<'c>>,
-    pub(super) resident: Option<&'c crate::ResidentNames>,
+    pub(super) table: crate::Names<'c>,
     pub(super) parents: Blocked<'c>,
     pub(super) children: Blocked<'c>,
     pub(super) count: usize,
@@ -40,7 +38,7 @@ impl<'c> NameReader<'c> {
 
     /// A name's directory and bytes, without its child: what a path reads
     /// at each level.
-    pub fn edge(&self, id: NameId) -> (InoId, &'c [u8]) {
+    pub fn edge(&self, id: NameId) -> (InoId, NameBytes<'c>) {
         if self.overlay.is_some() {
             let n = self.get(id);
             return (n.parent, n.bytes);
@@ -50,39 +48,19 @@ impl<'c> NameReader<'c> {
 
     /// A name's child and bytes, without its directory: what a listing
     /// reads for each entry.
-    pub fn child_edge(&self, id: NameId) -> (InoId, &'c [u8]) {
+    pub fn child_edge(&self, id: NameId) -> (InoId, NameBytes<'c>) {
         if self.overlay.is_some() {
             let n = self.get(id);
             return (n.child, n.bytes);
         }
         let child = InoId(self.children.get(id.0 as usize) as u32);
-        match self.resident {
-            Some(names) => (child, names.name(id)),
-            None => (child, self.heap_bytes(id)),
-        }
+        (child, self.table.name(id))
     }
 
     /// A checkpoint name's directory and bytes.
-    fn base_edge(&self, id: NameId) -> (InoId, &'c [u8]) {
-        let i = id.0 as usize;
-        if let Some(names) = self.resident {
-            return (InoId(self.parents.get(i) as u32), names.name(id));
-        }
-        (InoId(self.parents.get(i) as u32), self.heap_bytes(id))
-    }
-
-    /// A name's bytes from the raw heap, without its parent: what the
-    /// resident build reads. Not for an overlay or a resident reader.
-    pub(crate) fn heap_bytes(&self, id: NameId) -> &'c [u8] {
-        let i = id.0 as usize;
-        let offsets = self.offsets.unwrap_or_else(|| unreachable!("raw offsets"));
-        // A name runs to the next one's start, less its NUL: decoding checked
-        // that the spans tile the heap. One decode is cheaper than a search.
-        let end = match i + 1 < self.count {
-            true => offsets.get(i + 1) as usize,
-            false => self.heap.len(),
-        };
-        &self.heap[offsets.get(i) as usize..end - 1]
+    fn base_edge(&self, id: NameId) -> (InoId, NameBytes<'c>) {
+        let parent = InoId(self.parents.get(id.0 as usize) as u32);
+        (parent, self.table.name(id))
     }
 
     /// The names from `from` on, in order, decoded a run at a time.
@@ -92,7 +70,6 @@ impl<'c> NameReader<'c> {
             next: from.0 as usize,
             first: 0,
             len: 0,
-            offsets: [0; NAME_RUN + 1],
             parents: [0; NAME_RUN],
             children: [0; NAME_RUN],
             delta: 0,
@@ -143,12 +120,11 @@ impl<'c> NameReader<'c> {
     }
 }
 
-/// Rows a [`NameRuns`] decodes at once: one block of the offset column.
+/// Rows a [`NameRuns`] decodes at once: one block of the columns.
 const NAME_RUN: usize = packed::BLOCK_ROWS;
 
 /// Names in order from a [`NameReader`], each column decoded a run at a
-/// time. A name's end is the next one's start, so each offset is decoded
-/// once: the run decodes one offset past its last row.
+/// time.
 pub struct NameRuns<'c> {
     names: NameReader<'c>,
     /// The next name to yield.
@@ -156,7 +132,6 @@ pub struct NameRuns<'c> {
     /// The decoded run: rows `first..first + len`.
     first: usize,
     len: usize,
-    offsets: [u64; NAME_RUN + 1],
     parents: [u64; NAME_RUN],
     children: [u64; NAME_RUN],
     delta: usize,
@@ -169,13 +144,6 @@ impl NameRuns<'_> {
         let names = &self.names;
         let first = self.next / NAME_RUN * NAME_RUN;
         let len = NAME_RUN.min(names.count - first);
-        let more = first + len < names.count;
-        if let Some(offsets) = names.offsets {
-            offsets.decode(first, &mut self.offsets[..len + usize::from(more)]);
-            if !more {
-                self.offsets[len] = names.heap.len() as u64;
-            }
-        }
         names.parents.decode(first, &mut self.parents[..len]);
         names.children.decode(first, &mut self.children[..len]);
         (self.first, self.len) = (first, len);
@@ -211,16 +179,12 @@ impl<'c> Iterator for NameRuns<'c> {
         }
         let j = i - self.first;
         self.next += 1;
-        let (start, end) = (self.offsets[j] as usize, self.offsets[j + 1] as usize);
         Some((
             NameId(i as u32),
             Name {
                 parent: InoId(self.parents[j] as u32),
                 child: InoId(self.children[j] as u32),
-                bytes: self.names.resident.map_or_else(
-                    || &self.names.heap[start..end - 1],
-                    |names| names.name(NameId(i as u32)),
-                ),
+                bytes: self.names.table.name(NameId(i as u32)),
             },
         ))
     }

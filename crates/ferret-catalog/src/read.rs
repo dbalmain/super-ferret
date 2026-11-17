@@ -7,11 +7,11 @@
 //! the namespace and the stored [`Fields`] a walk names, or the root paths.
 //! Loading is where every failure is, so every accessor on what it hands out
 //! is infallible, and no value a caller can hold has a section it may not
-//! read. Accessors decode columns and rows in place. The catalog applies no
-//! matching: `ferret-query` scans [`Catalog::name_heap`] and reads its hits
-//! through a [`NameReader`], or passes over every name with
-//! [`NameReader::runs_from`], which decodes the name columns a block at a
-//! time.
+//! read. Accessors decode columns and rows in place. The catalog finds
+//! names in its sorted [`Catalog::name_table`] (D149) and `ferret-query`
+//! applies every other match, reading hits through a [`NameReader`], or
+//! passes over every name with [`NameReader::runs_from`], which decodes the
+//! name columns a block at a time.
 //!
 //! Each accessor's "Needs" line names the sections it reads: the contract a
 //! projection's section list keeps (`tests::decode` holds every accessor to
@@ -40,7 +40,8 @@ use crate::packed;
 use crate::regular::{self, Access};
 use crate::seek::partition_point;
 use crate::{
-    ContentState, DecodeError, DocId, Generation, Handle, Hash, InoId, NameId, RetryFromCurrent,
+    ContentState, DecodeError, DocId, Generation, Handle, Hash, InoId, NameBytes, NameId,
+    RetryFromCurrent,
 };
 
 mod changes;
@@ -185,7 +186,7 @@ pub struct Entry<'a> {
     /// Its name id in this generation.
     pub name: NameId,
     /// Raw basename bytes.
-    pub bytes: &'a [u8],
+    pub bytes: NameBytes<'a>,
     /// The d_type-equivalent, available even for ignored names.
     pub kind: Kind,
     /// Stat row or ignored type marker.
@@ -201,7 +202,7 @@ pub struct Name<'a> {
     /// ignored names hold reserved type values rather than inode ids.
     pub child: InoId,
     /// The name, as the kernel returned it; never contains NUL or `/`.
-    pub bytes: &'a [u8],
+    pub bytes: NameBytes<'a>,
 }
 
 impl Name<'_> {
@@ -261,22 +262,17 @@ pub struct Catalog {
     dormant_base: Arc<OnceLock<crate::dormant::State>>,
 }
 
-/// Every section's bit in [`Source::Sections`]'s `loaded`.
-const ALL_LOADED: u32 = (1 << SECTIONS.len()) - 1;
-
 enum Source {
     /// A whole file in memory, every section validated
     /// ([`Catalog::from_bytes`]).
     Whole(Vec<u8>),
     /// Checked sections read from a file by a [`LazyCatalog`]. A section the
     /// projection did not load is empty, its bit clear in `loaded`, and
-    /// nothing reads it. Resident views also carry interned names, with the
-    /// raw heap released.
+    /// nothing reads it.
     Sections {
         sections: Box<[Arc<[u8]>; SECTIONS.len()]>,
         /// Bit `section as usize` is set when that section was loaded.
         loaded: u32,
-        names: Option<Box<crate::ResidentNames>>,
         /// Bytes read from the file, header and table included.
         read: u64,
     },
@@ -362,53 +358,6 @@ impl Catalog {
         view
     }
 
-    /// Converts this generation to interned names, releasing its raw heap and
-    /// offset column. Same-epoch successors share this source. Existing pins
-    /// retain their own representation; no borrowed section is invalidated.
-    pub fn into_resident(self) -> Self {
-        self.with_resident_names(None)
-    }
-
-    /// As [`Self::into_resident`], with `names` built already, if they were.
-    pub(crate) fn with_resident_names(mut self, names: Option<crate::ResidentNames>) -> Self {
-        if self.resident_names().is_some() {
-            return self;
-        }
-        let names = match names {
-            Some(names) => names,
-            None => self.build_resident_names(),
-        };
-        let sections = Box::new(std::array::from_fn(|i| {
-            let section = SECTIONS[i];
-            if section == Section::NameHeap {
-                return Arc::from([]);
-            }
-            if section == Section::Names {
-                let end = self.layout.columns[Column::NameOffset as usize].start;
-                return Arc::from(&self.section(section)[..end]);
-            }
-            match self.source.as_ref() {
-                Source::Sections { sections, .. } => sections[i].clone(),
-                Source::Whole(_) => Arc::from(self.section(section)),
-            }
-        }));
-        let read = self.source_read();
-        let loaded = match self.source.as_ref() {
-            Source::Sections { loaded, .. } => *loaded,
-            Source::Whole(_) => ALL_LOADED,
-        };
-        self.source = Arc::new(Source::Sections {
-            sections,
-            loaded,
-            names: Some(Box::new(names)),
-            read,
-        });
-        if let Some(overlay) = &mut self.overlay {
-            Arc::make_mut(overlay).base.source = self.source.clone();
-        }
-        self
-    }
-
     /// The checked immutable checkpoint, excluding the selected log overlay.
     /// Used only to construct epoch-local derived indexes, never as the query's
     /// effective view. Its generation has the checkpoint's original sequence.
@@ -416,25 +365,6 @@ impl Catalog {
         let mut base = self.clone();
         base.overlay = None;
         base
-    }
-
-    /// The interned names [`Catalog::into_resident`] would build for this
-    /// checkpoint, built without converting it: for a one-shot host that
-    /// keeps the raw heap and needs interned names only if a name query
-    /// runs.
-    pub fn build_resident_names(&self) -> crate::ResidentNames {
-        let base = self.checkpoint_base();
-        crate::ResidentNames::build(base.name_reader(), self.base_name_count())
-    }
-
-    /// The immutable epoch base; sparse effective names are in `delta_names`.
-    pub fn resident_names(&self) -> Option<&crate::ResidentNames> {
-        match self.source.as_ref() {
-            Source::Sections {
-                names: Some(names), ..
-            } => Some(names),
-            _ => None,
-        }
     }
 
     /// Number of physical inode rows in the immutable checkpoint.
@@ -602,10 +532,6 @@ impl Catalog {
             .map(|row| u32_at(self.section(Section::DocRefs), row * 4))
     }
 
-    pub(crate) fn format_version(&self) -> u32 {
-        self.layout.version
-    }
-
     pub(crate) fn manifest(&self) -> Manifest {
         Manifest::from_layout(&self.layout)
     }
@@ -712,7 +638,7 @@ impl Catalog {
 }
 
 /// A section of the snapshot file as a report names it: `Debug` prints the
-/// section's name (`Size`, `NameHeap`), and [`SectionName::is_size`] picks
+/// section's name (`Size`, `NameTable`), and [`SectionName::is_size`] picks
 /// out the size column for tests that damage it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct SectionName(pub(crate) Section);

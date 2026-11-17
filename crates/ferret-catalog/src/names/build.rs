@@ -20,16 +20,6 @@ pub(crate) struct RowNames {
 }
 
 impl RowNames {
-    /// Room for `rows` names.
-    pub(crate) fn with_rows(rows: usize) -> Self {
-        let mut starts = Vec::with_capacity(rows + 1);
-        starts.push(0);
-        Self {
-            bytes: Vec::new(),
-            starts,
-        }
-    }
-
     /// Adds the next row's name; `false`, adding nothing, when the name
     /// passes 64 KiB or the heap 4 GiB.
     pub(crate) fn push(&mut self, name: super::NameBytes<'_>) -> bool {

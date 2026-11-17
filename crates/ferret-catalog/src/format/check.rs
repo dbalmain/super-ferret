@@ -17,7 +17,7 @@ pub(crate) struct Facts {
 
 /// Every section, each after those it [needs](Section::needs).
 pub(super) const CHECK_ORDER: [Section; SECTIONS.len()] = [
-    Section::NameHeap,
+    Section::NameTable,
     Section::Names,
     Section::DirNames,
     Section::Entries,
@@ -62,10 +62,12 @@ pub(crate) fn check<'a>(
     }
     check_blocked(section, l, get(section))?;
     match section {
-        Section::NameHeap => check_terminated(get(section), "name heap")?,
+        Section::NameTable => {
+            crate::names::Names::open(get(section), l.names as u32)?;
+        }
         Section::Strings => check_terminated(get(section), "strings")?,
         Section::Names => {
-            let dir_children = check_names(l, get(Section::Names), get(Section::NameHeap))?;
+            let dir_children = check_names(l, get(Section::Names), get(Section::NameTable))?;
             // A racing loader may have set it first; its count is the same.
             let _ = facts.dir_children.set(dir_children);
         }
@@ -305,44 +307,30 @@ fn check_dictionary(l: &Layout, column: Column, bytes: &[u8]) -> Result<(), Deco
     Ok(())
 }
 
-/// Name rows: ids in range, offsets strictly increasing inside the heap from
-/// 0, parents in order. Offsets and parents must be sorted because readers
-/// binary-search them, and the first name must start the heap so every heap
-/// byte belongs to a name.
-///
-/// Each name is exactly the bytes up to the next name's offset: non-empty,
-/// its NUL last. The spans tile the heap from 0, so one NUL per name in the
-/// whole heap means none inside a name; one vectorised count is far cheaper
-/// than a search per name. Siblings are in strictly increasing byte order,
-/// because `lookup` binary-searches them by name.
-///
-/// One pass decodes each column once: name `i - 1`'s span is checked when
-/// row `i`'s offset, its end, has been. Returns the names whose child is a
-/// directory, for [`check_dir_names`].
+/// Name rows: ids in range and parents in order, because readers
+/// binary-search them, and siblings in strictly increasing byte order,
+/// because `lookup` binary-searches them by name. The name table's check
+/// proved its keys order as their names do, so siblings compare by key.
+/// Returns the names whose child is a directory, for [`check_dir_names`].
 ///
 /// A large table is checked in row ranges on a few threads, since this pass
-/// is most of the longest section chain an open waits for. The NUL count
-/// is reported first and then each range's first error in row order, which
-/// is the error a single pass would have met first.
-fn check_names(l: &Layout, rows: &[u8], heap: &[u8]) -> Result<usize, DecodeError> {
+/// is most of the longest section chain an open waits for; each range's
+/// first error is reported in row order, the error a single pass would have
+/// met first.
+fn check_names(l: &Layout, rows: &[u8], table: &[u8]) -> Result<usize, DecodeError> {
     let threads = if l.names >= PARALLEL_NAMES {
         cores().min(NAME_THREADS)
     } else {
         1
     };
+    let names = crate::names::Names::view(table);
     let per = l.names.div_ceil(threads).next_multiple_of(RUN);
     let ranges: Vec<_> = (0..threads)
         .map(|k| (k * per).min(l.names)..((k + 1) * per).min(l.names))
-        .enumerate()
         .collect();
-    let checked = fan_out(ranges, threads, |(k, range)| {
-        let nuls = &heap[k * heap.len() / threads..(k + 1) * heap.len() / threads];
-        (count_nuls(nuls), check_name_rows(l, rows, heap, range))
-    });
-    if checked.iter().map(|(nuls, _)| nuls).sum::<usize>() != l.names {
-        return Err(DecodeError::Corrupt("name order"));
-    }
-    checked.into_iter().map(|(_, dirs)| dirs).sum()
+    fan_out(ranges, threads, |range| check_name_rows(l, rows, &names, range))
+        .into_iter()
+        .sum()
 }
 
 /// Names tables smaller than this are checked on the calling thread.
@@ -352,82 +340,42 @@ const PARALLEL_NAMES: usize = 1 << 15;
 const NAME_THREADS: usize = 4;
 
 /// [`check_names`] over the rows in `range`, which starts at a multiple of
-/// [`RUN`]. The two rows before it are the previous range's to check; they
-/// seed this one, so a value only has to be safe to use here.
+/// [`RUN`]. The row before it is the previous range's to check; it seeds
+/// this one, so its values only have to be safe to use here.
 fn check_name_rows(
     l: &Layout,
     rows: &[u8],
-    heap: &[u8],
+    names: &crate::names::Names<'_>,
     range: std::ops::Range<usize>,
 ) -> Result<usize, DecodeError> {
     let parents = l.blocked(Column::NameParent, rows);
     let children = l.blocked(Column::NameChild, rows);
-    let offsets = l.blocked(Column::NameOffset, rows);
-    // The name before this row: its parent and where its bytes start; and
-    // the one before that, for sibling order.
-    let mut open: Option<(u64, usize)> = None;
-    let mut previous: Option<(u64, &[u8])> = None;
-    let (mut last_parent, mut next_offset) = (0, 0);
-    if let Some(before) = range.start.checked_sub(1) {
-        let (parent, offset) = (parents.get(before), offsets.get(before));
-        if offset >= heap.len() as u64 {
-            return Err(DecodeError::Corrupt("names"));
-        }
-        open = Some((parent, offset as usize));
-        (last_parent, next_offset) = (parent, offset + 1);
-        if let Some(before) = before.checked_sub(1) {
-            let start = offsets.get(before);
-            if start >= offset {
-                return Err(DecodeError::Corrupt("names"));
-            }
-            previous = Some((
-                parents.get(before),
-                &heap[start as usize..offset as usize - 1],
-            ));
-        }
-    }
-    let mut close = |end: usize, open: Option<(u64, usize)>| {
-        let Some((parent, start)) = open else {
-            return Ok(());
-        };
-        let (name, nul) = (&heap[start..end - 1], heap[end - 1]);
-        let ordered = previous.is_none_or(|(p, prev)| p != parent || prev < name);
-        if name.is_empty() || nul != 0 || !ordered {
-            return Err(DecodeError::Corrupt("name order"));
-        }
-        previous = Some((parent, name));
-        Ok(())
-    };
+    // The row before: its parent and its name's order.
+    let mut previous = range
+        .start
+        .checked_sub(1)
+        .map(|before| (parents.get(before), names.order(crate::NameId(before as u32))));
     let mut dir_children = 0;
-    let mut block = [[0; RUN]; 3];
+    let mut block = [[0; RUN]; 2];
     for first in range.clone().step_by(RUN) {
         let n = RUN.min(range.end - first);
-        let [p, c, o] = &mut block;
+        let [p, c] = &mut block;
         parents.decode(first, &mut p[..n]);
         children.decode(first, &mut c[..n]);
-        offsets.decode(first, &mut o[..n]);
         for j in 0..n {
-            let (parent, child, offset) = (p[j], c[j], o[j]);
+            let (parent, child) = (p[j], c[j]);
+            let order = names.order(crate::NameId((first + j) as u32));
             let ok = parent < l.dirs as u64
                 && (child < l.inodes as u64
                     || (child <= u64::from(NONE)
                         && crate::Kind::from_ignored_child(child as u32).is_some()))
-                && parent >= last_parent
-                && offset >= next_offset
-                && (next_offset > 0 || offset == 0)
-                && offset < heap.len() as u64;
+                && previous.is_none_or(|(p, o)| p < parent || (p == parent && o < order));
             if !ok {
                 return Err(DecodeError::Corrupt("names"));
             }
-            close(offset as usize, open)?;
-            open = Some((parent, offset as usize));
-            last_parent = parent;
-            next_offset = offset + 1;
+            previous = Some((parent, order));
             dir_children += usize::from(child < l.dirs as u64);
         }
-    }
-    if range.end == l.names {
-        close(heap.len(), open)?;
     }
     Ok(dir_children)
 }

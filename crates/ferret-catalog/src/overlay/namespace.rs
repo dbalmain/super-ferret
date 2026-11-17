@@ -239,7 +239,7 @@ fn sparse_name(rows: &Projection, id: u32) -> Option<Option<Name<'_>>> {
         }) => Some(Some(Name {
             parent: InoId(*parent),
             child: InoId(*child),
-            bytes: name,
+            bytes: name[..].into(),
         })),
         Some(Record::NameDelete { .. }) => Some(None),
         _ => None,

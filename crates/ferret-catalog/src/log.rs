@@ -193,12 +193,7 @@ impl Log {
             sequence: m.checkpoint_sequence,
             ..m.generation
         };
-        let mut expected = header(base);
-        if u32_at(&bytes, 8) == 5 {
-            expected[8..12].copy_from_slice(&5u32.to_le_bytes());
-            let digest = checksum(&expected[..48]);
-            expected[48..].copy_from_slice(&digest);
-        }
+        let expected = header(base);
         if bytes != expected {
             return Err(corrupt("log header identity/checksum"));
         }

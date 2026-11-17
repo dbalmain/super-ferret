@@ -24,7 +24,7 @@ pub struct DirectoryObservation<'a> {
 #[derive(Clone, Copy)]
 pub struct FileObservation<'a> {
     pub parent: DirToken,
-    pub name: &'a [u8],
+    pub name: crate::NameBytes<'a>,
     pub stat: Stat,
     pub content: Content,
     pub target: Option<&'a [u8]>,
@@ -64,7 +64,7 @@ impl Batch {
             let f = &self.pending[index - self.files.len()];
             return FileObservation {
                 parent: f.parent,
-                name: f.name.of(&self.pending_bytes),
+                name: f.name.of(&self.pending_bytes).into(),
                 stat: f.stat,
                 content: f.content,
                 target: f.target.map(|span| span.of(&self.pending_bytes)),
@@ -74,7 +74,7 @@ impl Batch {
         let file = &self.files[index];
         FileObservation {
             parent: file.parent,
-            name: file.name.of(&self.names),
+            name: file.name.of(&self.names).into(),
             stat: self.file_stats[index],
             content: self.contents[index],
             target: self.target(index),

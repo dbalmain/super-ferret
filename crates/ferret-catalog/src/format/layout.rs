@@ -6,16 +6,6 @@ use super::*;
 use crate::packed::{Blocked, Packed};
 use crate::seek::{partition_point, seek};
 
-/// The NUL bytes in `bytes`. Summed as `u8` per 255-byte chunk, which the
-/// compiler vectorises; a plain `filter().count()` measured about 4 ms over
-/// `$HOME`'s 10.6 MB heap, a third of the whole open.
-pub(super) fn count_nuls(bytes: &[u8]) -> usize {
-    bytes
-        .chunks(255)
-        .map(|chunk| usize::from(chunk.iter().map(|&b| u8::from(b == 0)).sum::<u8>()))
-        .sum()
-}
-
 pub(crate) fn u32_at(bytes: &[u8], at: usize) -> u32 {
     let mut b = [0; 4];
     b.copy_from_slice(&bytes[at..at + 4]);
@@ -132,7 +122,6 @@ impl<'a> View<'a> {
 #[derive(Clone, Debug)]
 pub(crate) struct Layout {
     pub(crate) generation: Generation,
-    pub(crate) version: u32,
     pub(crate) sniffer: u32,
     pub(crate) next_doc: u32,
     pub(crate) sections: [(usize, usize); SECTIONS.len()],
@@ -195,7 +184,6 @@ impl Layout {
 /// is the whole file's length, which the sections must tile exactly.
 pub(crate) fn decode_table(head: &[u8], file_len: u64) -> Result<Layout, DecodeError> {
     let generation = decode_header(head)?;
-    let version = u32_at(head, 8);
     let (sections, checksums) = decode_sections(head, file_len)?;
     let counts = Counts {
         dirs: u32_at(head, 24),
@@ -211,7 +199,6 @@ pub(crate) fn decode_table(head: &[u8], file_len: u64) -> Result<Layout, DecodeE
     let (columns, hashes) = place_columns(head, &counts, len)?;
     Ok(Layout {
         generation,
-        version,
         checksums,
         sniffer: u32_at(head, 12),
         next_doc: u32_at(head, 16),
@@ -251,10 +238,10 @@ fn decode_header(head: &[u8]) -> Result<Generation, DecodeError> {
         return Err(DecodeError::NotACatalog);
     }
     let version = u32_at(head, 8);
-    if version != VERSION && version != 5 {
+    if version != VERSION {
         return Err(DecodeError::Version(version));
     }
-    let sections = SECTIONS.len() - usize::from(version == 5);
+    let sections = SECTIONS.len();
     let table_end = HEADER + sections * 32 + COLUMNS.len() * 16 + 16;
     if head.len() < table_end || u32_at(head, 20) as usize != sections {
         return Err(DecodeError::Layout);
@@ -289,7 +276,7 @@ type SectionTable = ([(usize, usize); SECTIONS.len()], [[u8; 16]; SECTIONS.len()
 fn decode_sections(head: &[u8], file_len: u64) -> Result<SectionTable, DecodeError> {
     let mut sections = [(0, 0); SECTIONS.len()];
     let mut checksums = [[0; 16]; SECTIONS.len()];
-    let count = SECTIONS.len() - usize::from(u32_at(head, 8) == 5);
+    let count = SECTIONS.len();
     let mut expect = (HEADER + count * 32 + COLUMNS.len() * 16 + 16) as u64;
     for (i, slot) in sections.iter_mut().enumerate().take(count) {
         let offset = u64_at(head, HEADER + i * 32);
@@ -336,9 +323,6 @@ fn check_lengths(counts: &Counts, len: impl Fn(Section) -> u64) -> Result<(), De
     if len(Section::States) != u64::from(counts.inodes).div_ceil(4) {
         return Err(DecodeError::Corrupt("states"));
     }
-    if (len(Section::NameHeap) == 0) != (counts.names == 0) {
-        return Err(DecodeError::Corrupt("name heap"));
-    }
 
     if len(Section::DocRefs) != u64::from(counts.docs) * 4 || len(Section::Policy) != 16 {
         return Err(DecodeError::Corrupt("writer sections"));
@@ -357,8 +341,7 @@ fn place_columns(
     let mut columns = [Placed::default(); COLUMNS.len()];
     let mut used = [0u64; SECTIONS.len()];
     for (i, column) in COLUMNS.into_iter().enumerate() {
-        let table = TABLE - if u32_at(head, 8) == 5 { 32 } else { 0 };
-        let at = HEADER + table + i * 16;
+        let at = HEADER + TABLE + i * 16;
         let desc = Descriptor {
             base: u64_at(head, at),
             width: u32_at(head, at + 8),

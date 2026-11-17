@@ -4,18 +4,18 @@
 //! header       v3's 40 B fields, incarnation 16 B, checkpoint/sequence u64,
 //!              next inode/name u32, reserved zeros 16 B                 (96 B)
 //! table        (offset u64, length u64, checksum 16 B) per section      (896 B)
-//! descriptors  (base u64, width u32, dictionary length u32) per column (288 B)
+//! descriptors  (base u64, width u32, dictionary length u32) per column (272 B)
 //! head digest  BLAKE3-128 of every preceding head byte                  (16 B)
-//! sections     contiguous from byte 1296 to the end, in SECTIONS order
+//! sections     contiguous from byte 1280 to the end, in SECTIONS order
 //! ```
 //!
 //! All integers are little-endian. The sections a name query reads come
 //! first, and a reader loads each on first use (D38 B).
 //!
 //! ```text
-//! names       3 blocked columns: parent InoId, child InoId or ignored type tag, offset in
-//!             name heap
-//! name heap   names, each NUL-terminated, in NameId order (D28)
+//! names       2 blocked columns: parent InoId, child InoId or ignored type tag
+//! name table  every name's bytes, front-coded in name order, each NameId's
+//!             key and each distinct name's NameIds (D149, `crate::names`)
 //! dir names   column, per directory InoId: its NameId, none for a root
 //!             (nullable)
 //! entries     column, per directory: the entries `getdents` returned, minus
@@ -127,13 +127,12 @@ mod layout;
 use check::CHECK_ORDER;
 pub(crate) use check::{Facts, check};
 pub(crate) use encode::{At, Bits, ColumnWriter, Head, Output, put_pair, put_u32, put_work_tree};
-use layout::count_nuls;
 pub(crate) use layout::{Layout, Placed, View, decode_table, u32_at, u64_at};
 
 pub(crate) const MAGIC: [u8; 8] = *b"FERRETCT";
-/// The checkpoint format version. Readers also accept version 5, which lacks
-/// dormant permissions; other versions require reindexing.
-pub(crate) const VERSION: u32 = 6;
+/// The checkpoint format version. Other versions require reindexing; 7
+/// front-codes the names (D149).
+pub(crate) const VERSION: u32 = 7;
 /// "No id" in the builder's plan, and in the `u32` ids of fixed-width rows.
 pub(crate) const NONE: u32 = u32::MAX;
 
@@ -149,10 +148,10 @@ pub(crate) const HASH_ROW: usize = 16;
 /// section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
-    /// Name rows: parent, child, heap offset.
+    /// Name rows: parent, child.
     Names,
-    /// The name bytes a filename scan reads.
-    NameHeap,
+    /// The names' bytes, keys and postings (D149).
+    NameTable,
     /// Each directory's own name edge (D30).
     DirNames,
     /// Each directory's raw entry count, when known (D47).
@@ -209,7 +208,7 @@ pub(crate) enum Section {
 
 pub(crate) const SECTIONS: [Section; 28] = [
     Section::Names,
-    Section::NameHeap,
+    Section::NameTable,
     Section::DirNames,
     Section::Entries,
     Section::Traversed,
@@ -245,7 +244,6 @@ pub(crate) const SECTIONS: [Section; 28] = [
 pub(crate) enum Column {
     NameParent,
     NameChild,
-    NameOffset,
     DirName,
     Entries,
     Dev,
@@ -263,10 +261,9 @@ pub(crate) enum Column {
     RetainedAt,
 }
 
-pub(crate) const COLUMNS: [Column; 18] = [
+pub(crate) const COLUMNS: [Column; 17] = [
     Column::NameParent,
     Column::NameChild,
-    Column::NameOffset,
     Column::DirName,
     Column::Entries,
     Column::Dev,
@@ -314,7 +311,7 @@ pub(crate) enum Rows {
 impl Column {
     pub(crate) fn section(self) -> Section {
         match self {
-            Column::NameParent | Column::NameChild | Column::NameOffset => Section::Names,
+            Column::NameParent | Column::NameChild => Section::Names,
             Column::DirName => Section::DirNames,
             Column::Entries => Section::Entries,
             Column::Dev => Section::Dev,
@@ -339,7 +336,6 @@ impl Column {
             Column::Entries | Column::Doc | Column::RetainedAt => Coding::NullableBlocked,
             Column::Dev | Column::Mode | Column::Owner => Coding::Dictionary,
             Column::NameParent
-            | Column::NameOffset
             | Column::NameChild
             | Column::Ino
             | Column::Size
@@ -354,7 +350,7 @@ impl Column {
 
     pub(crate) fn rows(self) -> Rows {
         match self {
-            Column::NameParent | Column::NameChild | Column::NameOffset => Rows::Names,
+            Column::NameParent | Column::NameChild => Rows::Names,
             Column::DirName | Column::Entries | Column::RetainedAt => Rows::Dirs,
             Column::DocId => Rows::Docs,
             _ => Rows::Inodes,
@@ -549,7 +545,7 @@ impl Section {
     /// documented sections alone is enough.
     pub(crate) fn needs(self) -> &'static [Section] {
         match self {
-            Section::Names => &[Section::NameHeap],
+            Section::Names => &[Section::NameTable],
             Section::DirNames => &[Section::Names],
             Section::Roots => &[Section::DirNames, Section::Strings],
             Section::Links => &[Section::Strings, Section::Specials],
@@ -564,7 +560,7 @@ impl Section {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Section::Names => "names",
-            Section::NameHeap => "name heap",
+            Section::NameTable => "name table",
             Section::DirNames => "dir names",
             Section::Entries => "entries",
             Section::Traversed => "traversed",

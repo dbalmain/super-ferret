@@ -5,35 +5,26 @@ use super::*;
 use crate::seek::gallop;
 
 impl Catalog {
-    /// Every name, NUL-terminated, in `NameId` order: the bytes a filename
-    /// scan reads. Needs `NameHeap`. Resident catalogs do not
-    /// retain this heap. A NUL never occurs inside a name.
-    pub fn name_heap(&self) -> &[u8] {
-        self.section(Section::NameHeap)
+    /// The checkpoint's names, sorted and front-coded with their rows
+    /// (D149): what a name search reads. Overlay names are not in it. Needs
+    /// `Names`.
+    pub fn name_table(&self) -> crate::Names<'_> {
+        crate::Names::view(self.section(Section::NameTable))
     }
 
-    /// Every name with its id, in heap order. Needs `Names`.
-    pub fn names(&self) -> impl Iterator<Item = (NameId, &[u8])> + '_ {
+    /// Every name with its id, in id order. Needs `Names`.
+    pub fn names(&self) -> impl Iterator<Item = (NameId, NameBytes<'_>)> + '_ {
         self.name_reader()
             .runs_from(NameId(0))
             .map(|(id, name)| (id, name.bytes))
     }
 
-    /// The name columns and the heap, resolved once: what a pass over many
-    /// names holds. Needs `Names`.
+    /// The name columns and the name table, resolved once: what a pass over
+    /// many names holds. Needs `Names`.
     pub fn name_reader(&self) -> NameReader<'_> {
         let rows = self.section(Section::Names);
         NameReader {
-            heap: if self.resident_names().is_some() {
-                &[]
-            } else {
-                self.name_heap()
-            },
-            resident: self.resident_names(),
-            offsets: self
-                .resident_names()
-                .is_none()
-                .then(|| self.layout.blocked(Column::NameOffset, rows)),
+            table: self.name_table(),
             parents: self.layout.blocked(Column::NameParent, rows),
             children: self.layout.blocked(Column::NameChild, rows),
             count: self.layout.names,
@@ -54,13 +45,6 @@ impl Catalog {
             Some(Record::NameDelete { .. }) => false,
             _ => id.0 < self.base_name_count(),
         }
-    }
-
-    /// Where a name's bytes start in [`Catalog::name_heap`]. Needs
-    /// `Names`; the bytes run to the next name's start, less its
-    /// NUL. Resident catalogs do not retain this column.
-    pub fn name_start(&self, id: NameId) -> usize {
-        self.blocked(Column::NameOffset).get(id.0 as usize) as usize
     }
 
     /// The raw child column, without reading name bytes. Ignored rows carry
@@ -87,7 +71,7 @@ impl Catalog {
                     .filter(|&id| self.base_name_live(id))
                     .collect();
                 ids.extend(o.namespace().children(dir.0).map(NameId));
-                ids.sort_unstable_by(|&a, &b| self.name(a).bytes.cmp(self.name(b).bytes));
+                ids.sort_unstable_by(|&a, &b| self.name(a).bytes.cmp(&self.name(b).bytes));
                 ids
             });
         let base = if merged.is_none() {
@@ -114,7 +98,7 @@ impl Catalog {
 
     fn typed_entry<'a>(
         id: NameId,
-        (child, bytes): (InoId, &'a [u8]),
+        (child, bytes): (InoId, NameBytes<'a>),
         kinds: &mut Kinds<'_>,
     ) -> Entry<'a> {
         let target = Target::from_child(child);
@@ -240,7 +224,7 @@ impl Catalog {
         }
         let (start, end) = self.child_range(dir);
         let bytes = |i: usize| self.name(NameId((start + i) as u32)).bytes;
-        let at = partition_point(end - start, |i| bytes(i) < name);
+        let at = partition_point(end - start, |i| bytes(i).cmp_bytes(name).is_lt());
         (at < end - start && bytes(at) == name).then_some(NameId((start + at) as u32))
     }
 
@@ -318,7 +302,7 @@ impl Catalog {
             at = parent;
         }
         out.extend_from_slice(self.root_path(at).unwrap_or_default());
-        for name in up.iter().rev() {
+        for &name in up.iter().rev() {
             push_component(out, name);
         }
     }
@@ -349,9 +333,9 @@ impl Catalog {
     }
 }
 
-fn push_component(out: &mut Vec<u8>, name: &[u8]) {
+fn push_component(out: &mut Vec<u8>, name: NameBytes<'_>) {
     if out.last() != Some(&b'/') {
         out.push(b'/');
     }
-    out.extend_from_slice(name);
+    name.push_to(out);
 }

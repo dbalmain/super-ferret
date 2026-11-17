@@ -119,7 +119,7 @@ impl Batch {
                     old.lookup(InoId(file.parent.old), name)
                         .map(|id| (id, names.get(id)))
                 } else {
-                    while children.peek().is_some_and(|(_, edge)| edge.bytes < name) {
+                    while children.peek().is_some_and(|(_, edge)| edge.bytes.cmp_bytes(name).is_lt()) {
                         children.next();
                     }
                     children
@@ -169,7 +169,7 @@ impl Batch {
                 let edge = old.name(id);
                 let parent = preserved.parents[&edge.parent].0;
                 if let crate::Target::Ignored(kind) = edge.target() {
-                    self.ignored(parent, edge.bytes, kind);
+                    edge.bytes.with(|name| self.ignored(parent, name, kind));
                 }
             }
             let reused = std::mem::take(&mut self.reused);
@@ -177,14 +177,16 @@ impl Batch {
                 let edge = old.name(id);
                 let parent = reused.parents[&edge.parent].0;
                 let child = edge.child;
-                self.push_file(
-                    parent,
-                    edge.bytes,
-                    old.inode(child).stat,
-                    content(&old, child),
-                    old.link_target(child),
-                    old.is_revealed(id),
-                );
+                edge.bytes.with(|name| {
+                    self.push_file(
+                        parent,
+                        name,
+                        old.inode(child).stat,
+                        content(&old, child),
+                        old.link_target(child),
+                        old.is_revealed(id),
+                    );
+                });
             }
         }
     }

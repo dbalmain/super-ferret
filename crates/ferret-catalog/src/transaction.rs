@@ -321,7 +321,7 @@ impl Transaction {
             for name_id in old.children(dir) {
                 let name = old.name(name_id);
                 if let crate::Target::Ignored(kind) = name.target() {
-                    batch.ignored(token, name.bytes, kind);
+                    name.bytes.with(|bytes| batch.ignored(token, bytes, kind));
                     continue;
                 }
                 let inode = old.inode(name.child);
@@ -330,20 +330,25 @@ impl Transaction {
                     Kind::Dir if old.is_traversed(name.child) => {
                         queue.push((
                             name.child,
-                            batch
-                                .revealing(revealed)
-                                .traversed_dir(token, name.bytes, inode.stat),
+                            name.bytes.with(|bytes| {
+                                batch
+                                    .revealing(revealed)
+                                    .traversed_dir(token, bytes, inode.stat)
+                            }),
                         ));
                     }
                     Kind::Dir => queue.push((
                         name.child,
-                        batch.revealing(revealed).dir(token, name.bytes, inode.stat),
+                        name.bytes
+                            .with(|bytes| batch.revealing(revealed).dir(token, bytes, inode.stat)),
                     )),
                     Kind::Symlink => {
                         let target = old.link_target(name.child).unwrap_or_default();
-                        batch
-                            .revealing(revealed)
-                            .symlink(token, name.bytes, inode.stat, target);
+                        name.bytes.with(|bytes| {
+                            batch
+                                .revealing(revealed)
+                                .symlink(token, bytes, inode.stat, target)
+                        });
                     }
                     Kind::File | Kind::Fifo | Kind::Socket | Kind::Block | Kind::Character => {
                         let content = match inode.state {
@@ -355,9 +360,11 @@ impl Transaction {
                                 .map_or(Content::Fault, Content::Hashed),
                             ContentState::Fault => Content::Fault,
                         };
-                        batch
-                            .revealing(revealed)
-                            .file(token, name.bytes, inode.stat, content);
+                        name.bytes.with(|bytes| {
+                            batch
+                                .revealing(revealed)
+                                .file(token, bytes, inode.stat, content)
+                        });
                     }
                 }
             }

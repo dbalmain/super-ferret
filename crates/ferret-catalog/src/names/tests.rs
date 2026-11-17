@@ -9,7 +9,7 @@ use super::{Match, NameKey, Names, UNIT};
 use crate::NameId;
 
 fn rows(names: &[Vec<u8>]) -> RowNames {
-    let mut rows = RowNames::with_rows(names.len());
+    let mut rows = RowNames::default();
     for name in names {
         assert!(rows.push(name[..].into()));
     }

@@ -107,33 +107,6 @@ impl LazyCatalog {
         Ok(self.view())
     }
 
-    /// Loads every section, then converts the result to interned names
-    /// ([`Catalog::into_resident`]). The build reads only the names; when it
-    /// runs on several threads, the other sections load alongside it.
-    /// `load_all` then checks everything in order, as before, and reports
-    /// the first failure a serial load would.
-    pub fn into_resident(self) -> Result<Catalog, OpenError> {
-        let rows = self.layout.names as u32;
-        let names = match crate::ResidentNames::threads(rows) {
-            1 => None,
-            _ => {
-                let tasks = vec![true, false];
-                let mut built = fan_out(tasks, 2, |names| match names {
-                    true => self
-                        .load_one(Section::Names)
-                        .ok()
-                        .map(|()| crate::ResidentNames::build(self.snapshot().name_reader(), rows)),
-                    false => {
-                        self.prefetch(&[Section::NameHeap, Section::Names]);
-                        None
-                    }
-                });
-                built.swap_remove(0)
-            }
-        };
-        Ok(self.load_all()?.with_resident_names(names))
-    }
-
     /// A view with `sections` and each section they need loaded, the rest
     /// empty. Only a projection type that reads no other section may hold
     /// one.
@@ -240,7 +213,6 @@ impl LazyCatalog {
                     .iter()
                     .filter(|&&section| loaded(section))
                     .fold(0, |mask, &section| mask | 1 << section as usize),
-                names: None,
                 read: self.read.load(Ordering::Relaxed),
             }),
             overlay: None,

@@ -71,10 +71,9 @@ impl std::error::Error for Error {}
 /// Warm the retained hash ordinal at writer open or checkpoint adoption.
 /// Otherwise the first small transaction would sort the entire dormant base;
 /// clones share this initialized OnceLock across the checkpoint epoch.
-fn resident_view(catalog: Catalog) -> Catalog {
-    let view = catalog.into_resident();
-    view.dormant_state();
-    view
+fn warmed(catalog: Catalog) -> Catalog {
+    catalog.dormant_state();
+    catalog
 }
 
 impl Writer {
@@ -95,7 +94,7 @@ impl Writer {
             let mut budget = crate::budget::Budget::open(&pinned).map_err(Error::Previous)?;
             let current = pinned
                 .into_lazy()
-                .into_resident()
+                .load_all()
                 .map_err(Error::Previous)?;
             current.dormant_state();
             current.name_references();
@@ -117,7 +116,7 @@ impl Writer {
             Ok((log, manifest, current, budget))
         })();
         let (log, manifest, current, budget) = result?;
-        let mut writer = Self {
+        let writer = Self {
             dir: dir.to_owned(),
             _lock: lock,
             log,
@@ -127,9 +126,6 @@ impl Writer {
             budget,
             bulk: None,
         };
-        if writer.current.format_version() == 5 {
-            writer.checkpoint_view(writer.view())?;
-        }
         Ok(writer)
     }
     /// Adopts a checkpoint just published under this same retained lock.
@@ -152,7 +148,7 @@ impl Writer {
             log,
             manifest,
             poisoned: false,
-            current: resident_view(catalog),
+            current: warmed(catalog),
             budget,
             bulk: None,
         })
@@ -223,7 +219,7 @@ impl Writer {
         .map_err(Error::Io)?;
         publication::sync(&file, Point::SnapshotSync).map_err(Error::Io)?;
         // Planning buffers have gone before readback. The checked sections are
-        // the new resident view, rather than a second whole-file allocation.
+        // the new view, rather than a second whole-file allocation.
         let mut bytes = [0; crate::format::TABLE_END];
         file.read_exact_at(&mut bytes, 0).map_err(Error::Io)?;
         let layout = crate::format::decode_table(&bytes, file.metadata().map_err(Error::Io)?.len())
@@ -245,7 +241,7 @@ impl Writer {
         )
         .map_err(Error::Undurable)?;
         self.manifest = manifest;
-        self.current = resident_view(current);
+        self.current = warmed(current);
         self.budget =
             crate::budget::Budget::empty(self.current.inode_count(), self.current.name_count());
         self.poisoned = false;
@@ -299,7 +295,7 @@ impl Writer {
         )
         .map_err(Error::Undurable)?;
         self.budget = crate::budget::Budget::empty(current.inode_count(), current.name_count());
-        self.current = resident_view(current);
+        self.current = warmed(current);
         self.poisoned = false;
         Ok(())
     }
@@ -407,7 +403,7 @@ impl Writer {
         publication::sync(&self.log, Point::LogSync).map_err(Error::Io)?;
         publish_manifest(&self.dir, &next)?;
         self.manifest = next;
-        self.current = resident_view(current);
+        self.current = warmed(current);
         self.budget = budget;
         self.poisoned = false;
         Ok(self.manifest.generation)

@@ -64,7 +64,7 @@ impl Source for Rows {
                 self.plan.children(dir).iter().map(move |&entry| Name {
                     parent: parent as u32,
                     child: self.plan.child(&self.batches, entry),
-                    bytes: self.plan.name(&self.batches, entry),
+                    bytes: self.plan.name(&self.batches, entry).into(),
                     revealed: self.plan.revealed(&self.batches, entry)
                         && self.plan.child(&self.batches, entry)
                             != crate::Kind::Dir.ignored_child(),

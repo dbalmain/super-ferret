@@ -262,7 +262,7 @@ impl Pending {
         self.family(base, Family::Namespace)?;
         match section {
             Section::Names
-            | Section::NameHeap
+            | Section::NameTable
             | Section::DirNames
             | Section::Roots
             | Section::Entries
@@ -359,7 +359,7 @@ impl Pending {
         }
         match section {
             Section::Names
-            | Section::NameHeap
+            | Section::NameTable
             | Section::DirNames
             | Section::Roots
             | Section::Entries

@@ -11,13 +11,14 @@ use crate::format::{
     self, At, Bits, COLUMNS, Coding, Column, ColumnWriter, Descriptor, Head, NONE, Output, Range,
     SECTIONS, Section,
 };
+use crate::names::{self, NameBytes, RowNames};
 use crate::packed::BlockSizer;
 use crate::{ContentState, DocId, Generation, Hash};
 
 pub(crate) struct Name<'a> {
     pub parent: u32,
     pub child: u32,
-    pub bytes: &'a [u8],
+    pub bytes: NameBytes<'a>,
     pub revealed: bool,
 }
 
@@ -92,9 +93,9 @@ pub(crate) fn known(id: u32) -> Option<u64> {
 }
 
 pub(crate) fn write(mut source: impl Source, out: &File, generation: Generation) -> io::Result<()> {
-    let (head, dicts) = head(&source, generation)?;
+    let (head, dicts, table) = head(&source, generation)?;
     let file = Output::start(out, &head, dicts)?;
-    write_names(&source, &file)?;
+    write_names(&source, &file, table)?;
     source.release(Finished::Names);
     write_dirs(&source, &file)?;
     source.release(Finished::Directories);
@@ -113,7 +114,7 @@ pub(crate) fn write(mut source: impl Source, out: &File, generation: Generation)
 fn head(
     source: &impl Source,
     generation: Generation,
-) -> io::Result<(Head, [Vec<u64>; COLUMNS.len()])> {
+) -> io::Result<(Head, [Vec<u64>; COLUMNS.len()], Vec<u8>)> {
     let mut sizes = Sizes::default();
     let mut inodes: u64 = 0;
     for inode in source.inodes() {
@@ -124,19 +125,21 @@ fn head(
         sizes.value(Column::Doc, inode.doc);
     }
     let mut names = 0;
-    let mut offset = 0;
+    let mut rows = RowNames::default();
     for name in source.names() {
         names += 1;
         sizes.value(Column::NameParent, Some(u64::from(name.parent)));
         sizes.value(Column::NameChild, Some(u64::from(name.child)));
-        sizes.value(Column::NameOffset, Some(offset));
-        offset += name.bytes.len() as u64 + 1;
+        if !rows.push(name.bytes) {
+            return Err(invalid("name heap limit"));
+        }
         sizes.lens[Section::Revealed as usize] += u64::from(name.revealed) * 4;
     }
-    if offset > u64::from(u32::MAX) {
-        return Err(invalid("name heap limit"));
-    }
-    sizes.lens[Section::NameHeap as usize] = offset;
+    // The table sorts the names, so it is built whole before the file is
+    // started, which needs its length.
+    let table = names::write(&rows).ok_or_else(|| invalid("name heap limit"))?;
+    drop(rows);
+    sizes.lens[Section::NameTable as usize] = table.len() as u64;
     // Full builds have always framed DirName over all possible name ids.
     // Retaining that frame keeps their snapshots byte-identical.
     sizes.ranges[Column::DirName as usize] = Range((names > 0).then(|| (0, names - 1)));
@@ -191,33 +194,29 @@ fn head(
             lens,
         },
         dicts,
+        table,
     ))
 }
 
-fn write_names(source: &impl Source, out: &Output) -> io::Result<()> {
-    let (mut parents, mut children, mut offsets) = (
+fn write_names(source: &impl Source, out: &Output, table: Vec<u8>) -> io::Result<()> {
+    let (mut parents, mut children) = (
         out.column(Column::NameParent)?,
         out.column(Column::NameChild)?,
-        out.column(Column::NameOffset)?,
     );
-    let mut heap = out.section(Section::NameHeap);
     let mut revealed = out.section(Section::Revealed);
-    let mut offset = 0;
     for (id, name) in source.names().enumerate() {
         parents.value(u64::from(name.parent))?;
         children.value(u64::from(name.child))?;
-        offsets.value(offset)?;
-        heap.write_all(name.bytes)?;
-        heap.write_all(&[0])?;
-        offset += name.bytes.len() as u64 + 1;
         if name.revealed {
             format::put_u32(&mut revealed, id as u32)?;
         }
     }
     parents.finish()?;
     children.finish()?;
-    offsets.finish()?;
-    heap.finish()?;
+    let mut section = out.section(Section::NameTable);
+    section.write_all(&table)?;
+    drop(table);
+    section.finish()?;
     revealed.finish()?;
     Ok(())
 }

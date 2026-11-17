@@ -155,10 +155,10 @@ impl Manifest {
         {
             return Err(DecodeError::Corrupt("manifest"));
         }
-        if u32_at(bytes, 8) != crate::format::VERSION && u32_at(bytes, 8) != 5 {
+        if u32_at(bytes, 8) != crate::format::VERSION {
             return Err(DecodeError::Version(u32_at(bytes, 8)));
         }
-        if (&bytes[..8] == LEGACY_MAGIC) != (u32_at(bytes, 8) == 5) {
+        if &bytes[..8] == LEGACY_MAGIC {
             return Err(DecodeError::Corrupt("manifest version/magic"));
         }
         let mut incarnation = [0; 16];

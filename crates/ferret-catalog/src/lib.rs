@@ -35,7 +35,7 @@ mod packed;
 mod publication;
 pub mod read;
 mod regular;
-mod resident_names;
+mod packed_lists;
 mod seek;
 mod session;
 pub mod transaction;
@@ -67,7 +67,8 @@ pub use read::{
     Catalog, Contents, Entry, Fields, Inode, Kind, Kinds, LazyCatalog, Name, NameReader, NameRuns,
     OpenError, RUN, Resolved, SectionName, Target, Tree, WorkTree,
 };
-pub use resident_names::{PackedNameLists, PackedStrings, ResidentNames};
+pub use names::{Match, NameBytes, NameKey, Names};
+pub use packed_lists::{PackedNameLists, PackedStrings};
 pub use session::WriterSession;
 pub use transaction::{BeginError, CommitError, KeepError, Transaction};
 

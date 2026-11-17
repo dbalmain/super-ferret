@@ -326,6 +326,12 @@ impl<'a> Names<'a> {
         self.name_at(p >> UNIT_SHIFT << UNIT_SHIFT, p)
     }
 
+    /// Where row `row`'s name sorts among the names: names order as their
+    /// orders do, equal names alike. Cheaper than [`Names::key`].
+    pub(crate) fn order(&self, row: NameId) -> u64 {
+        self.keys.get(row.0 as usize)
+    }
+
     /// Row `row`'s distinct name.
     pub fn key(&self, row: NameId) -> NameKey {
         assert!(row.0 < self.rows, "name row {} out of range", row.0);
