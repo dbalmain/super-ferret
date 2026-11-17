@@ -71,7 +71,7 @@ impl Endpoint {
         if !metadata.is_dir() {
             return Err(io::Error::other("index is not a directory"));
         }
-        let identity = format!("{:x}-{:x}", metadata.dev(), metadata.ino());
+        let identity = directory_identity(&metadata);
         let name = format!("{identity}.sock");
         Ok(Self {
             _runtime: runtime,
@@ -106,6 +106,27 @@ impl Endpoint {
     pub(super) fn remove_socket(&self) -> io::Result<()> {
         fs::remove_file(self.socket())
     }
+    /// The device and inode of the socket, if there is one.
+    pub(super) fn socket_identity(&self) -> Option<(u64, u64)> {
+        fs::symlink_metadata(self.socket())
+            .ok()
+            .map(|metadata| (metadata.dev(), metadata.ino()))
+    }
+    /// Removes the socket if it is still the one with identity `own`. Never
+    /// unlink a replacement created by somebody else after ours vanished.
+    pub(super) fn remove_socket_if(&self, own: (u64, u64)) -> io::Result<()> {
+        if self.socket_identity() == Some(own) {
+            self.remove_socket()
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// The index directory's identity, which names its endpoint and which a
+/// host checks before each pin.
+pub(super) fn directory_identity(metadata: &fs::Metadata) -> String {
+    format!("{:x}-{:x}", metadata.dev(), metadata.ino())
 }
 
 pub(crate) fn uid() -> io::Result<u32> {

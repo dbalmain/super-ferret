@@ -929,9 +929,18 @@ Say so in the done-note if you find something larger than the items above:
   forwarding methods are item 17's projection, and overlay validation checks
   log records where `format::check` checks checkpoint bytes: no duplicate.
   No larger cut was found that keeps the format and behaviour.
-- `ferret/src/daemon/` (4,000 lines) beyond the client (item 19) and the
-  batch cut in item 9: `writer/`, `requests.rs` and the endpoint were sized
-  but not read.
+- `ferret/src/daemon/` (5,124 lines at `69d61677`, not 4,000) beyond the
+  client (item 19) and the batch cut in item 9: `writer/`, `requests.rs`
+  and the endpoint were sized but not read.
+  **Surveyed 2026-11-18 (branch `daemon-simplify`):** the host-facing
+  interface is twelve names, each a real entry point; no interface cut was
+  found. The scheduler was a parameter threaded beside the host through
+  thirteen writer functions and an always-`Some` status field; it is now a
+  `Host` field. Smaller duplicates are folded: the socket and directory
+  identity checks (three and two copies) live on `Endpoint`, the content
+  pacer (three closures) is one function, the client reuses `event()`,
+  `has_capability` and one status query, and the writer's log kind is
+  `Op::name()`. 5,124 to 5,034 lines; the rest is near its floor.
 - `crates/ferret/src/search.rs` is off limits by standing instruction.
 - Small duplicates worth fixing in passing: `regular.rs` exists in both
   `ferret-catalog` (118) and `ferret-index` (94) with a comment admitting it;

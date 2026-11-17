@@ -83,7 +83,7 @@ fn connect_owner(
     let mut draining_socket = None;
     while Instant::now() < handshake.until {
         if let Some(identity) = draining_socket {
-            if socket_identity(endpoint) == Some(identity) {
+            if endpoint.socket_identity() == Some(identity) {
                 std::thread::sleep(Duration::from_millis(20));
                 continue;
             }
@@ -113,13 +113,6 @@ fn connect_owner(
         io::ErrorKind::TimedOut,
         "daemon startup deadline",
     ))
-}
-
-/// The device and inode of the daemon's socket, if it has one.
-fn socket_identity(endpoint: &Endpoint) -> Option<(u64, u64)> {
-    fs::symlink_metadata(endpoint.socket())
-        .ok()
-        .map(|metadata| (metadata.dev(), metadata.ino()))
 }
 
 /// Connects to the daemon's socket, if it is one only this user can use,
@@ -203,7 +196,7 @@ impl Handshake<'_> {
             reader.get_mut().write_all(b"{\"op\":\"drain\"}\n")?;
             // Wait for the owning lock and socket to be released. Active
             // queries finish; the same deadline bounds fallback.
-            return Ok(Greeting::Draining(socket_identity(self.endpoint)));
+            return Ok(Greeting::Draining(self.endpoint.socket_identity()));
         }
         match field_text(&hello, "state") {
             Some("loading") => Err(io::Error::new(
@@ -241,22 +234,14 @@ impl Handshake<'_> {
     fn can_serve(&self, hello: &Value) -> bool {
         field_text(hello, "build") == Some(BUILD)
             && field_number(hello, "format") == Some(FORMAT)
-            && supports_queries(hello)
+            && ["query-only", "cancel", "drain"]
+                .iter()
+                .all(|required| has_capability(hello, required))
             && (!self.writer || has_capability(hello, "writer"))
     }
 }
 fn has_capability(hello: &Value, capability: &str) -> bool {
     matches!(hello.field("capabilities"), Some(Value::Arr(values)) if values.iter().any(|v| v.text() == Some(capability)))
-}
-fn supports_queries(hello: &Value) -> bool {
-    let Some(Value::Arr(capabilities)) = hello.field("capabilities") else {
-        return false;
-    };
-    ["query-only", "cancel", "drain"].iter().all(|required| {
-        capabilities
-            .iter()
-            .any(|value| value.text() == Some(*required))
-    })
 }
 
 /// Passive observations; only a compatible, ready owner receives `status`.
