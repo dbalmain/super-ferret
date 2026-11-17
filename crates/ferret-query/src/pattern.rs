@@ -1,5 +1,5 @@
 //! Globs lowered to regexes, and the literal each name pattern guarantees,
-//! which is what lets a glob or regex drive the name-heap scan.
+//! which is what lets a glob or regex drive the name scan.
 //!
 //! Both are syntax-only and conservative: a literal returned here occurs in
 //! every name the pattern matches, and `None` means "scan every name", never

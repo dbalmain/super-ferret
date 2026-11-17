@@ -21,7 +21,7 @@ pub struct Query {
     pub(crate) paths: Vec<PathTest>,
     /// Tests on the inode row.
     pub(crate) meta: Vec<MetaTest>,
-    /// The literal the heap scan looks for, when a name test has one.
+    /// The literal the name scan looks for, when a name test has one.
     pub(crate) driver: Option<Driver>,
     /// Seconds since the epoch that `mtime:` ages count back from.
     pub(crate) now: i64,
@@ -37,10 +37,10 @@ pub struct Query {
 /// How [`Query::run`](crate::Query::run) finds its candidates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Strategy {
-    /// Scan the name heap for the driving literal; test only the names it
-    /// hits (D14). Reads the name sections, and no inode sections for plain
-    /// output.
-    HeapScan,
+    /// Scan the name table for the driving literal; test only the rows of
+    /// the names it hits (D14, D149). Reads the name sections, and no inode
+    /// sections for plain output.
+    NameScan,
     /// Test every inode row against the metadata atoms, then walk the name
     /// rows for the inodes that pass. For a query with metadata atoms and no
     /// literal.
@@ -109,8 +109,9 @@ pub enum ParseError {
     Grep(String, GrepError),
     /// An argument that is not UTF-8 where a pattern must be (`re:`).
     NotUtf8(Vec<u8>),
-    /// An argument containing a NUL byte. No name contains one (it ends a
-    /// name in the heap), so the atom could only match name boundaries.
+    /// An argument containing a NUL byte. No name contains one (it ends each
+    /// name a name scan joins), so the atom could only match name
+    /// boundaries.
     Nul(Vec<u8>),
     /// `text:` whose argument holds no token: nothing to search for.
     Text(String),
@@ -276,7 +277,7 @@ impl Query {
     /// How [`Query::run`](crate::Query::run) will find candidates.
     pub fn strategy(&self) -> Strategy {
         if self.driver.is_some() {
-            Strategy::HeapScan
+            Strategy::NameScan
         } else if !self.meta.is_empty() {
             Strategy::InodeScan
         } else {
@@ -289,7 +290,7 @@ impl Query {
     pub fn explain(&self) -> String {
         let mut out = match (&self.driver, self.strategy()) {
             (Some(d), _) => format!(
-                "heap scan for \"{}\"{}",
+                "name scan for \"{}\"{}",
                 d.finder.needle().escape_ascii(),
                 if d.finder.folds() { " (folded)" } else { "" }
             ),

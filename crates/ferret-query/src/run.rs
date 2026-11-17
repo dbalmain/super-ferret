@@ -80,8 +80,8 @@ pub struct Row<'a> {
 /// What a run did, for the query log and for tests.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
-    /// Names tested: heap hits for a heap scan, names whose inode passed
-    /// for an inode scan, every name otherwise.
+    /// Names tested: rows of the names a name scan hit, names whose inode
+    /// passed for an inode scan, every name otherwise.
     pub candidates: u64,
     /// Rows emitted.
     pub rows: u64,
@@ -300,7 +300,7 @@ impl Query {
             path: Vec::new(),
         };
         match self.strategy() {
-            Strategy::HeapScan => run.heap_scan(&mut emit)?,
+            Strategy::NameScan => run.name_scan(&mut emit)?,
             Strategy::InodeScan => run.inode_scan(&mut emit)?,
             Strategy::AllNames => run.all_names(&mut emit)?,
         }
@@ -367,7 +367,7 @@ struct Run<'q, 'c> {
 }
 
 impl<'c> Run<'_, 'c> {
-    fn heap_scan(
+    fn name_scan(
         &mut self,
         emit: &mut impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<(), RunError> {

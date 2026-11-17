@@ -375,7 +375,7 @@ impl Catalog {
     pub fn base_dir_count(&self) -> u32 {
         self.layout.dirs as u32
     }
-    /// Number of physical name rows, also the base heap scan bound.
+    /// Number of physical name rows: the name table's.
     pub fn base_name_count(&self) -> u32 {
         self.layout.names as u32
     }

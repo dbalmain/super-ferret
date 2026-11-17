@@ -147,9 +147,8 @@ impl Engine {
     /// publications therefore do not discard coverage. No writer lock,
     /// generation retry or second catalog load is needed.
     ///
-    /// `one_shot` keeps the raw name heap instead of interning it and builds
-    /// the name planner only when a query needs it. Grep never does, so a
-    /// process that runs one grep and exits skips both builds.
+    /// `one_shot` builds the name planner only when a query needs it. Grep
+    /// never does, so a process that runs one grep and exits skips it.
     /// An absent or incompatible index leaves all
     /// documents uncovered; no catalog returns `None`.
     pub fn open_with_content(index: &Path, one_shot: bool) -> Result<Option<Self>, Error> {

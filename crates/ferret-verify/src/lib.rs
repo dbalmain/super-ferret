@@ -2,7 +2,7 @@
 //! whatever proposed it.
 //!
 //! - [`scan`]: [`Finder`], the substring scanner with ASCII case folding that
-//!   filename search runs over the name heap (D41).
+//!   filename search runs over the names (D41).
 //! - [`matcher`]: [`Matcher`], the narrow interface to the regex engine (D17),
 //!   and [`Regex`].
 //! - [`text`]: [`Text`], a `text:ARG` content atom, and [`TextMatcher`], the

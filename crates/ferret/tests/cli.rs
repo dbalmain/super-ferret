@@ -359,7 +359,7 @@ fn exit_codes_are_stable() {
         (&["search", "--limit"], 2),
         (&["search", "size:huge"], 2),
         (&["search", "re:("], 2),
-        // An empty atom once reached the heap scan and panicked (101).
+        // An empty atom once reached the name scan and panicked (101).
         (&["search", ""], 2),
         (&["search", "case:"], 2),
         (&["frobnicate"], 2),

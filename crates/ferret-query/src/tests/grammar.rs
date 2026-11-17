@@ -17,40 +17,40 @@ fn each_atom_parses_to_its_test_and_the_plan_says_so() {
     let cases = [
         (
             "main",
-            Strategy::HeapScan,
-            "heap scan for \"main\" (folded)",
+            Strategy::NameScan,
+            "name scan for \"main\" (folded)",
         ),
-        ("case:Main", Strategy::HeapScan, "heap scan for \"Main\""),
+        ("case:Main", Strategy::NameScan, "name scan for \"Main\""),
         (
             "ext:RS",
-            Strategy::HeapScan,
-            "heap scan for \".rs\" (folded); then name ends \".RS\" (folded)",
+            Strategy::NameScan,
+            "name scan for \".rs\" (folded); then name ends \".RS\" (folded)",
         ),
         (
             "case:ext:c",
-            Strategy::HeapScan,
-            "heap scan for \".c\"; then name ends \".c\"",
+            Strategy::NameScan,
+            "name scan for \".c\"; then name ends \".c\"",
         ),
         (
             "*.rs",
-            Strategy::HeapScan,
-            "heap scan for \".rs\" (folded); then name glob *.rs",
+            Strategy::NameScan,
+            "name scan for \".rs\" (folded); then name glob *.rs",
         ),
         (
             "src/**/*.rs",
-            Strategy::HeapScan,
-            "heap scan for \".rs\" (folded); then path glob src/**/*.rs",
+            Strategy::NameScan,
+            "name scan for \".rs\" (folded); then path glob src/**/*.rs",
         ),
         // Folded, `s` may match LONG S, so the literal stops before it.
         (
             r"re:^main\.rs$",
-            Strategy::HeapScan,
-            r#"heap scan for "main.r" (folded); then name regex ^main\.rs$"#,
+            Strategy::NameScan,
+            r#"name scan for "main.r" (folded); then name regex ^main\.rs$"#,
         ),
         (
             r"case:re:^main\.rs$",
-            Strategy::HeapScan,
-            r#"heap scan for "main.rs"; then name regex ^main\.rs$"#,
+            Strategy::NameScan,
+            r#"name scan for "main.rs"; then name regex ^main\.rs$"#,
         ),
         (
             "re:^[a-z]+$",
@@ -77,8 +77,8 @@ fn each_atom_parses_to_its_test_and_the_plan_says_so() {
         ),
         (
             "size:>1M rs",
-            Strategy::HeapScan,
-            "heap scan for \"rs\" (folded); then size >1048576",
+            Strategy::NameScan,
+            "name scan for \"rs\" (folded); then size >1048576",
         ),
     ];
     for (text, strategy, explain) in cases {
@@ -91,21 +91,21 @@ fn the_longest_literal_drives_and_the_rest_filter() {
     // `parse_http` is longer than `rs`, so it drives; `rs` still filters.
     assert_eq!(
         plan("rs parse_HTTP").1,
-        "heap scan for \"parse_http\" (folded); then name has \"rs\" (folded)"
+        "name scan for \"parse_http\" (folded); then name has \"rs\" (folded)"
     );
     // A regex's literal competes with a word's on length alone; ties go
     // to the earlier atom.
     assert_eq!(
         plan(r"case:re:^parse_\w+ rs").1,
-        "heap scan for \"parse_\"; then name regex ^parse_\\w+, name has \"rs\" (folded)"
+        "name scan for \"parse_\"; then name regex ^parse_\\w+, name has \"rs\" (folded)"
     );
     assert_eq!(
         plan("ab cd").1,
-        "heap scan for \"ab\" (folded); then name has \"cd\" (folded)"
+        "name scan for \"ab\" (folded); then name has \"cd\" (folded)"
     );
     assert_eq!(
         plan("cd ab").1,
-        "heap scan for \"cd\" (folded); then name has \"ab\" (folded)"
+        "name scan for \"cd\" (folded); then name has \"ab\" (folded)"
     );
 }
 
@@ -147,12 +147,12 @@ fn malformed_atoms_are_errors_that_name_the_argument() {
 #[test]
 fn an_unknown_prefix_is_just_a_word() {
     // Names may contain `:`; only the documented prefixes are atoms.
-    assert_eq!(plan("foo:bar").1, "heap scan for \"foo:bar\" (folded)");
+    assert_eq!(plan("foo:bar").1, "name scan for \"foo:bar\" (folded)");
 }
 
 #[test]
 fn a_nul_in_any_atom_is_refused() {
-    // A NUL is a name terminator in the heap: a word holding one would hit
+    // A NUL ends each name a name scan joins: a word holding one would hit
     // name boundaries and report names that contain no NUL.
     for arg in [&b"\0"[..], b"a\0b", b"case:\0", b"path:a\0", b"*\0"] {
         assert_eq!(
@@ -185,12 +185,12 @@ fn operators_parse_with_and_tighter_than_or_and_not_tightest() {
         ),
         (
             "NOT a b",
-            format!(r#"heap scan for "b" (folded); then NOT {a}"#),
+            format!(r#"name scan for "b" (folded); then NOT {a}"#),
         ),
         ("NOT NOT a", format!("all names; then NOT NOT {a}")),
         (
             "( a OR b ) c",
-            format!(r#"heap scan for "c" (folded); then ({a} OR {b})"#),
+            format!(r#"name scan for "c" (folded); then ({a} OR {b})"#),
         ),
         // A group in the top-level AND joins it: its conjuncts are the
         // query's.
@@ -202,7 +202,7 @@ fn operators_parse_with_and_tighter_than_or_and_not_tightest() {
             "a OR NOT ( b OR c )",
             format!("all names; then ({a} OR NOT ({b} OR {c}))"),
         ),
-        ("( a )", r#"heap scan for "a" (folded)"#.to_string()),
+        ("( a )", r#"name scan for "a" (folded)"#.to_string()),
         ("text:x", r#"all names; then text "x" (folded)"#.to_string()),
         (
             "NOT text:x",
@@ -210,7 +210,7 @@ fn operators_parse_with_and_tighter_than_or_and_not_tightest() {
         ),
         (
             "case:text:X a",
-            r#"heap scan for "a" (folded); then text "x" (exact case, verified)"#.to_string(),
+            r#"name scan for "a" (folded); then text "x" (exact case, verified)"#.to_string(),
         ),
         (
             "text:x-y OR b",
@@ -227,13 +227,13 @@ fn operators_parse_with_and_tighter_than_or_and_not_tightest() {
 #[test]
 fn an_operator_spelled_with_a_prefix_is_a_name_atom() {
     for (query, explain) in [
-        ("name:OR", r#"heap scan for "or" (folded)"#),
-        ("case:OR", r#"heap scan for "OR""#),
-        ("name:NOT", r#"heap scan for "not" (folded)"#),
-        ("name:(", r#"heap scan for "(" (folded)"#),
-        ("case:)", r#"heap scan for ")""#),
-        ("name:or", r#"heap scan for "or" (folded)"#),
-        ("name:and", r#"heap scan for "and" (folded)"#),
+        ("name:OR", r#"name scan for "or" (folded)"#),
+        ("case:OR", r#"name scan for "OR""#),
+        ("name:NOT", r#"name scan for "not" (folded)"#),
+        ("name:(", r#"name scan for "(" (folded)"#),
+        ("case:)", r#"name scan for ")""#),
+        ("name:or", r#"name scan for "or" (folded)"#),
+        ("name:and", r#"name scan for "and" (folded)"#),
     ] {
         assert_eq!(plan(query).1, explain, "{query}");
     }

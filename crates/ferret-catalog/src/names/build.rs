@@ -11,7 +11,7 @@ use intpack::pfor128;
 use super::{END, HEADER, MAX_SHARED, PAD, Packed, UNIT, UNIT_SHIFT, VALUES, put_varint};
 use crate::fan_out::fan_out;
 
-/// Every row's name in one heap, in row order: what [`write`] sorts.
+/// Every row's name in one heap, in row order: what [`write()`] sorts.
 #[derive(Default)]
 pub(crate) struct RowNames {
     bytes: Vec<u8>,
@@ -45,7 +45,7 @@ impl RowNames {
     }
 }
 
-/// Below this many rows [`write`] stays on the calling thread: starting
+/// Below this many rows [`write()`] stays on the calling thread: starting
 /// threads would cost more than the work.
 const PARALLEL_ROWS: usize = 16_384;
 /// The most threads a write uses.

@@ -172,13 +172,13 @@ fn a_metadata_query_nothing_passes_has_no_candidates() {
 }
 
 #[test]
-fn a_heap_scan_with_a_metadata_atom_nothing_passes_builds_no_row() {
-    // `ext:rs` names candidates for a heap scan; none passes `size:>1T`, so no
+fn a_name_scan_with_a_metadata_atom_nothing_passes_builds_no_row() {
+    // `ext:rs` names candidates for a name scan; none passes `size:>1T`, so no
     // row is built.
     let scratch = Scratch::new("lazy-meta-heap");
     let catalog = sample(&scratch);
     let query = Query::parse("ext:rs size:>1T", now()).unwrap();
-    assert_eq!(query.strategy(), Strategy::HeapScan);
+    assert_eq!(query.strategy(), Strategy::NameScan);
     let (found, stats) = find(&catalog, "ext:rs size:>1T");
     assert!(found.is_empty());
     assert!(stats.candidates > 0);
@@ -202,7 +202,7 @@ fn an_extreme_mtime_is_an_age_not_an_overflow() {
     txn.add(w);
     txn.commit().unwrap();
     let catalog = reopen(&scratch);
-    // Through the inode scan, and through a heap scan's metadata test.
+    // Through the inode scan, and through a name scan's metadata test.
     assert_eq!(paths(&catalog, "mtime:>1y"), ["/x/ancient"]);
     assert_eq!(paths(&catalog, "mtime:<1d"), ["/x/future"]);
     assert_eq!(paths(&catalog, "e mtime:>1y"), ["/x/ancient"]);
@@ -210,7 +210,7 @@ fn an_extreme_mtime_is_an_age_not_an_overflow() {
 }
 
 #[test]
-fn a_heap_scan_tests_each_name_once_however_often_it_hits() {
+fn a_name_scan_tests_each_name_once_however_often_it_hits() {
     let scratch = Scratch::new("once");
     let catalog = sample(&scratch);
     // `parse_HTTP.rs` holds `T` twice; it is one candidate and one row.

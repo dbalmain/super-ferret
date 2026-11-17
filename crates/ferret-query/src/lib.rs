@@ -87,7 +87,7 @@
 //! `ext:` its `.EXT`, a glob the longest literal run in its last component,
 //! a regex the longest run of plain characters before its first group or
 //! class (see `pattern::regex_literal` for what counts). The longest offered
-//! literal drives a scan of the name heap ([`Strategy::HeapScan`]); every
+//! literal drives a scan of the name table ([`Strategy::NameScan`]); every
 //! other atom filters the names it hits. A query with metadata atoms and no
 //! literal tests the inode rows first ([`Strategy::InodeScan`]); anything
 //! else tests every name ([`Strategy::AllNames`]).

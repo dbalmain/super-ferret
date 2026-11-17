@@ -16,10 +16,10 @@ fn a_closed_pipe_ends_only_its_own_invocation() {
     assert!(!Output::stdout().closed());
 }
 
-/// A local plan never builds the resident names a name index is built from,
-/// and its tree holds only the stored fields the plan reads.
+/// A local plan opens a tree, never the engine, and its tree holds only the
+/// stored fields the plan reads.
 #[test]
-fn local_plans_open_the_catalog_without_resident_names() {
+fn local_plans_open_a_tree_of_only_the_fields_they_read() {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let directory = std::env::temp_dir().join(format!(
         "ferret-find-light-open-{}-{}",

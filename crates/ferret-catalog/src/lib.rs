@@ -3,7 +3,7 @@
 //! `(parent inode, name) → inode → document → content hash`, with dense ids
 //! assigned here. Ignored names carry type tags and have no inode row. A
 //! rename, move or duplicate changes this crate's tables and nothing else. Also
-//! owns the contiguous name heap that filename search scans (D14), and document
+//! owns the name table that filename search reads (D14, D149), and document
 //! liveness.
 //!
 //! Knows nothing about tokens, postings, the walker, or content hashing: the
@@ -84,7 +84,7 @@ pub struct InoId(pub u32);
 
 /// A name edge in a checkpoint epoch. Retained references use [`Handle`].
 /// Dense at the base, renumbered by checkpoint publication, and in
-/// (parent, name) order, which is also name-heap order (D28).
+/// (parent, name) order (D28).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NameId(pub u32);
 

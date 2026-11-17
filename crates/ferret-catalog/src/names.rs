@@ -166,7 +166,7 @@ struct Record {
     end: usize,
 }
 
-/// A view of a checked names image ([`Names::open`]).
+/// A view of a checked names image: the checkpoint's name table.
 #[derive(Clone, Copy)]
 pub struct Names<'a> {
     rows: u32,
