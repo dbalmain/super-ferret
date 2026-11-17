@@ -113,9 +113,10 @@ struct Entry {
 }
 
 /// Sorts the names of `rows` (ascending), the rows of one name range, in
-/// `entries`, which holds them: writes each distinct name's first row to `firsts` and its row count to
-/// `counts`, in name order, and each row's local key (its name's index in
-/// `firsts`) to `ids`. Returns how many distinct names it found.
+/// `entries`, which holds them: writes each distinct name's first row to
+/// `firsts` and its row count to `counts`, in name order, and each row's local
+/// key (its name's index in `firsts`) to `ids`. Returns how many distinct names
+/// it found.
 ///
 /// The sort is by eight name bytes at a time, as 16-byte entries: a run of
 /// equal keys whose names go on past those bytes is keyed again from the
@@ -195,9 +196,9 @@ fn sort_part(
 /// one. Each part sorts its own names; no merge is needed. Beyond the
 /// output, a part sorts 16 bytes per row and the split adds a byte per row.
 fn sort(names: &RowNames, threads: usize) -> Sorted {
-    // Four parts a thread, so that the parts being sorted at once hold a
-    // quarter of the rows' sort entries.
-    let parts = (4 * threads).clamp(1, u8::MAX as usize);
+    // Eight parts a thread, so that the parts being sorted at once hold an
+    // eighth of the rows' sort entries.
+    let parts = (8 * threads).clamp(1, u8::MAX as usize);
     let rows = names.rows();
     let splitters = splitters(names, parts);
     // Each row's part, by row chunk.
@@ -228,9 +229,9 @@ fn sort(names: &RowNames, threads: usize) -> Sorted {
     // The entries of the parts being sorted, one buffer a thread, allocated
     // here as one: buffers a worker allocated and freed would stay in its
     // allocator's arena (about 60 MiB at 10M rows) through the encode.
-    let most = sizes.iter().copied().max().unwrap_or(0);
+    let most = sizes.iter().copied().max().unwrap_or(0).max(1);
     let mut buffers = vec![Entry::default(); threads * most];
-    let buffers = Mutex::new(buffers.chunks_mut(most.max(1)).collect::<Vec<_>>());
+    let buffers = Mutex::new(buffers.chunks_mut(most).collect::<Vec<_>>());
     let found = fan_out(spans.collect(), threads, |((p, firsts), counts)| {
         let mine = (0..rows as u32).filter(|&row| part[row as usize] == p);
         let entries = lock(&buffers)
@@ -520,7 +521,10 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
     let mut spans = Vec::new();
     let mut rest = &mut image[HEADER..HEADER + records];
     for (c, &(from, base)) in chunk_starts.iter().enumerate() {
-        let (to, end) = chunk_starts.get(c + 1).copied().unwrap_or((distinct_count, records));
+        let (to, end) = chunk_starts
+            .get(c + 1)
+            .copied()
+            .unwrap_or((distinct_count, records));
         let (span, tail) = std::mem::take(&mut rest).split_at_mut(end - base);
         spans.push((span, base, from..to));
         rest = tail;
