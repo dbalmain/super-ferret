@@ -8875,6 +8875,8 @@ the name sort, not the image, so streaming the records to the file was
 tried, measured at the same peak (1,703-1,716 MiB), and reverted. The
 orchestrator judged +181 MiB per checkpoint not a major downside against
 the reader gains. Item 13 in IMPROVEMENTS.md has the full table.
+A follow-up (branch `writer-peak`) cut the writer's peak by 116 MiB at
+10.166M distinct names, with the bytes and commit time unchanged.
 
 ## D150 — Whether the phrase pair file is on by default
 
