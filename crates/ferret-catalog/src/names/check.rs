@@ -4,11 +4,9 @@
 //! order is its name's, and that each row is posted once, under its key's
 //! name.
 
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 
-use std::ops::ControlFlow;
-
-use super::{END, Names, PAD, Postings, UNIT_SHIFT, corrupt, take_varint};
+use super::{Names, PAD, Postings, Record, UNIT_SHIFT, corrupt};
 use crate::fan_out::{cores, fan_out};
 use crate::format::DecodeError;
 
@@ -110,7 +108,7 @@ impl Names<'_> {
         let (mut counts, mut posted) = (Vec::new(), Vec::new());
         let mut at = 0;
         for block in 0..self.blocks() {
-            self.block_counts(block, &mut counts);
+            let _ = self.block_counts(block, &mut counts);
             let mut result = Ok(());
             self.records(block, |slot, p, _| {
                 let count = counts.get(slot).copied().unwrap_or(0) as usize;
@@ -137,107 +135,63 @@ impl Names<'_> {
 
     /// Checks the blocks of `range`, whose records' start bits are `bits`,
     /// and returns their names. Names ascend from the last name of the
-    /// block before.
+    /// block before. Records are read as every reader reads them, then
+    /// checked to lie inside their block: the head shares nothing, every
+    /// other record at most the head, and each has a suffix of a byte or
+    /// more.
     fn check_blocks(&self, range: Range<usize>, bits: &mut [u64]) -> Result<u64, DecodeError> {
-        let base = (self.units.get(range.start) as usize) << UNIT_SHIFT;
+        let base = self.span(range.start).0;
         let mut previous = Vec::new();
         if let Some(before) = range.start.checked_sub(1) {
-            self.each(before, |name| {
-                previous.clear();
-                previous.extend_from_slice(name);
-            })?;
+            // The block before is another range's to check.
+            let at = self.span(before).0;
+            let mut last = at;
+            self.records(before, |_, p, _| {
+                last = p;
+                ControlFlow::Continue(())
+            });
+            self.name_at(at, last).push_to(&mut previous);
         }
         let (mut distinct, mut name, mut counts) = (0, Vec::new(), Vec::new());
         for block in range {
-            let at = (self.units.get(block) as usize) << UNIT_SHIFT;
-            let end = (self.units.get(block + 1) as usize) << UNIT_SHIFT;
-            let mut slots = 0;
-            let mut p = at;
-            self.parse_block(block, |position, bytes| {
+            let (at, end) = self.span(block);
+            let head = self.record(at);
+            let (mut slots, mut last) = (0, at);
+            let mut check = |slot: usize, p: usize, record: Record| {
+                let shares = match slot {
+                    0 => record.shared == 0,
+                    _ => record.shared <= head.end - head.suffix,
+                };
+                ok(shares && record.suffix < record.end && record.end <= end)?;
                 name.clear();
-                bytes.push_to(&mut name);
+                self.name_at(at, p).push_to(&mut name);
                 ok(!name.contains(&0) && name > previous)?;
                 std::mem::swap(&mut name, &mut previous);
-                let bit = position - base;
+                let bit = p - base;
                 bits[bit / 64] |= 1 << (bit % 64);
-                slots += 1;
-                p = position;
+                (slots, last) = (slot + 1, p);
                 Ok(())
-            })?;
-            // A head longer than a unit fills its block alone, so every
-            // record starts in its block's first unit.
-            ok(slots <= 256 && (end - at == 1 << UNIT_SHIFT || p == at))?;
-            let (mut c, c_end) = (
-                self.counts_at.get(block) as usize,
-                self.counts_at.get(block + 1) as usize,
-            );
-            let rows = if c == c_end {
-                slots as u64
-            } else {
-                counts.clear();
-                while c < c_end {
-                    let count = take_varint(&self.counts[..c_end], &mut c).ok_or_else(corrupt)?;
-                    ok(count >= 1 && count <= u64::from(self.rows))?;
-                    counts.push(count);
-                }
-                ok(counts.len() == slots)?;
-                counts.iter().sum()
             };
+            let mut result = Ok(());
+            self.records(block, |slot, p, record| match check(slot, p, record) {
+                Ok(()) => ControlFlow::Continue(()),
+                Err(error) => {
+                    result = Err(error);
+                    ControlFlow::Break(())
+                }
+            });
+            result?;
+            // A unit holds fewer records than a key's 256 slots, and a head
+            // longer than a unit fills its block alone, so every record
+            // starts in its block's first unit.
+            ok(slots > 0 && (end - at == 1 << UNIT_SHIFT || last == at))?;
+            let whole = self.block_counts(block, &mut counts);
+            let valid = |&count: &u32| count >= 1 && count <= self.rows;
+            ok(whole && counts.len() == slots && counts.iter().all(valid))?;
+            let rows: u64 = counts.iter().map(|&count| u64::from(count)).sum();
             ok(self.starts.get(block) + rows == self.starts.get(block + 1))?;
             distinct += slots as u64;
         }
         Ok(distinct)
-    }
-
-    /// Calls `f` with each name of `block`, rebuilt, after parsing it.
-    fn each(&self, block: usize, mut f: impl FnMut(&[u8])) -> Result<(), DecodeError> {
-        let mut name = Vec::new();
-        self.parse_block(block, |_, bytes| {
-            name.clear();
-            bytes.push_to(&mut name);
-            f(&name);
-            Ok(())
-        })
-    }
-
-    /// Parses `block`'s records, calling `f(position, name)` for each, and
-    /// checks that they lie inside the block, that it has at least one,
-    /// that its head shares nothing and every other record something of the
-    /// head at most and a suffix of at least a byte.
-    fn parse_block(
-        &self,
-        block: usize,
-        mut f: impl FnMut(usize, super::NameBytes<'_>) -> Result<(), DecodeError>,
-    ) -> Result<(), DecodeError> {
-        let r = self.records;
-        let at = (self.units.get(block) as usize) << UNIT_SHIFT;
-        let end = (self.units.get(block + 1) as usize) << UNIT_SHIFT;
-        let (mut p, mut head) = (at, 0..0);
-        while p < end && r[p] != END {
-            ok(p + 2 <= end)?;
-            let shared = usize::from(r[p]);
-            let (mut len, mut suffix) = (usize::from(r[p + 1]), p + 2);
-            if len == 255 {
-                ok(p + 4 <= end)?;
-                len = usize::from(u16::from_le_bytes([r[p + 2], r[p + 3]]));
-                suffix = p + 4;
-            }
-            ok(suffix + len <= end && len > 0)?;
-            if p == at {
-                ok(shared == 0)?;
-                head = suffix..suffix + len;
-            } else {
-                ok(shared <= head.len())?;
-            }
-            f(
-                p,
-                super::NameBytes::new(
-                    &r[head.start..head.start + shared],
-                    &r[suffix..suffix + len],
-                ),
-            )?;
-            p = suffix + len;
-        }
-        ok(p > at)
     }
 }

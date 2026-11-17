@@ -502,7 +502,10 @@ Lines, `a9f53cfb..fd9ba6fa` by file: product +2,410 / -1,399 (net
 +1,011), test files +624 / -407 (net +217). The 1,399 removed include
 `resident_names.rs` (741), about 200 of which moved to `packed_lists.rs`.
 The estimate of 500-900 lines removed did not hold: the codec, writer,
-checks and search are 1,737 product lines in `names*`. Measured with
+checks and search are 1,737 product lines in `names*`. A follow-up
+(branch `simplify-names`) cut them to 1,545 and `packed_lists.rs` from 202
+to 174, with the bytes, the interface, commit time, writer peak and every
+query time unchanged. Measured with
 release builds, serial runs and isolated XDG homes:
 
 | Synthetic 10.166M distinct names | main | d149 |

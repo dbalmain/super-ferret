@@ -5,8 +5,9 @@
 use std::ops::ControlFlow;
 
 use super::build::{RowNames, write_with};
-use super::{NameKey, Names, UNIT};
+use super::{HEADER, NameKey, Names, Packed, UNIT};
 use crate::NameId;
+use crate::format::u64_at;
 
 fn rows(names: &[Vec<u8>]) -> RowNames {
     let mut rows = RowNames::default();
@@ -375,4 +376,50 @@ fn a_changed_byte_is_refused_or_reads_safely() {
             }
         }
     }
+}
+
+/// `image` with a byte appended to its counts part, the last block's
+/// `counts@` end moved past it, and the header's lengths to match.
+fn with_counts_byte(image: &[u8], byte: u8) -> Vec<u8> {
+    let lens: Vec<usize> = (0..8).map(|i| u64_at(image, 16 + 8 * i) as usize).collect();
+    let mut parts = Vec::new();
+    let mut at = HEADER;
+    for &len in &lens {
+        parts.push(image[at..at + len].to_vec());
+        at += len;
+    }
+    let counts_at = Packed::open(&parts[3]).unwrap();
+    let mut values: Vec<u64> = (0..counts_at.len).map(|i| counts_at.get(i)).collect();
+    *values.last_mut().unwrap() += 1;
+    parts[3].clear();
+    Packed::write(values.into_iter(), &mut parts[3]);
+    parts[4].push(byte);
+    let mut out = image[..HEADER].to_vec();
+    for (i, part) in parts.iter().enumerate() {
+        out[16 + 8 * i..24 + 8 * i].copy_from_slice(&(part.len() as u64).to_le_bytes());
+        out.extend_from_slice(part);
+    }
+    out
+}
+
+#[test]
+fn verify_refuses_counts_that_end_inside_a_varint() {
+    let names: Vec<&[u8]> = vec![b"a", b"a", b"b"];
+    let mut rows = RowNames::default();
+    for name in &names {
+        assert!(rows.push((*name).into()));
+    }
+    let image = write_with(rows, 1).unwrap();
+    let good = Names::open(&image, 3).unwrap();
+    assert_eq!(good.verify(), Ok(()));
+    // Control: a whole extra count is refused (one count too many).
+    let extra = with_counts_byte(&image, 0x01);
+    assert!(Names::open(&extra, 3).unwrap().verify().is_err(), "control");
+    // A count cut off mid-varint.
+    let cut = with_counts_byte(&image, 0x80);
+    let names = Names::open(&cut, 3).expect("the frame is intact");
+    assert!(
+        names.verify().is_err(),
+        "a truncated varint in counts was accepted"
+    );
 }

@@ -7,17 +7,14 @@ use crate::NameKey;
 use crate::names::Packed;
 
 /// An owned fixed-width array, in the name table's packed-part layout.
-pub(crate) struct Keys {
+struct Keys {
     width: u32,
     len: usize,
     bytes: Vec<u8>,
 }
 
 impl Keys {
-    pub(crate) fn new(values: &[u32]) -> Self {
-        Self::from_values(values.iter().copied().map(u64::from))
-    }
-    fn from_values(values: impl ExactSizeIterator<Item = u64> + Clone) -> Self {
+    fn new(values: impl ExactSizeIterator<Item = u64> + Clone) -> Self {
         let mut bytes = Vec::new();
         Packed::write(values, &mut bytes);
         let Ok(Packed { width, len, .. }) = Packed::open(&bytes) else {
@@ -25,7 +22,8 @@ impl Keys {
         };
         Self { width, len, bytes }
     }
-    fn get_offset(&self, index: usize) -> usize {
+
+    fn get(&self, index: usize) -> usize {
         assert!(index < self.len, "resident packed key out of range");
         let packed = Packed {
             width: self.width,
@@ -34,10 +32,8 @@ impl Keys {
         };
         packed.get(index) as usize
     }
-    pub(crate) fn get(&self, index: usize) -> u32 {
-        self.get_offset(index) as u32
-    }
-    pub(crate) fn bytes(&self) -> usize {
+
+    fn bytes(&self) -> usize {
         self.bytes.capacity()
     }
 }
@@ -63,7 +59,7 @@ impl PackedStrings {
         offsets.push(table.len() as u64);
         Self {
             table,
-            offsets: Keys::from_values(offsets.into_iter()),
+            offsets: Keys::new(offsets.into_iter()),
         }
     }
 
@@ -74,9 +70,7 @@ impl PackedStrings {
         self.len() == 0
     }
     pub fn get(&self, index: usize) -> &[u8] {
-        let start = self.offsets.get_offset(index);
-        let end = self.offsets.get_offset(index + 1);
-        &self.table[start..end]
+        &self.table[self.offsets.get(index)..self.offsets.get(index + 1)]
     }
     pub fn binary_search(&self, needle: &[u8]) -> Result<usize, usize> {
         let mut low = 0;
@@ -104,64 +98,42 @@ pub struct PackedNameLists {
     bytes: Vec<u8>,
 }
 impl PackedNameLists {
+    /// Packs `lists`, each ascending.
     pub fn new<'a>(lists: impl Iterator<Item = &'a [NameKey]>) -> Self {
-        let (mut builder, mut raw) = (ListsBuilder::default(), Vec::new());
+        let (mut counts, mut offsets, mut bytes) = (Vec::new(), Vec::new(), Vec::new());
+        let mut raw = Vec::new();
         for list in lists {
             raw.clear();
             raw.extend(list.iter().map(|key| key.0));
-            builder.push(&raw);
-        }
-        Self::concat([builder])
-    }
-    /// The lists of each builder in turn, as one.
-    fn concat(builders: impl IntoIterator<Item = ListsBuilder>) -> Self {
-        let (mut counts, mut offsets, mut bytes) = (Vec::new(), Vec::new(), Vec::new());
-        for builder in builders {
-            let base = bytes.len() as u64;
-            counts.extend_from_slice(&builder.counts);
-            offsets.extend(builder.offsets.iter().map(|&offset| base + offset));
-            bytes.extend_from_slice(&builder.bytes);
+            assert!(raw.is_sorted_by(|a, b| a < b), "name postings must ascend");
+            counts.push(raw.len() as u64);
+            offsets.push(bytes.len() as u64);
+            pfor128::encode_sorted(&raw, &mut bytes);
         }
         offsets.push(bytes.len() as u64);
         Self {
-            counts: Keys::new(&counts),
-            offsets: Keys::from_values(offsets.iter().copied()),
+            counts: Keys::new(counts.into_iter()),
+            offsets: Keys::new(offsets.into_iter()),
             bytes,
         }
     }
+
     pub fn count(&self, list: u32) -> u32 {
-        self.counts.get(list as usize)
+        self.counts.get(list as usize) as u32
     }
+
     pub fn get(&self, list: u32, out: &mut Vec<NameKey>) {
-        let start = self.offsets.get_offset(list as usize);
-        let end = self.offsets.get_offset(list as usize + 1);
+        let (start, end) = (
+            self.offsets.get(list as usize),
+            self.offsets.get(list as usize + 1),
+        );
         let mut raw = Vec::new();
         pfor128::decode_sorted(self.count(list) as usize, &self.bytes[start..end], &mut raw);
         out.extend(raw.into_iter().map(NameKey));
     }
+
     pub fn bytes(&self) -> usize {
         self.counts.bytes() + self.offsets.bytes() + self.bytes.capacity()
-    }
-}
-
-/// [`PackedNameLists`] being encoded: counts, start offsets and bytes.
-#[derive(Default)]
-struct ListsBuilder {
-    counts: Vec<u32>,
-    offsets: Vec<u64>,
-    bytes: Vec<u8>,
-}
-
-impl ListsBuilder {
-    fn push(&mut self, list: &[u32]) {
-        assert!(
-            list.windows(2).all(|pair| pair[0] < pair[1]),
-            "name postings must ascend"
-        );
-        self.counts
-            .push(u32::try_from(list.len()).unwrap_or_else(|_| panic!("name postings exceed u32")));
-        self.offsets.push(self.bytes.len() as u64);
-        pfor128::encode_sorted(list, &mut self.bytes);
     }
 }
 

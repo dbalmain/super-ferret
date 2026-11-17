@@ -161,13 +161,48 @@ struct Record {
     end: usize,
 }
 
-/// Where a checked image's parts end, and each packed part's width and
-/// length: what a view needs, worked out once per catalog, so that reading
-/// a name does not split the image again.
+/// Where an image's parts end, and each packed part's width and length:
+/// what a view needs, worked out once per catalog by [`Names::frame`], so
+/// that reading a name does not split the image again.
 #[derive(Clone, Copy)]
 pub(crate) struct Frame {
     ends: [usize; PARTS],
     shapes: [(u32, usize); PARTS],
+}
+
+/// The parts that are packed arrays.
+const PACKED: [usize; 5] = [1, 2, 3, 5, 6];
+
+impl Frame {
+    /// Splits `image` into its parts, checking that they fill it and that
+    /// each packed part's length fits its shape.
+    fn parse(image: &[u8]) -> Result<Self, DecodeError> {
+        if image.len() < HEADER {
+            return Err(corrupt());
+        }
+        let mut frame = Frame {
+            ends: [0; PARTS],
+            shapes: [(0, 0); PARTS],
+        };
+        let mut at = HEADER;
+        for i in 0..PARTS {
+            let end = usize::try_from(u64_at(image, 16 + 8 * i))
+                .ok()
+                .and_then(|len| at.checked_add(len))
+                .filter(|&end| end <= image.len())
+                .ok_or_else(corrupt)?;
+            if PACKED.contains(&i) {
+                let Packed { width, len, .. } = Packed::open(&image[at..end])?;
+                frame.shapes[i] = (width, len);
+            }
+            frame.ends[i] = end;
+            at = end;
+        }
+        if at != image.len() {
+            return Err(corrupt());
+        }
+        Ok(frame)
+    }
 }
 
 /// A view of a checked names image: the checkpoint's name table.
@@ -190,8 +225,21 @@ impl<'a> Names<'a> {
     /// Checks `image`'s framing as the names of `rows` rows and views it.
     /// See the module doc for what is checked, and what is not.
     pub(crate) fn open(image: &'a [u8], rows: u32) -> Result<Self, DecodeError> {
-        let names = Self::parse(image)?;
-        if names.rows != rows {
+        let names = Self::framed(image, &Frame::parse(image)?);
+        let (blocks, records) = (u32_at(image, 8) as usize, names.records.len());
+        let framed = names.rows == rows
+            && u32_at(image, 12) == 0
+            && records >= PAD
+            && (records - PAD).is_multiple_of(UNIT)
+            && records - PAD < 1 << 32
+            && [names.units, names.starts, names.counts_at]
+                .iter()
+                .all(|p| p.len == blocks + 1)
+            && names.keys.len == rows as usize
+            && names.offsets.len == (rows as usize).div_ceil(VALUES) + 1
+            && (names.distinct == 0) == (rows == 0)
+            && names.distinct <= rows;
+        if !framed {
             return Err(corrupt());
         }
         names.check_frame()?;
@@ -200,117 +248,36 @@ impl<'a> Names<'a> {
 
     /// The frame of an image [`Names::open`] has checked.
     pub(crate) fn frame(image: &[u8]) -> Frame {
-        let (parts, _) =
-            Names::split(image).unwrap_or_else(|| unreachable!("names checked at load"));
-        let mut frame = Frame {
-            ends: [0; PARTS],
-            shapes: [(0, 0); PARTS],
-        };
-        let mut at = HEADER;
-        for (i, part) in parts.iter().enumerate() {
-            at += part.len();
-            frame.ends[i] = at;
-            if part.len() >= 16 {
-                frame.shapes[i] = (u64_at(part, 0) as u32, u64_at(part, 8) as usize);
-            }
-        }
-        frame
+        Frame::parse(image).unwrap_or_else(|_| unreachable!("names checked at load"))
     }
 
     /// Views `image`, whose frame is `frame`, with no checks.
     pub(crate) fn framed(image: &'a [u8], frame: &Frame) -> Self {
-        let mut parts = [&image[..0]; PARTS];
-        let mut at = HEADER;
-        for (part, &end) in parts.iter_mut().zip(&frame.ends) {
-            *part = &image[at..end];
-            at = end;
-        }
-        let packed = |i: usize, bytes: &'a [u8]| {
+        let part = |i: usize| {
+            let from = i.checked_sub(1).map_or(HEADER, |before| frame.ends[before]);
+            &image[from..frame.ends[i]]
+        };
+        let packed = |i: usize| {
             let (width, len) = frame.shapes[i];
-            Ok(Packed {
+            Packed {
                 width,
                 len,
-                data: &bytes[16..],
-            })
+                data: &part(i)[16..],
+            }
         };
-        Self::from_parts(image, parts, packed)
-            .unwrap_or_else(|_: DecodeError| unreachable!("names checked at load"))
-    }
-
-    /// The image's parts, if they fit in it, and where the last ends.
-    fn split(image: &'a [u8]) -> Option<([&'a [u8]; PARTS], usize)> {
-        let mut at = HEADER;
-        let mut parts = [&image[..0]; PARTS];
-        for (i, part) in parts.iter_mut().enumerate() {
-            let end = usize::try_from(u64_at(image, 16 + 8 * i))
-                .ok()
-                .and_then(|len| at.checked_add(len))
-                .filter(|&end| end <= image.len())?;
-            *part = &image[at..end];
-            at = end;
-        }
-        Some((parts, at))
-    }
-
-    /// The view of `image`, split into `parts`, each packed array read by
-    /// `packed`.
-    fn from_parts(
-        image: &'a [u8],
-        parts: [&'a [u8]; PARTS],
-        packed: impl Fn(usize, &'a [u8]) -> Result<Packed<'a>, DecodeError>,
-    ) -> Result<Self, DecodeError> {
-        let word = |at: usize| u32_at(image, at);
-        let [
-            records,
-            units,
-            starts,
-            counts_at,
-            counts,
-            keys,
-            offsets,
-            payload,
-        ] = parts;
-        Ok(Self {
-            rows: word(0),
-            distinct: word(4),
-            records,
-            units: packed(1, units)?,
-            starts: packed(2, starts)?,
-            counts_at: packed(3, counts_at)?,
-            counts,
-            keys: packed(5, keys)?,
-            offsets: packed(6, offsets)?,
-            payload,
+        Self {
+            rows: u32_at(image, 0),
+            distinct: u32_at(image, 4),
+            records: part(0),
+            units: packed(1),
+            starts: packed(2),
+            counts_at: packed(3),
+            counts: part(4),
+            keys: packed(5),
+            offsets: packed(6),
+            payload: part(7),
             size: image.len(),
-        })
-    }
-
-    /// Splits the image into its parts and checks their framing.
-    fn parse(image: &'a [u8]) -> Result<Self, DecodeError> {
-        if image.len() < HEADER {
-            return Err(corrupt());
         }
-        let (parts, at) = Self::split(image).ok_or_else(corrupt)?;
-        let names = Self::from_parts(image, parts, |_, bytes| Packed::open(bytes))?;
-        let (records, blocks) = (names.records, u32_at(image, 8));
-        let (rows, distinct) = (names.rows, names.distinct);
-        let word = |at: usize| u32_at(image, at);
-        let framed = at == image.len()
-            && word(12) == 0
-            && records.len() >= PAD
-            && (records.len() - PAD).is_multiple_of(UNIT)
-            && records.len() - PAD < 1 << 32
-            && [names.units, names.starts, names.counts_at]
-                .iter()
-                .all(|p| p.len == blocks as usize + 1)
-            && names.keys.len == rows as usize
-            && names.offsets.len == (rows as usize).div_ceil(VALUES) + 1
-            && (distinct == 0) == (rows == 0)
-            && distinct <= rows;
-        if !framed {
-            return Err(corrupt());
-        }
-        Ok(names)
     }
 
     /// The image's bytes.
@@ -430,8 +397,10 @@ impl<'a> Names<'a> {
         }
     }
 
-    /// The rows of each name in `block`, from its counts.
-    fn block_counts(&self, block: usize, out: &mut Vec<u32>) {
+    /// The rows of each name in `block`, from its counts; a count past
+    /// `u32` reads as `u32::MAX`, and a malformed one ends the list.
+    /// Returns whether the block's counts were read to their end.
+    fn block_counts(&self, block: usize, out: &mut Vec<u32>) -> bool {
         out.clear();
         let (mut at, end) = (
             self.counts_at.get(block) as usize,
@@ -442,14 +411,15 @@ impl<'a> Names<'a> {
                 out.push(1);
                 ControlFlow::Continue(())
             });
-            return;
+            return true;
         }
         while at < end {
-            let Some(count) = take_varint(self.counts, &mut at) else {
-                return;
+            let Some(count) = take_varint(&self.counts[..end], &mut at) else {
+                return false;
             };
-            out.push(count as u32);
+            out.push(u32::try_from(count).unwrap_or(u32::MAX));
         }
+        true
     }
 
     /// Calls `f(key, name, rows)` for each distinct name in order until it
@@ -463,7 +433,7 @@ impl<'a> Names<'a> {
     ) {
         let (mut buf, mut counts) = (Vec::with_capacity(256), Vec::new());
         let mut visit = |block: usize, keys: Option<&[NameKey]>| {
-            self.block_counts(block, &mut counts);
+            let _ = self.block_counts(block, &mut counts);
             let at = self.span(block).0;
             let mut want = keys.map(|keys| keys.iter().map(|key| key.slot()).peekable());
             let mut stop = false;
@@ -487,26 +457,15 @@ impl<'a> Names<'a> {
             stop
         };
         match only {
-            None => {
-                for block in 0..self.blocks() {
-                    if visit(block, None) {
-                        return;
-                    }
-                }
-            }
+            None => (0..self.blocks()).any(|block| visit(block, None)),
             Some(keys) => {
                 debug_assert!(keys.is_sorted());
-                let mut rest = keys;
-                while let Some(first) = rest.first() {
-                    let block = first.block();
-                    let (mine, after) = rest.split_at(rest.partition_point(|k| k.block() == block));
-                    rest = after;
-                    if block < self.blocks() && visit(block, Some(mine)) {
-                        return;
-                    }
-                }
+                keys.chunk_by(|a, b| a.block() == b.block()).any(|keys| {
+                    let block = keys[0].block();
+                    block < self.blocks() && visit(block, Some(keys))
+                })
             }
-        }
+        };
     }
 
     /// Appends, ascending, the rows of each of `keys`, which must ascend.
@@ -524,7 +483,7 @@ impl<'a> Names<'a> {
                 // Each name's first posting, then the block's end. A
                 // malformed count is cut to the block's own postings.
                 let (first, last) = (self.starts.get(block), self.starts.get(block + 1));
-                self.block_counts(block, &mut starts);
+                let _ = self.block_counts(block, &mut starts);
                 let mut at = first;
                 for count in &mut starts {
                     let rows = *count;
