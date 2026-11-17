@@ -1,40 +1,58 @@
-//! Finding names by substring without decoding them one at a time: each
-//! block's names joined and searched in one pass.
+//! Finding names by substring without decoding them one at a time: runs of
+//! blocks' names joined and searched in one pass.
 
 use std::ops::ControlFlow;
 
 use super::{NameKey, Names};
 
+/// Joined name bytes gathered before each search pass: large enough that a
+/// pass's setup is small against its scan, small enough to stay in cache.
+/// Tests use a small one, so that their tables take several passes.
+const CHUNK: usize = if cfg!(test) { 1 << 10 } else { 64 << 10 };
+
 impl Names<'_> {
     /// Appends the keys of names in which `find(haystack, from)` finds a
-    /// match, ascending. Each block's names are joined with a NUL after
-    /// each, as the name heap held them before D149, so one `find` pass
-    /// covers a block and no match spans two names for a NUL-free needle.
+    /// match, ascending. Names are joined a run of blocks at a time with a
+    /// NUL after each, as the name heap held them before D149, so one
+    /// `find` pass covers many blocks and no match spans two names for a
+    /// NUL-free needle. A name is joined whole, its shared prefix copied
+    /// from its block's head, so a match that starts in the prefix is
+    /// found too.
     pub fn containing(
         &self,
         mut find: impl FnMut(&[u8], usize) -> Option<usize>,
         out: &mut Vec<NameKey>,
     ) {
-        let (mut joined, mut starts) = (Vec::with_capacity(4 * super::UNIT), Vec::new());
-        for block in 0..self.blocks() {
-            joined.clear();
-            starts.clear();
-            let at = self.span(block).0;
-            self.records(block, |_, p, _| {
-                starts.push(joined.len());
-                self.name_at(at, p).push_to(&mut joined);
-                joined.push(0);
-                ControlFlow::Continue(())
-            });
+        let mut joined = Vec::with_capacity(CHUNK + 4 * super::UNIT);
+        let (mut starts, mut keys) = (Vec::new(), Vec::new());
+        let mut search = |joined: &mut Vec<u8>, starts: &mut Vec<usize>, keys: &mut Vec<NameKey>| {
             let mut from = 0;
-            while let Some(hit) = find(&joined, from) {
+            while let Some(hit) = find(joined, from) {
                 let slot = starts.partition_point(|&start| start <= hit) - 1;
-                out.push(NameKey::new(block, slot));
+                out.push(keys[slot]);
                 match starts.get(slot + 1) {
                     Some(&next) => from = next,
                     None => break,
                 }
             }
+            joined.clear();
+            starts.clear();
+            keys.clear();
+        };
+        for block in 0..self.blocks() {
+            let head = self.record(self.span(block).0).suffix;
+            self.records(block, |slot, _, record| {
+                starts.push(joined.len());
+                keys.push(NameKey::new(block, slot));
+                joined.extend_from_slice(self.slice(head, head + record.shared));
+                joined.extend_from_slice(self.slice(record.suffix, record.end));
+                joined.push(0);
+                ControlFlow::Continue(())
+            });
+            if joined.len() >= CHUNK {
+                search(&mut joined, &mut starts, &mut keys);
+            }
         }
+        search(&mut joined, &mut starts, &mut keys);
     }
 }
