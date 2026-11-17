@@ -41,7 +41,7 @@ that guide, created by the first item that needs it rather than empty now.
   whose `(dev, ino, size, mtime, ctime)` is unchanged keeps its hash and doc id
   without being re-read. Hashing and doc ids are assigned here (D4) so S2 starts
   from a populated catalog.
-- `ferret search`: name substring, glob and regex by scanning the name heap (D14);
+- `ferret search`: name substring, glob and regex by scanning the name heap (D14; the name table since D149);
   metadata predicates (`ext:`, `size:`, `mtime:`, `type:`, `path:`). Output per
   path; JSON lines behind a flag.
 - `ferret stats`: file and byte census by extension, size histogram, directory

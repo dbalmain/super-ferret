@@ -453,7 +453,7 @@ Read: `lib`, `format`, `read` and its submodules, `build`, `compact`,
 their headers. The overall shape (checkpoint, change log, overlay, two
 writers) is deliberate and I found nothing to cut wholesale.
 
-### 13. One representation of names
+### 13. One representation of names (done, D149)
 
 **What is there.** Names exist in two forms. On disk the checkpoint holds
 the raw heap and an offset column (D28 A). A resident engine
@@ -489,6 +489,33 @@ This exceeds the query's own spread and the large-scale memory bar. No
 product change or format bump was made. Options and the next measurement
 are [D149](DECISIONS.md); commands, samples and size accounting are in
 [the report](research/i13/report.md) and [kit](research/i13/README.md).
+
+**Done (2026-11-18, D149's `fc4-512`, format v7).** Commits `7fff4105` to
+`fd9ba6fa` on branch `d149` (a streaming-writer attempt and its revert
+included), then the doc commit. One name table replaces the raw heap, the
+offset column and the resident build; every name accessor has one branch.
+Lines, `a9f53cfb..fd9ba6fa` by file: product +2,410 / -1,399 (net
++1,011), test files +624 / -407 (net +217). The 1,399 removed include
+`resident_names.rs` (741), about 200 of which moved to `packed_lists.rs`.
+The estimate of 500-900 lines removed did not hold: the codec, writer,
+checks and search are 1,737 product lines in `names*`. Measured with
+release builds, serial runs and isolated XDG homes:
+
+| Synthetic 10.166M distinct names | main | d149 |
+| --- | --- | --- |
+| one-shot literal, median (range) | 202.6 ms (198.1-207.8) | 153.8 ms (148.9-161.4) |
+| one-shot `-size +1M` | 308.1 ms | 267.7 ms |
+| one-shot `*con*` | 252.9 ms | 202.4 ms |
+| one-shot `*.rs` | 216.9 ms | 168.0 ms |
+| one-shot peak RSS | 200-205 MiB | 139-144 MiB |
+| daemon ready | 2,088 ms, 1,126-1,168 MiB | 683 ms, 467 MiB |
+| checkpoint commit | 4.02-4.10 s | 4.35-4.47 s (+8%) |
+| checkpoint writer peak | 1,522 MiB | 1,700-1,720 MiB |
+| checkpoint file | 225.2 MB | 160.7 MB |
+
+On a sparse 195k-file tree the daemon's queries stay within a few
+percent or ms: literal 2.01 against 2.00 ms, `-size` 31.9 against 28.1,
+`*con*` 4.08 against 4.45, `*.rs` 11.35 against 12.73.
 
 ### 14. One checkpoint serializer
 

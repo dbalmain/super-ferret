@@ -8809,8 +8809,17 @@ literals tens of µs slower. One-shot literal falls from 17 ms to 0.2 ms.
 The orchestrator re-ran `home` and reproduced the walk and `name(row)`
 figures within 15%.
 
-**Acted on (2026-11-18): passes Dave's rule; building `fc4-512`** as
-IMPROVEMENTS item 13's larger change, on branch `d149`.
+**Acted on (2026-11-18): passes Dave's rule; built `fc4-512`** as
+IMPROVEMENTS item 13's larger change, on branch `d149` (format v7). At
+10.166M distinct names the one-shot literal falls from 202.6 to 153.8 ms
+and its peak from about 203 to 141 MiB, the daemon is ready in 683 ms
+instead of 2,088, and the file shrinks from 225.2 to 160.7 MB. The cost
+is in the checkpoint writer: peak 1,522 to about 1,703 MiB (+181 MiB,
++12%), once per checkpoint, and commit 4.06 to 4.41 s (+8%). The peak is
+the name sort, not the image, so streaming the records to the file was
+tried, measured at the same peak (1,703-1,716 MiB), and reverted. The
+orchestrator judged +181 MiB per checkpoint not a major downside against
+the reader gains. Item 13 in IMPROVEMENTS.md has the full table.
 
 ## D150 — Whether the phrase pair file is on by default
 

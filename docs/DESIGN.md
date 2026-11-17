@@ -242,7 +242,7 @@ forgotten ids stay holes. `roots`, `links` and `worktrees` hang off an existing
 
 | Table       | Id       | Row                                                                                                                                                                     |
 | ----------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `names`     | `NameId` | parent directory `InoId`, name bytes (in the name heap), child `InoId` or an ignored-type tag (no inode row)                                                            |
+| `names`     | `NameId` | parent directory `InoId`, name bytes (in the name table, D149), child `InoId` or an ignored-type tag (no inode row)                                                     |
 | `inodes`    | `InoId`  | `(dev, ino)`, size, mtime, ctime, mode, uid, gid, nlink, `DocId` or none; a 2-bit content state beside it (D37); a directory's raw entry count (D47)                    |
 | `docs`      | `DocId`  | content hash (BLAKE3, 128 bits kept); rows sorted by id, with holes where content died, the ids a sequence column (implicit when there are no holes)                    |
 | `dormant`   | `DocId`  | hash of covered dead content; one row per hash, capped at 1,000,000, lowest ids evicted |
@@ -302,7 +302,7 @@ Every merge durably revokes dormant ids in its selected ranges before taking
 its current liveness pin. Reset and unusable-index startup clear permissions
 durably before follow or revival.
 
-**Storage.** S1+ now publishes a checked v6 snapshot plus a bounded transaction
+**Storage.** S1+ now publishes a checked v7 snapshot plus a bounded transaction
 log under a manifest, with epoch-scoped inode/name ids and stable DocIds.
 [S1PLUS.md](S1PLUS.md) defines the implemented publication, recovery and
 effective-reader contract. The column-layout description below records the
@@ -312,7 +312,8 @@ repository ignore file's `!` line reveals to `grep --rg`, and the matching
 NamePut flag. Version 6 (D60 A′) adds dormant identities and checked log
 transitions, migrating v5 without changing incarnation, live ids or the
 allocation counter. Its distinct manifest magic makes old writers refuse
-mutation. [S1PLUS.md](S1PLUS.md) has the current section count.
+mutation. Version 7 (D149) replaces the name heap, the offset column and the
+resident name build with the name table below; older versions re-index. [S1PLUS.md](S1PLUS.md) has the current section count.
 The snapshot contains a versioned header (magic, format version, sniffer version, next
 `DocId`, the directory, inode, name and document counts), a table of 23 sections by
 offset and length, a descriptor per packed column, and the sections themselves.
@@ -325,7 +326,7 @@ base, width and dictionary length. Every coding is a frame of reference
 (value minus the minimum; times order-mapped from `i64` first). A directory's
 name is one frame for the column that reserves all ones for none; `dev`,
 `mode` and the `(uid, gid)` pair are indexes into a sorted dictionary at the
-head of their section. The three name columns and every other inode field
+head of their section. The two name columns and every other inode field
 (ino, size, the four time columns, `nlink`) are blocked: a frame of reference
 per 128 rows, through a table of 16 B entries (base, offset and width) ahead
 of the values, so a read stays O(1) and one outlier widens only its block. An
@@ -336,7 +337,7 @@ width 0. Neighbouring rows are close: offsets only grow, parents only rise, a
 directory's children are numbered together, files numbered by name sit beside
 siblings that share sizes, times and nearby inode numbers, and directories and
 unhashed files leave document ids out in runs. At 10M names blocking took
-offsets from 35.9 to 16.3 MB, parents from 26.9 to 6.1 MB (smaller than a
+heap offsets (a column until D149) from 35.9 to 16.3 MB, parents from 26.9 to 6.1 MB (smaller than a
 per-directory child-range table, 7.2 MB, and still O(1) from a name to its
 parent), children from 30.7 to 19.6 MB, size, mtime and ctime from 115.2 to
 47.3 MB together, `nlink` from 12.8 to 1.8 MB, ino from 36.6 to 17.9 MiB, the
@@ -345,20 +346,27 @@ counts from 2.6 to 1.0 MiB; 64 and 256 rows measured within 1 MB either way on
 offsets. Directory names stay one frame: blocked, they were 3 MiB smaller and a
 scan of every name, which reads one per directory it enters, took 1.5-2%
 longer. A scan reads
-the name columns a block at a time, each name's end carried from the next
-one's start, so a pass costs no table read per row.
+the name columns a block at a time, so a pass costs no table read per row.
 Document ids are a sequence column, row `i` holding `id - i`: with no holes it
 is width 0 and a row is found from its id by subtraction, and holes widen it
 only to the bits of their total. Each inode field is its own section,
-so a find walk loads only the fields it tests; the three name columns share one
-section, since every name read needs all three. The name heap holds
-NUL-terminated names in `(parent, name)` order (D28 A) and is contiguous on
-purpose: it is what filename search scans (D14). The strings heap holds root
+so a find walk loads only the fields it tests; the two name columns share one
+section, since every name read needs both. The name table (D149,
+`ferret-catalog/src/names.rs`) holds each distinct name once, front-coded
+against its block's first name in blocks aligned to 512-byte units, then
+each `NameId`'s key (its record's byte position, so a name is one key read
+and two independent reads) and each distinct name's `NameId`s as `pfor128`
+postings. One-shot and resident engines read it as it lies; nothing is
+built at open. The open checks the table's frame only and every read is
+bounds-checked; `Names::verify`, which the writer runs in debug builds and
+`ferret healthcheck --full` runs on the catalog, reads every record and
+posting. Filename search joins a run of names, 64 KiB at a time, and scans
+that (D14). The strings heap holds root
 paths, link targets and work-tree paths; roots, links, work trees and document
 hashes stay fixed-width rows. A reader opens the file by reading its head alone (680
 B), which fixes every section's and column's exact length, and then reads each
 section positionally when a projection first needs it (D38 B), together with the
-sections it is checked against (names need the heap; directory names need names;
+sections it is checked against (names need the name table; directory names need names;
 roots need directory names and strings; links and work trees need strings).
 Each section is validated as it loads: every offset, index, dictionary index
 and ordering a reader will follow is checked, so a corrupt or truncated file is
@@ -379,7 +387,12 @@ The memory budget is a config value, defaulted from measurement (D5).
 The writer is built for 10M entries (D40). Workers fill columnar batches, about
 120 B per entry. The build first decides every id with a few `u32` index arrays
 per entry, deduplicating inodes and documents by sorting rather than through
-maps, so every build error comes before a byte is written. Once the document
+maps, so every build error comes before a byte is written. The name table is
+built in memory: the names sorted in four parts per thread, postings, then the
+records laid out in order but read and written on every thread, identical
+bytes at any thread count. Its sort is the checkpoint's peak, 1,703 MiB at
+10.166M distinct names against the heap's 1,522 MiB (D149); streaming the
+records to the file was tried and saved nothing, since the peak is the sort. Once the document
 ids are decided it keeps each file inode's content state and frees the batches'
 hashes. It then streams the columns to their places in `catalog.tmp`, each
 through a bounded 64 KiB buffer that a larger write bypasses, freeing batch
@@ -760,10 +773,11 @@ A metadata-only or name-only query never touches the index.
 
 **S1's name and metadata queries** (`ferret-query`; grammar in its crate doc).
 The longest literal any name atom guarantees (a word, `ext:`'s `.EXT`, a glob's
-or a regex's longest literal run) drives a scan of the name heap with
-`ferret-verify`'s case-folding two-byte filter (D41); each hit is mapped to its
-name by galloping over name starts, tested once, and the scan resumes at the
-next name. A query with metadata atoms and no literal tests every inode row
+or a regex's longest literal run) drives a scan of the name table's distinct
+names, joined a run at a time, with `ferret-verify`'s case-folding two-byte
+filter (D41); each hit is mapped to its name by a search over the run's name
+starts, and the scan resumes at the next name. The matched names' postings
+give their `NameId`s, each tested once. A query with metadata atoms and no literal tests every inode row
 first and then walks the name rows for the inodes that pass, decoding the name
 rows only if one does; the inode test is a pass over each column it reads,
 decoding only the runs of 64 inodes
