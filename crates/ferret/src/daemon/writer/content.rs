@@ -107,7 +107,7 @@ fn follow(host: &Arc<Host>, engine: &Arc<Engine>) -> io::Result<Option<Duration>
 }
 
 /// Charges `bytes` of index-file transfer to the shared background pacer in
-/// 64 KiB steps. A step `interrupted` stops fails with `Cancelled`.
+/// 64 KiB steps. A step that `interrupted` stops fails with `Cancelled`.
 fn paced(limiter: &Limiter, bytes: usize, interrupted: &dyn Fn() -> bool) -> io::Result<()> {
     for chunk in (0..bytes).step_by(64 << 10) {
         if interrupted() {
