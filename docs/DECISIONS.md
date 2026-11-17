@@ -8952,6 +8952,9 @@ of scope; they follow as a separate patch.
 
 ## D151 — Where shared thread code lives
 
+**Status: answered A (Dave, 2026-11-17); acted on 2026-11-18** (crate
+`ferret-threads`, merged at `ee18914b`; see IMPROVEMENTS item 8).
+
 From [WORKERS.md](WORKERS.md), IMPROVEMENTS item 8's comparison (2026-11-16).
 The schedulers stay; only the thin layer under them (thread start with
 refusal handling, poison-tolerant locks, drop/panic guards, `fan_out`) is
@@ -8978,6 +8981,9 @@ cost in itself, against the goal of a smaller codebase; then B.
 > a std-only `ferret-threads` crate.**
 
 ## D152 — What a refused thread does in the crawl and the index
+
+**Status: answered B (Dave, 2026-11-17); acted on 2026-11-18** (merged at
+`ee18914b`; a pool stops at its first refused start and the pass warns once).
 
 From [WORKERS.md](WORKERS.md) (2026-11-16).
 

@@ -337,7 +337,18 @@ runs: total 1.70-1.76 s before, 0.85 s after (-50%). Every gitignore row is
 name: `*.[ch]` (+11-17%) and `-iname '*.RS'` (+5-10%); a 256-byte class
 table, main's find representation, made every row slower.
 
-### 8. One worker-pool primitive instead of six
+### 8. One worker-pool primitive instead of six (done, D151 A, D152 B)
+
+**Done (2026-11-18, D151 A, D152 B).** Commits `c34d3ea3` to `2b05a430`,
+merged at `ee18914b`. The crate `ferret-threads` (std plus `rustix`, for the
+D130 descriptor reservation) holds thread start with refusal handling,
+poison-tolerant `lock`/`wait`, `on_drop`/`on_panic` guards, `spawn_up_to`,
+`fork`, `fan_out`, `Shortfall`, the per-pass `noting` collector and the
+`Hooks` test seam. `ferret-catalog/src/fan_out.rs` and
+`ferret-query/src/threads.rs` are deleted; the six schedulers are unchanged.
+A refused thread in the crawl walk, every index fork and the extract readers
+now degrades and warns once per pass. Product +137 lines, tests +300: sharing
+saved about 120, and D152's degrade paths and collector added about 250.
 
 **Why.** Six modules each build their own workers, queue and wake-up protocol on
 `Mutex` and `Condvar`:
