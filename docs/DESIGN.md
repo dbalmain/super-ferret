@@ -827,6 +827,11 @@ refresh, each with `"v":1`. A `search` line records:
 - the query atoms, the plan (`explain()`) and the strategy;
 - `Stats`, the rows, the time to the first row and the total time;
 - the bytes the reader read, and the catalog's name and inode counts.
+- for a content query, `content.pairs` (D150): `phrases`, its text atoms
+  with several units; `files` and `segments`, the view's segments with a
+  pair file and all of them; `probed` and `ruled_out`, the documents a pair
+  file answered for and those it ruled out. Added under `"v":1`, so a
+  content line without it predates D150.
 
 An index line records:
 

@@ -2626,9 +2626,25 @@ fn pair_files(env: &Env) -> usize {
         .count()
 }
 
+/// The last log line's `content.pairs` counts, in the order written:
+/// phrases, files, segments, probed, ruled out.
+fn logged_pairs(env: &Env) -> [u64; 5] {
+    let line = env.log_lines().pop().unwrap();
+    let start = line.find("\"pairs\":{").unwrap_or_else(|| panic!("{line}"));
+    let pairs = &line[start..];
+    let pairs = &pairs[..pairs.find('}').unwrap()];
+    ["phrases", "files", "segments", "probed", "ruled_out"].map(|key| {
+        let at = pairs.find(&format!("\"{key}\":")).unwrap() + key.len() + 3;
+        let digits = pairs[at..].split(|c: char| !c.is_ascii_digit()).next();
+        digits.unwrap().parse().unwrap()
+    })
+}
+
 /// D150 C: an index writes no phrase pair file until its settings say
 /// `phrase_filter = on`; then the next `ferret index` writes them for what
 /// it indexes, with no reindex, and phrase queries answer the same rows.
+/// Each content query's log line counts its phrases and the pair files it
+/// found and consulted.
 #[test]
 fn the_phrase_filter_setting_turns_pair_files_on_without_a_reindex() {
     let env = Env::new("phrase-filter");
@@ -2644,12 +2660,20 @@ fn the_phrase_filter_setting_turns_pair_files_on_without_a_reindex() {
         "{}",
         stderr(&found)
     );
+    let [phrases, files, segments, probed, _] = logged_pairs(&env);
+    assert_eq!((phrases, files, probed), (1, 0, 0));
+    assert!(segments > 0);
+    let line = env.log_lines().pop().unwrap();
+    let start = line.find(",\"pairs\":{").unwrap();
+    let end = start + line[start..].find('}').unwrap() + 1;
+    let older = format!("{}{}\n", &line[..start], &line[end..]);
 
     let settings = env.index().join("settings");
     let text = fs::read_to_string(&settings).unwrap();
     assert!(text.contains("# phrase_filter = on\n"), "{text}");
     fs::write(&settings, format!("{text}phrase_filter = on\n")).unwrap();
     let later = env.write("c.txt", b"so alpha beta again\n");
+    env.write("d.txt", b"beta then alpha\n");
     assert_eq!(code(&env.run(&[os("index"), env.tree().as_os_str()])), 0);
     assert!(pair_files(&env) > 0, "the new segment has one");
     let mut expected = vec![near, later];
@@ -2657,6 +2681,29 @@ fn the_phrase_filter_setting_turns_pair_files_on_without_a_reindex() {
     let mut got = paths(&env.run(&phrase));
     got.sort();
     assert_eq!(got, expected);
+    let [phrases, files, segments, probed, ruled_out] = logged_pairs(&env);
+    assert_eq!(phrases, 1);
+    assert!(0 < files && files < segments, "{files} of {segments}");
+    // c.txt and d.txt are the candidates in the segment with a file, each
+    // counted once although the probe table asks about c.txt again: d.txt's
+    // filter rules the phrase out, c.txt's admits it.
+    assert_eq!((probed, ruled_out), (2, 1));
+    env.run(&[os("search"), os("--scan"), os("text:gamma")]);
+    assert_eq!(logged_pairs(&env), [0; 5], "a single term has no phrase");
+
+    // The fields are additive under `"v":1`: the log check parses these
+    // lines and a content line from before them alike.
+    use std::io::Write as _;
+    let mut log = fs::OpenOptions::new().append(true).open(env.log()).unwrap();
+    log.write_all(older.as_bytes()).unwrap();
+    let health = env.run(&[os("healthcheck"), os("--full"), os("--json")]);
+    let health = String::from_utf8_lossy(&health.stdout);
+    let lines = env.log_lines().len();
+    assert!(
+        health.contains(&format!("{lines} complete lines in ")),
+        "{health}"
+    );
+    assert!(health.contains(": 0 malformed or missing"), "{health}");
 }
 
 /// An unusable `phrase_filter` value warns on `ferret index`, which then

@@ -126,7 +126,7 @@ pub use grep::{GrepAtom, GrepReport};
 pub use name_index::{NameEstimate, NameIndex, NamePlan};
 pub use plan::{
     AtomReport, Bounds, Consumer, Content, ContentPlan, ContentReport, DocNames, NodeReport,
-    ReadRequest, ReadVersion, Reader, Side, UNCOVERED_BOUND,
+    PairReport, ReadRequest, ReadVersion, Reader, Side, UNCOVERED_BOUND,
 };
 pub use query::{GREP_PREFIX, ParseError, Query, Strategy};
 pub use read::{CheckedReader, ReadFault, ReadOperation, ReadOutcome, retry_read};

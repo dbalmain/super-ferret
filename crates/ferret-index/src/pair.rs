@@ -5,6 +5,7 @@
 pub(crate) mod storage;
 use std::fs::File;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) use storage::PairFile;
 
@@ -12,12 +13,22 @@ use crate::segment::ReadError;
 use crate::store::View;
 
 /// A phrase's pair keys over one view's pair files: answers whether a
-/// document's filter rules the phrase out. Never enumerable.
+/// document's filter rules the phrase out. Never enumerable. It counts the
+/// documents its filters answered for, which the query log records to
+/// measure the filter's use (D150).
 #[derive(Debug)]
 pub struct PairKeys {
     /// Each segment's last DocId and its pair file, `None` when absent.
     files: Vec<(u32, Option<Arc<PairFile<File>>>)>,
     keys: Vec<u64>,
+    /// Documents a filter answered for, and those it ruled out.
+    probed: AtomicU64,
+    ruled_out: AtomicU64,
+    /// One past the highest document counted. A query asks in ascending
+    /// DocId order, first through the driver's cursor and then again, for
+    /// the documents it kept, through the probe table; an ask at or below
+    /// this mark is a repeat and is not counted again.
+    counted: AtomicU64,
 }
 
 impl PairKeys {
@@ -26,6 +37,9 @@ impl PairKeys {
         Self {
             files: lasts.zip(view.pairs.iter().cloned()).collect(),
             keys: keys.to_vec(),
+            probed: AtomicU64::new(0),
+            ruled_out: AtomicU64::new(0),
+            counted: AtomicU64::new(0),
         }
     }
 
@@ -33,10 +47,38 @@ impl PairKeys {
     /// has no filter (outside every segment, or absent: Rule 3).
     pub fn admits(&self, doc: u32) -> Result<Option<bool>, ReadError> {
         let at = self.files.partition_point(|&(last, _)| last < doc);
-        match self.files.get(at).and_then(|(_, file)| file.as_ref()) {
-            Some(file) => file.admits(doc, &self.keys),
-            None => Ok(None),
+        let admits = match self.files.get(at).and_then(|(_, file)| file.as_ref()) {
+            Some(file) => file.admits(doc, &self.keys)?,
+            None => None,
+        };
+        let first = || {
+            self.counted
+                .fetch_max(u64::from(doc) + 1, Ordering::Relaxed)
+                <= u64::from(doc)
+        };
+        if let Some(admits) = admits
+            && first()
+        {
+            self.probed.fetch_add(1, Ordering::Relaxed);
+            self.ruled_out
+                .fetch_add(u64::from(!admits), Ordering::Relaxed);
         }
+        Ok(admits)
+    }
+
+    /// The view's segments with a usable pair file, and all its segments.
+    pub fn files(&self) -> (usize, usize) {
+        let present = self.files.iter().filter(|(_, f)| f.is_some()).count();
+        (present, self.files.len())
+    }
+
+    /// Documents a filter has answered for so far, each counted once, and
+    /// how many it ruled out.
+    pub fn probes(&self) -> (u64, u64) {
+        (
+            self.probed.load(Ordering::Relaxed),
+            self.ruled_out.load(Ordering::Relaxed),
+        )
     }
 }
 

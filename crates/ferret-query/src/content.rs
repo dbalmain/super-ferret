@@ -38,6 +38,7 @@
 //! [`TextAtom::read`] does the I/O, [`TextAtom::cursor`] none.
 
 use crate::GrepAtom;
+use ferret_index::pair::PairKeys;
 use ferret_index::{Atom, Candidates, Certainty, Cursor, Pinned, Probe, ReadError};
 use ferret_text::{cap, exact_under_cap, has_base64_run, phrase_keys};
 
@@ -335,6 +336,18 @@ impl ReadAtom {
         match self {
             Self::Text(atom) => atom.cursor(pinned, stopped),
             Self::Grep(atom) => atom.cursor(pinned, stopped),
+        }
+    }
+
+    /// The phrase's pair probe, for a text atom with several units over a
+    /// view with pair files' source.
+    pub(crate) fn pair_keys(&self) -> Option<&PairKeys> {
+        match self {
+            Self::Text(atom) => match &atom.pairs {
+                Some(Candidates::Pairs(keys)) => Some(keys),
+                _ => None,
+            },
+            Self::Grep(_) => None,
         }
     }
 }

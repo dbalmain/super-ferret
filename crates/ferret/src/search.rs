@@ -228,7 +228,15 @@ pub(crate) fn log_content(object: &mut Object<'_>, content: &ContentReport) {
             content.verification_time.as_micros() as i128,
         )
         .int("regex_us", content.regex_time.as_micros() as i128)
-        .int("verify_threads", content.threads as u64);
+        .int("verify_threads", content.threads as u64)
+        .object("pairs", |o| {
+            let pairs = &content.pairs;
+            o.int("phrases", pairs.phrases)
+                .int("files", pairs.files)
+                .int("segments", pairs.segments)
+                .int("probed", pairs.probed)
+                .int("ruled_out", pairs.ruled_out);
+        });
     });
 }
 
@@ -513,6 +521,7 @@ mod tests {
             changed: 0,
             matching: Default::default(),
             threads: 2,
+            pairs: Default::default(),
         }
     }
 

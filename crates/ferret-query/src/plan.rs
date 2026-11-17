@@ -142,6 +142,41 @@ pub struct ContentReport {
     pub matching: MatchStats,
     /// Threads that read and matched Maybe documents.
     pub threads: usize,
+    /// What the phrase pair files did (D150).
+    pub pairs: PairReport,
+}
+
+/// The phrase pair filter's part in a content run, which the query log
+/// records so that its use can be counted (D150).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PairReport {
+    /// Text atoms with several units, which probe the pair files.
+    pub phrases: u32,
+    /// The view's segments with a pair file; zero without a phrase.
+    pub files: u32,
+    /// The view's segments; zero without a phrase.
+    pub segments: u32,
+    /// Documents a pair file answered for, and those it ruled out; each
+    /// is counted once, though the driver and the probe table both ask.
+    pub probed: u64,
+    pub ruled_out: u64,
+}
+
+impl PairReport {
+    /// Counts the pair probes of `atoms`, read once verification is done.
+    fn of(atoms: &[ReadAtom]) -> Self {
+        let mut report = Self::default();
+        for keys in atoms.iter().filter_map(ReadAtom::pair_keys) {
+            let (files, segments) = keys.files();
+            let (probed, ruled_out) = keys.probes();
+            report.phrases += 1;
+            report.files = files as u32;
+            report.segments = segments as u32;
+            report.probed += probed;
+            report.ruled_out += ruled_out;
+        }
+        report
+    }
 }
 
 impl ContentReport {
@@ -287,6 +322,7 @@ impl Query {
             changed: 0,
             matching: MatchStats::default(),
             threads: 1,
+            pairs: PairReport::default(),
         };
         let probed = Probed {
             ids: &ids,
@@ -297,6 +333,7 @@ impl Query {
         };
         let (mut stats, tally) = self.verify_rows(catalog, &probed, readers, options, emit)?;
         report.count(tally);
+        report.pairs = PairReport::of(&read_atoms);
         stats.content = Some(report);
         Ok(stats)
     }
