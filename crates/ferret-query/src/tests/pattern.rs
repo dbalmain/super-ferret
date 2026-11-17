@@ -1,9 +1,26 @@
-//! Glob lowering and literal extraction. Each case names the input where a
-//! plausible wrong extractor gives a different answer.
+//! Search path globs and literal extraction. Each case names the input
+//! where a plausible wrong extractor gives a different answer.
 
-use ferret_verify::{Matcher, Regex};
+use ferret_glob::{Dialect, Glob};
 
-use crate::pattern::{glob_literal, glob_regex, regex_literal};
+use crate::pattern::{PathGlob, regex_literal};
+
+/// The literal the planner takes from a search glob: a name glob's own, or
+/// a path glob's last component's.
+fn search_glob_literal(glob: &[u8]) -> Option<Vec<u8>> {
+    if glob.contains(&b'/') {
+        PathGlob::new(glob, false)
+            .unwrap()
+            .name()
+            .and_then(Glob::required_literal)
+            .map(<[u8]>::to_vec)
+    } else {
+        Glob::new(glob, Dialect::Search { fold: false })
+            .unwrap()
+            .required_literal()
+            .map(<[u8]>::to_vec)
+    }
+}
 
 fn literal(pattern: &str, fold: bool) -> Option<String> {
     regex_literal(pattern, fold).map(|l| String::from_utf8(l).unwrap())
@@ -63,7 +80,7 @@ fn a_glob_literal_comes_from_its_last_component() {
     ];
     for &(glob, expect) in cases {
         assert_eq!(
-            glob_literal(glob).as_deref(),
+            search_glob_literal(glob).as_deref(),
             expect,
             "{}",
             glob.escape_ascii()
@@ -72,11 +89,15 @@ fn a_glob_literal_comes_from_its_last_component() {
 }
 
 #[test]
-fn globs_lower_to_regexes_with_path_rules() {
+fn search_globs_follow_path_rules() {
     let matches = |glob: &[u8], subject: &[u8]| {
-        Regex::new(&glob_regex(glob), false)
-            .unwrap()
-            .is_match(subject)
+        if glob.contains(&b'/') {
+            PathGlob::new(glob, false).unwrap().matches(subject)
+        } else {
+            Glob::new(glob, Dialect::Search { fold: false })
+                .unwrap()
+                .matches(subject)
+        }
     };
     let cases: &[(&[u8], &[u8], bool)] = &[
         (b"*.rs", b"main.rs", true),
@@ -106,6 +127,17 @@ fn globs_lower_to_regexes_with_path_rules() {
         (b"/w/*.rs", b"/w/a.rs", true),
         (b"/w/*.rs", b"/x/w/a.rs", false),
         (b"src/**", b"/w/src/a/b", true),
+        // A trailing `**` needs a component; a star never spans one.
+        (b"src/**", b"/w/src", false),
+        (b"src/**", b"/w/src/", true),
+        (b"/**", b"/", true),
+        (b"d/a*b", b"/w/d/a/b", false),
+        (b"d/a*b", b"/w/d/a.b", true),
+        (b"a/**/**/b", b"/a/b", true),
+        (b"a/**/b", b"/a/x/y/b", true),
+        (b"**/b", b"/b", true),
+        // No escapes: a backslash is a literal byte.
+        (b"d/a\\*", b"/w/d/a\\x", true),
         // Bytes that are not UTF-8 are matched as bytes.
         (b"\xff*", b"\xffx", true),
     ];

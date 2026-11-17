@@ -45,12 +45,13 @@ crate's `Cargo.toml` disagrees with it.
 
 ```text
 ferret         → ferret-query, ferret-crawl, ferret-catalog, ferret-index, ferret-verify, ferret-policy, ferret-threads
-ferret-query   → ferret-index (the candidate seam only), ferret-catalog, ferret-verify, ferret-text, ferret-threads, rustix, memchr (line ends when streaming a document)
+ferret-query   → ferret-index (the candidate seam only), ferret-catalog, ferret-verify, ferret-text, ferret-glob, ferret-threads, rustix, memchr (line ends when streaming a document)
 ferret-crawl   → ferret-policy, ferret-catalog, ferret-threads, rustix, blake3
 ferret-index   → ferret-text, ferret-threads, intpack (git dependency pinned by rev — D59), blake3 (segment checksums)
 ferret-catalog → ferret-threads, blake3 (checkpoint integrity), intpack (git dependency pinned by rev — D59)
 ferret-verify  → ferret-text (the phrase matcher tokenizes documents — S2), regex, regex-syntax (the regex-to-trigram derivation — S3), memchr (line ends around a required run's hits)
-ferret-policy  → (std only)
+ferret-policy  → ferret-glob
+ferret-glob    → (std only)
 ferret-text    → (std only)
 ferret-threads → rustix (the descriptor-table reservation)
 ferret-bench   → anything; nothing depends on it
@@ -61,6 +62,7 @@ ferret-bench   → anything; nothing depends on it
 | `ferret-policy`  | `DirRules::decide(path, entry) -> Decision`, `sniff`; `.ferretignore` / `.rgignore` / `.ignore` / `.gitignore` / global (D13, D126); the defaults setup writes | the catalog, the index               |
 | `ferret-crawl`   | walking roots, `statx`, change detection against the catalog, hashing; the stat/read bracket around reading a document                 | query, index formats                 |
 | `ferret-catalog` | names, inodes, documents, storage, name dictionary and catalog row postings (D54, S1b)                                                 | content tokens and document postings |
+| `ferret-glob`    | compiling and matching one glob in a named dialect (gitignore, rg override, find, search); the bracket grammar each reads (D147 C) | paths, components, `**`, ignore files |
 | `ferret-text`    | the tokenizer and identifier splitting (D9); versioned                                                                                 | files, ids                           |
 | `ferret-threads` | starting threads that may be refused, poison-tolerant locks, drop/panic guards, `fan_out`; the per-pass refusal collector (D151, D152) | what a task is; every queue and scheduler |
 | `ferret-index`   | segments over doc ids; each structure is a `Source` of the candidate seam                                                              | source/document files, paths, inodes |

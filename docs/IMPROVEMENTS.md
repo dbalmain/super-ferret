@@ -53,7 +53,7 @@ deletions that make every later item smaller.
 | 4   | Table-drive the tests                              | 10,000 to 20,000 (estimate)  | medium | no         |
 | 5   | Deferred: content index stays here (D143)          | 0                            |        | answered   |
 | 6   | Port `packed` improvements into intpack; no change here| 0                            | low    | answered   |
-| 7   | One glob engine instead of four                    | 400 to 700 (estimate)        | medium | no         |
+| 7   | One glob engine instead of four                    | 145 net product (measured)   | medium | done       |
 | 8   | One worker-pool primitive instead of six           | 600 to 1,000 (estimate)      | high   | no         |
 | 9   | Delete the batch host and example binaries         | 3,600 (measured)             | low    | done       |
 | 10  | Archive closed docs to a companion repository      | 30,000 non-Rust (estimate)   | low    | answered A |
@@ -284,7 +284,7 @@ toolchain ledger covers; move the ledger rows with it.
 within noise of the baseline (one run before, one after, same machine, nothing
 else running).
 
-### 7. One glob engine instead of four
+### 7. One glob engine instead of four (done, D147 C)
 
 **Why.** Four modules each compile and match glob patterns:
 
@@ -308,6 +308,34 @@ both can already reach through existing edges only if policy gains a
 contract and must pass unchanged. `pattern.rs` also extracts a guaranteed
 literal for the name scan; keep that. If a dialect cannot be expressed without
 special cases that outweigh the shared code, leave it out and say which.
+
+**Done (2026-11-18, D147 C).** Commits from `f39ebd34` on branch `glob`. The
+std-only crate `ferret-glob` holds one tokeniser, one bracket parser and one
+matcher; `Dialect` names the four (`Gitignore`, `Override`, `Find { fold }`,
+`Search { fold }`), and their differences sit in one table in `class.rs`.
+Public surface: `Glob::new`, `matches`, `shape` (exact, prefix, suffix or
+contains literal, read by the policy buckets; folding globs have none),
+`required_literal` (the search name scan), `can_match`, and the `Dialect`,
+`Error` and `Shape` types. A `Glob` never splits its subject; gitignore
+and rg keep their component layer (`**`, anchoring, cursor stepping) in
+`ferret-policy`, and search path globs keep a 70-line component layer
+(`PathGlob`) in `pattern.rs` in place of lowering to a regex string. rg's
+`{a,b}` expansion and its whole-pattern validation stay in `grep.rs`: they
+run over the whole argv glob before it is split into components, with rg's
+own error wording. The fixed-suffix gitignore bucket is gone; `Glob` checks
+a leading star's fixed-width tail itself. Lines, merge base to tip by file:
+product +783 / -928 (net -145, counting the 147 lines of test modules inside
+the two deleted files as tests), test files +331 / -177. The 400-700
+estimate did not hold: the old modules' glob code was about 800 product
+lines, and the new crate is 577 with its documentation.
+
+Speed, a micro loop over 3.9M names in i13's `unique` shape, main's two
+matchers copied verbatim against `ferret-glob`, best of 7 per row, three
+runs: total 1.70-1.76 s before, 0.85 s after (-50%). Every gitignore row is
+47-72% faster, star-heavy find rows 13-40% faster; find `*.rs` and
+`Cargo.toml` are level. Two cheap find rows stay slower by about 0.6 ns a
+name: `*.[ch]` (+11-17%) and `-iname '*.RS'` (+5-10%); a 256-byte class
+table, main's find representation, made every row slower.
 
 ### 8. One worker-pool primitive instead of six
 
@@ -809,6 +837,9 @@ warnings.
 
 ### Noted, not listed
 
+- Gitignore `q[a-[:alpha:]]`: git also matches `ql]` and `q:]`, reading
+  `:alpha:` as members after the range, where ferret keeps only `{a}`. The
+  gap predates `ferret-glob`; worth a D16 oracle row.
 - Consider reusing `ferret-verify`'s `scan::Finder` for content verification;
   the earlier source comment proposed this, but it is not a scheduled change.
 - Consider a lazy document-to-name inverse for content following and search;

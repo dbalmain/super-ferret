@@ -427,32 +427,15 @@ fn invalid_line_is_reported_with_its_number_and_text() {
     assert_eq!(matched(&matcher, b"also", false), Ignore);
 }
 
+// A component's own matching work is bounded in `ferret-glob`
+// (`pathological_stars_have_bounded_work`).
 #[test]
-fn pathological_stars_have_bounded_work() {
+fn anchored_cursors_have_bounded_work() {
     for n in [64, 256, 1024] {
-        let text = "a".repeat(n);
-        let stars = format!("{}b", "*a".repeat(n / 8));
-        let literals = format!("{}b", "a".repeat(n));
-        let classes = format!("{}b", "[a]".repeat(n / 8));
-        for (label, source, path) in [
-            ("star runs", stars, text.clone()),
-            ("long literal", literals, format!("{text}c")),
-            ("classes", classes, format!("{text}c")),
-        ] {
-            let pattern = Pattern::compile(0, &source).unwrap().unwrap();
-            let (matched, steps) = pattern.basename_match_steps(path.as_bytes());
-            assert!(!matched, "{label} unexpectedly matched at n={n}");
-            // Counts matcher loop/retry iterations. Literal byte comparisons,
-            // class-term scans, and fast-bucket probes are not included; each
-            // is bounded by the compiled pattern width per matcher iteration.
-            let bound = 8 * source.len() * path.len();
-            assert!(steps <= bound, "{label} n={n}: {steps} > {bound}");
-        }
-
         // An anchored pattern is stepped a directory at a time. Its cursors
         // are deduplicated by position, so however many components the path
         // has, each step does at most one component match per pattern
-        // component, each bounded as above.
+        // component.
         let source = "**/a*/b";
         let path = format!("{}{}/c", "x/".repeat(n / 2), "a".repeat(n));
         let pattern = Pattern::compile(0, source).unwrap().unwrap();

@@ -18,7 +18,7 @@
 //! (re-including beneath an excluded directory); `lists` interns those lists
 //! so each distinct one is compiled once. Pattern syntax and matching are
 //! implemented in this crate (D16), behind this API so callers do not depend
-//! on matcher details.
+//! on matcher details; each path component's glob compiles in `ferret-glob`.
 
 mod gitignore;
 mod grep;
