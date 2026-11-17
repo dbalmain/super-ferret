@@ -47,17 +47,17 @@ deletions that make every later item smaller.
 
 | #   | Item                                               | Lines removed from this repo | Risk   | Needs Dave |
 | --- | -------------------------------------------------- | ---------------------------- | ------ | ---------- |
-| 1   | Tag and delete concluded bench experiments         | 9,000 (measured)             | low    | no         |
-| 2   | Delete the unused fingerprint term codec           | 1,000 to 1,400 (estimate)    | low    | no         |
-| 3   | Delete legacy catalog formats                      | 450 plus tests (estimate)    | low    | no         |
-| 4   | Table-drive the tests                              | 10,000 to 20,000 (estimate)  | medium | no         |
+| 1   | Tag and delete concluded bench experiments         | 9,000 (measured)             | low    | done       |
+| 2   | Delete the unused fingerprint term codec           | 1,000 to 1,400 (estimate)    | low    | done       |
+| 3   | Delete legacy catalog formats                      | 450 plus tests (estimate)    | low    | done       |
+| 4   | Table-drive the tests                              | 10,000 to 20,000 (estimate)  | medium | in part    |
 | 5   | Deferred: content index stays here (D143)          | 0                            |        | answered   |
-| 6   | Port `packed` improvements into intpack; no change here| 0                            | low    | answered   |
+| 6   | Port `packed` improvements into intpack; no change here| 0                            | low    | done       |
 | 7   | One glob engine instead of four                    | 145 net product (measured)   | medium | done       |
-| 8   | One worker-pool primitive instead of six           | 600 to 1,000 (estimate)      | high   | no         |
+| 8   | One worker-pool primitive instead of six           | +137 net product (measured)  | high   | done       |
 | 9   | Delete the batch host and example binaries         | 3,600 (measured)             | low    | done       |
 | 10  | Archive closed docs to a companion repository      | 30,000 non-Rust (estimate)   | low    | answered A |
-| 11  | Build the D66 phrase pair filter (adds code)       | adds about 1,500             | high   | D150 C     |
+| 11  | Build the D66 phrase pair filter (adds code)       | adds about 1,500             | high   | done, D150 C |
 | 12  | Regex engine: measure before deciding              | 0 now                        |        | D146       |
 
 ### 1. Tag and delete concluded bench experiments

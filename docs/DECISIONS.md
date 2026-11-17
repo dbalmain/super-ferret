@@ -8743,7 +8743,10 @@ as EST after `now` and as EDT after `@1705320000`, and ferret matches both.
 
 ## D149 — Whether one name representation may regress at high cardinality
 
-**Status: open; item 13 stopped after measurement (2026-11-15).**
+**Status: answered B with Dave's format (Dave, 2026-11-17); acted on 2026-11-18**
+(merged at `1a0055e4`, simplified at `6b7e6f0b`, packed through
+`intpack::column` at `90c297ee`). Item 13 had stopped after measurement
+(2026-11-15).
 
 **Question:** Should checkpoint names unconditionally become the existing
 interned dictionary, row keys and postings when the one-shot cost depends
