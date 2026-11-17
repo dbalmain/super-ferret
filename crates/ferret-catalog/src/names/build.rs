@@ -61,8 +61,7 @@ pub(crate) fn write(names: RowNames) -> Option<Vec<u8>> {
         true => 1,
         false => crate::fan_out::cores().min(BUILD_THREADS),
     };
-    let sorted = sort(&names, threads);
-    encode(names, sorted, threads)
+    write_with(names, threads)
 }
 
 /// The rows' names sorted and interned: each distinct name in order with
@@ -170,6 +169,7 @@ impl Part {
                 i = j;
             }
         }
+        // Each entry's row is read, then its place takes the row's key.
         let (mut firsts, mut counts) = (Vec::new(), Vec::<u32>::new());
         for (i, entry) in entries.iter().enumerate() {
             let row = rows[entry.at as usize];
@@ -181,13 +181,7 @@ impl Part {
             *counts
                 .last_mut()
                 .unwrap_or_else(|| unreachable!("entry 0 is a first")) += 1;
-        }
-        let mut key = 0u32;
-        for (i, entry) in entries.iter().enumerate() {
-            if i > 0 && firsts_at[i / 64] >> (i % 64) & 1 == 1 {
-                key += 1;
-            }
-            rows[entry.at as usize] = key;
+            rows[entry.at as usize] = (firsts.len() - 1) as u32;
         }
         Self { firsts, counts }
     }
@@ -520,33 +514,23 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
         counts: counts_part,
         ..
     } = blocks;
-    let mut lens = [0u64; super::PARTS];
-    lens[0] = (records + PAD) as u64;
-    let mut part = |i: usize, image: &mut Vec<u8>, write: &mut dyn FnMut(&mut Vec<u8>)| {
-        let before = image.len();
-        write(image);
-        lens[i] = (image.len() - before) as u64;
-    };
-    part(1, &mut image, &mut |out| {
-        Packed::write(units.iter().copied(), out)
-    });
-    part(2, &mut image, &mut |out| {
-        Packed::write(starts.iter().copied(), out)
-    });
-    part(3, &mut image, &mut |out| {
-        Packed::write(counts_at.iter().copied(), out)
-    });
-    part(4, &mut image, &mut |out| {
-        out.extend_from_slice(&counts_part)
-    });
-    part(5, &mut image, &mut |out| {
-        Packed::write(key_of.iter().map(|&key| u64::from(key)), out)
-    });
+    // Each part's end in the image, the records' first.
+    let mut ends = vec![image.len()];
+    Packed::write(units.into_iter(), &mut image);
+    ends.push(image.len());
+    Packed::write(starts.into_iter(), &mut image);
+    ends.push(image.len());
+    Packed::write(counts_at.into_iter(), &mut image);
+    ends.push(image.len());
+    image.extend_from_slice(&counts_part);
+    ends.push(image.len());
+    Packed::write(key_of.iter().map(|&key| u64::from(key)), &mut image);
+    ends.push(image.len());
     drop(key_of);
-    part(6, &mut image, &mut |out| {
-        Packed::write(offsets.iter().copied(), out)
-    });
-    part(7, &mut image, &mut |out| out.extend_from_slice(&payload));
+    Packed::write(offsets.into_iter(), &mut image);
+    ends.push(image.len());
+    image.extend_from_slice(&payload);
+    ends.push(image.len());
     drop(payload);
 
     for (i, word) in [rows as u32, distinct_count as u32, block_count as u32, 0]
@@ -555,7 +539,8 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
     {
         image[4 * i..4 * i + 4].copy_from_slice(&word.to_le_bytes());
     }
-    for (i, len) in lens.iter().enumerate() {
+    for (i, end) in ends.iter().enumerate() {
+        let len = (end - i.checked_sub(1).map_or(HEADER, |before| ends[before])) as u64;
         image[16 + 8 * i..24 + 8 * i].copy_from_slice(&len.to_le_bytes());
     }
     image.shrink_to_fit();
@@ -568,7 +553,7 @@ fn encode(names: RowNames, sorted: Sorted, threads: usize) -> Option<Vec<u8>> {
     Some(image)
 }
 
-#[cfg(test)]
+/// [`write()`] on `threads` threads; the bytes are the same at any count.
 pub(super) fn write_with(names: RowNames, threads: usize) -> Option<Vec<u8>> {
     let sorted = sort(&names, threads);
     encode(names, sorted, threads)

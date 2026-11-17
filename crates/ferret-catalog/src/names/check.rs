@@ -6,7 +6,7 @@
 
 use std::ops::{ControlFlow, Range};
 
-use super::{Names, PAD, Postings, Record, UNIT_SHIFT, corrupt, take_varint};
+use super::{Names, PAD, Postings, Record, UNIT_SHIFT, corrupt};
 use crate::fan_out::{cores, fan_out};
 use crate::format::DecodeError;
 
@@ -185,22 +185,10 @@ impl Names<'_> {
             // longer than a unit fills its block alone, so every record
             // starts in its block's first unit.
             ok(slots > 0 && (end - at == 1 << UNIT_SHIFT || last == at))?;
-            let (mut c, c_end) = (
-                self.counts_at.get(block) as usize,
-                self.counts_at.get(block + 1) as usize,
-            );
-            let rows = if c == c_end {
-                slots as u64
-            } else {
-                counts.clear();
-                while c < c_end {
-                    let count = take_varint(&self.counts[..c_end], &mut c).ok_or_else(corrupt)?;
-                    ok(count >= 1 && count <= u64::from(self.rows))?;
-                    counts.push(count);
-                }
-                ok(counts.len() == slots)?;
-                counts.iter().sum()
-            };
+            self.block_counts(block, &mut counts);
+            let valid = |&count: &u32| count >= 1 && count <= self.rows;
+            ok(counts.len() == slots && counts.iter().all(valid))?;
+            let rows: u64 = counts.iter().map(|&count| u64::from(count)).sum();
             ok(self.starts.get(block) + rows == self.starts.get(block + 1))?;
             distinct += slots as u64;
         }

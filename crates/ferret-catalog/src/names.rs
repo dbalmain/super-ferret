@@ -397,7 +397,8 @@ impl<'a> Names<'a> {
         }
     }
 
-    /// The rows of each name in `block`, from its counts.
+    /// The rows of each name in `block`, from its counts; a count past
+    /// `u32` reads as `u32::MAX`, and a malformed one ends the list.
     fn block_counts(&self, block: usize, out: &mut Vec<u32>) {
         out.clear();
         let (mut at, end) = (
@@ -412,10 +413,10 @@ impl<'a> Names<'a> {
             return;
         }
         while at < end {
-            let Some(count) = take_varint(self.counts, &mut at) else {
+            let Some(count) = take_varint(&self.counts[..end], &mut at) else {
                 return;
             };
-            out.push(count as u32);
+            out.push(u32::try_from(count).unwrap_or(u32::MAX));
         }
     }
 
