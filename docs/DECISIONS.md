@@ -8631,7 +8631,8 @@ the common case.
 
 ## D147 — Where the shared glob engine lives
 
-**Status: open (2026-11-14).** Raised with [IMPROVEMENTS.md](IMPROVEMENTS.md)
+**Status: answered C (Dave, 2026-11-17); acted on 2026-11-18, see
+[IMPROVEMENTS.md](IMPROVEMENTS.md) item 7.** Raised with
 item 7, which asks for one tokeniser and matcher, parameterised by a dialect,
 in place of four glob modules. About 1,200 of their 1,737 lines are already in
 `ferret-policy` (gitignore globs, rg `-g` overrides); the other two are in
