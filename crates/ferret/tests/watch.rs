@@ -1,5 +1,6 @@
 //! Real inotify/ferretd tests. The oracle is a fresh full production index of
 //! the same temporary tree; search paths and find path/type records must agree.
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 
 #[path = "support/fixture.rs"]
 mod fixture;

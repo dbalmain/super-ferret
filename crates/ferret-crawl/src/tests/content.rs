@@ -1,5 +1,6 @@
 //! [`Documents`] on a real indexed tree: directories are checked against the
 //! catalog when opened, and file reads are bracketed against their stats.
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 
 use std::fs;
 use std::os::unix::fs::symlink;

@@ -1,6 +1,7 @@
 //! Reaching the daemon: connecting to the index's endpoint, starting an
 //! owner when none answers, and the hello handshake that checks its build
 //! and capabilities.
+#![allow(clippy::disallowed_methods)] // daemon-lifetime threads, not pass workers
 
 use std::fs;
 use std::io::{self, BufReader, Write};

@@ -1,6 +1,7 @@
 //! JSON find framing and effects, shared by the CLI's `--json find` and the
 //! socket host. Stdout uses the evaluator's transaction gate; stderr
 //! streams independently during capture.
+#![allow(clippy::disallowed_methods)] // pipe I/O helpers for a child process, not pass workers
 
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::os::unix::ffi::OsStrExt;

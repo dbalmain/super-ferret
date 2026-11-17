@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 mod capture;
 use std::cell::Cell;
 use std::os::unix::ffi::OsStrExt;

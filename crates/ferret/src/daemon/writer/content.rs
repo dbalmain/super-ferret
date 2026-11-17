@@ -1,6 +1,7 @@
 //! Content follow at writer idle boundaries and an independently paced merge.
 //! The writer owns the worker's lifetime: teardown cancels and joins it before
 //! Engine releases the catalog lock. Watch refreshes never cancel a merge.
+#![allow(clippy::disallowed_methods)] // daemon-lifetime threads; each pass runs under `noting` inside them
 
 use std::io;
 #[cfg(debug_assertions)]

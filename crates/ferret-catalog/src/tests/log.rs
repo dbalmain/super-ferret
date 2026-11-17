@@ -1,4 +1,5 @@
 //! The real publication/recovery path, including deterministic stops after I/O.
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 use super::{SNIFFER, Scratch, commit, dir_stat, file_stat, hash};
 use crate::log::{ChangeSet, Error, Family, Published, Record, Writer};
 use crate::publication::{FAIL, Point, VISITED};

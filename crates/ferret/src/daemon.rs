@@ -3,6 +3,7 @@
 //! and worker permits in `permits`, and a connection's requests in
 //! `requests`; query events use query/find_json unchanged. No query holds the
 //! engine-selection mutex during evaluation or socket writes.
+#![allow(clippy::disallowed_methods)] // daemon-lifetime threads, not pass workers
 
 #[cfg(panic = "abort")]
 compile_error!("ferretd requires panic unwinding for query isolation");

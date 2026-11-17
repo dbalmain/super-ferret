@@ -108,6 +108,7 @@ fn requests(slots: usize, maximum: usize) -> usize {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)] // tests start plain threads
 mod tests {
     use super::*;
 

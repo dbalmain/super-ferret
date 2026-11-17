@@ -1,5 +1,6 @@
 //! Tests use the production intake seam, real kernel watches and real crawl
 //! publication. Shared FD admission respects the existing descriptor tests.
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 use std::fs;
 use std::sync::RwLockReadGuard;
 

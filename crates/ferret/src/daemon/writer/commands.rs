@@ -1,6 +1,7 @@
 //! The command lane: explicit root and policy commands run one at a time on
 //! their own thread, which keeps the process's starting nice, with the
 //! writer waiting on each as a serial barrier.
+#![allow(clippy::disallowed_methods)] // daemon-lifetime threads; each pass runs under `noting` inside them
 
 use ferret_crawl::{Refresh, RootChange};
 

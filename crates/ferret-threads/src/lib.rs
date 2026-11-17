@@ -109,6 +109,8 @@ fn start<'s, R: Send + 's>(
         return Err(rustix::io::Errno::AGAIN.into());
     }
     reserve_descriptor_table();
+    // The one sanctioned start (clippy.toml).
+    #[allow(clippy::disallowed_methods)]
     std::thread::Builder::new()
         .name(name.into())
         .spawn_scoped(scope, move || {

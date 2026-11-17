@@ -1,5 +1,6 @@
 //! Ordinary client transport, native event rendering and pre-query fallback.
 //! Sending a query commits to this transport: failures afterwards never replay.
+#![allow(clippy::disallowed_methods)] // daemon-lifetime threads, not pass workers
 
 use std::ffi::OsString;
 use std::fs;

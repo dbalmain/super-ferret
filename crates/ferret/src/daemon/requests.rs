@@ -1,5 +1,6 @@
 //! One client connection: reading requests, pinning a generation, and
 //! answering each request on the selected engine.
+#![allow(clippy::disallowed_methods)] // daemon-lifetime threads, not pass workers
 
 use std::ffi::OsStr;
 use std::io::BufReader;

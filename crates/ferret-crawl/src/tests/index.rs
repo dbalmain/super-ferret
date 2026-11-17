@@ -1,5 +1,6 @@
 //! `index` end to end, on real temp trees: every test drives the real
 //! pipeline and reads the published catalog back.
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 
 use super::checkpoint_oracle;
 

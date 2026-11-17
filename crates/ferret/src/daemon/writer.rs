@@ -2,6 +2,7 @@
 //! barriers on a thread that keeps the process's starting nice; inotify drains
 //! on another thread while the producer publishes. Queries use Engine's
 //! immutable pins and never enter this queue.
+#![allow(clippy::disallowed_methods)] // daemon-lifetime threads; each pass runs under `noting` inside them
 
 use std::ffi::OsStr;
 use std::io;

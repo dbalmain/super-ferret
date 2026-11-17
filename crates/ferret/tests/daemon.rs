@@ -1,6 +1,7 @@
 //! Real socket/binary lifecycle tests. All environments and endpoints are
 //! private; bounded reads/processes and Drop cleanup turn hangs into failures.
 #![allow(clippy::unwrap_used)]
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 
 #[path = "support/fixture.rs"]
 mod fixture;

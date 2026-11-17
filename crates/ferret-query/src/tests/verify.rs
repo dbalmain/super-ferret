@@ -4,6 +4,7 @@
 //! scripted: each name's bytes and version, and a gate that can hold a read
 //! until another has started, which forces the completion orders the
 //! window has to get right instead of hoping the scheduler produces them.
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 
 use std::collections::HashMap;
 use std::ops::ControlFlow;

@@ -8985,6 +8985,24 @@ cost in itself, against the goal of a smaller codebase; then B.
 **Status: answered B (Dave, 2026-11-17); acted on 2026-11-18** (merged at
 `ee18914b`; a pool stops at its first refused start and the pass warns once).
 
+Follow-ups answered 2026-11-18 (Dave, on the decisions page, all as
+recommended):
+
+- **T1, how a refusal reaches the pass: A, the ambient `noting` collector.**
+  No signature changes; a refusal is seen on any thread started through
+  `ferret-threads`. Its one weakness, a plain `std::thread` start between a
+  pass and its forks, is closed by `clippy.toml`'s `disallowed-methods`:
+  only `ferret-threads` starts threads; daemon-lifetime threads, pipe
+  helpers, the bench samplers and tests allow it with a stated reason.
+- **T2, how often the daemon's background passes warn: A, once per daemon
+  process.** A follow slice is a ~100 ms pass, so "once per pass" would
+  write about ten lines a second while refusals persist. This supersedes the
+  "once per pass" wording above for the daemon; `ferret index` still warns
+  once per pass.
+- **T3, the `Hooks` test seam in release builds: A, keep it.** Other
+  crates' unit tests install it, so it cannot be `cfg(test)`; unset, it
+  costs one thread-local read per thread start.
+
 From [WORKERS.md](WORKERS.md) (2026-11-16).
 
 Today `scope.spawn` panics on refusal in the crawl's walk and in every

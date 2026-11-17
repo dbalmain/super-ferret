@@ -54,6 +54,7 @@
 //! `query` times each query from `Catalog::open` to the last row: parse,
 //! plan, section loads, scan, tests and path resolution, with the rows
 //! discarded. Time to first row is when the first row reached the callback.
+#![allow(clippy::disallowed_methods)] // measurement samplers, not pass workers
 
 use std::error::Error;
 use std::fs::File;

@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 use super::*;
 
 fn root(global: Option<&str>, files: IgnoreFiles<'_>) -> (DirRules, Vec<PatternError>) {

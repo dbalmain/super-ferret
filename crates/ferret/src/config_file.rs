@@ -10,6 +10,7 @@
 //!
 //! [`open_append`] applies the same rule to a file ferret appends to, the
 //! query log.
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};

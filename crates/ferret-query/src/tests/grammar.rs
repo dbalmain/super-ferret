@@ -1,4 +1,5 @@
 //! The grammar: what each argument parses to, and the plan it gets.
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 
 use super::now;
 use crate::{ParseError, Query, Strategy};

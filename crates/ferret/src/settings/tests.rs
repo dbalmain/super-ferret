@@ -1,4 +1,5 @@
 #![allow(clippy::unwrap_used)]
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 
 use std::path::PathBuf;
 

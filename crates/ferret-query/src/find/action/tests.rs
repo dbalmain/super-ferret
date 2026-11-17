@@ -1,5 +1,6 @@
 //! Real effects and filesystem fixtures; the ignored differential extension
 //! compares the same tree, including tree mutations and output-file contents.
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};

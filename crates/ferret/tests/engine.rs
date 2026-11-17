@@ -1,5 +1,6 @@
 //! Resident engine tests use the production crawl, writer, query and reader.
 #![allow(clippy::unwrap_used)] // A fixture failure should stop the test.
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 
 use std::fs;
 use std::io;

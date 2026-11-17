@@ -1,2 +1,11 @@
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
+# Threads start through `ferret-threads`, so a refused start degrades and a
+# pass's `noting` collector sees it (D152, T1). Long-lived threads (the
+# daemon's) and tests allow this where they spawn.
+disallowed-methods = [
+    { path = "std::thread::spawn", reason = "start threads through ferret_threads" },
+    { path = "std::thread::Builder::spawn", reason = "start threads through ferret_threads" },
+    { path = "std::thread::Builder::spawn_scoped", reason = "start threads through ferret_threads" },
+    { path = "std::thread::Scope::spawn", reason = "start threads through ferret_threads" },
+]

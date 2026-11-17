@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 use super::*;
 use crate::budget::IN_FLIGHT_BYTES;
 use crate::verify::seam;

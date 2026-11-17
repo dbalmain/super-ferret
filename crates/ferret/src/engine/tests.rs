@@ -1,5 +1,6 @@
 //! Cancellation of catalog-derived query state after real publications.
 #![allow(clippy::unwrap_used)]
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 
 use std::cell::Cell;
 use std::fs;

@@ -7,6 +7,7 @@
 //! Git reports an ignored ancestor's rule for every path beneath it, which says
 //! nothing about the path itself, so a case whose ancestor git ignores fails
 //! here: every row must be evidence about its own path.
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 
 use std::ffi::OsStr;
 use std::fs;

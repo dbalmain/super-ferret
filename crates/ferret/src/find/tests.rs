@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 use std::io::BufWriter;
 use std::sync::atomic::{AtomicU64, Ordering};
 

@@ -1,4 +1,5 @@
 //! Revival interleavings drive the host gates, actual crawler and index writer.
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 use super::*;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::Duration;

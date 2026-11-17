@@ -2,6 +2,8 @@
 //! lessons. No private corpus commands or data are copied here. Every case runs
 //! the real CLI and pinned rg, comparing file groups, status and diagnostic
 //! presence.
+#![allow(clippy::disallowed_methods)]
+// tests start plain threads
 
 // Fixture helpers run outside test functions; setup and oracle failures must
 // panic instead of turning a broken fixture into a compatibility agreement.

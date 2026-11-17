@@ -3,6 +3,7 @@
 //! document (`truth`), and against a clean rebuild of the same catalog view
 //! in a fresh directory. Crashes are injected at [`Point`]s through
 //! [`STOP`], which fails the operation there as a crash would stop it.
+#![allow(clippy::disallowed_methods)] // tests start plain threads
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;
