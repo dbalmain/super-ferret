@@ -249,8 +249,9 @@ month-end days. Changes to standard offsets can make a day differ from 24
 elapsed hours; a missing civil date can make conversion fail. Hours, minutes
 and seconds are elapsed durations. Relative dates, age tests, `-daystart`
 and `-ls`/`-fls` share the query's captured start time.
-`now`, `today` and clock units keep that instant where GNU 4.11.0 shifts it
-in a backward standard-offset overlap; see D148.
+`now`, `today` and clock units keep that instant, and the offset it seeds
+for a later local date, where GNU 4.11.0 shifts it in a backward
+standard-offset overlap; see D148.
 The listing actions print a clock for timestamps from exactly 180 days before
 that instant through one hour after it, inclusive; otherwise they print a year.
 

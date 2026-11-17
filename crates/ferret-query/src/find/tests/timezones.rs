@@ -22,47 +22,89 @@ pub(super) fn oracle_at(now: u64) -> Command {
     command
 }
 
-/// D148 B: ferret keeps `now` and elapsed clock units on the supplied instant.
-/// GNU 4.11.0 reinterprets that instant's wall clock when it falls in the
-/// repeated hour of a backward standard-offset change, shifting its cutoff.
+/// D148 B: ferret keeps `now` and elapsed clock units on the supplied instant,
+/// including the offset they seed for a following local date. GNU 4.11.0
+/// reinterprets that instant's wall clock when it falls in the repeated hour
+/// of a backward standard-offset change, shifting its cutoff and its seed.
 /// These are the only owned disagreements in the zone differential. Each must
 /// still differ, by exactly `gnu_shift`, or the test fails and the row goes.
 struct ClockException {
     zone: &'static str,
     now: u64,
-    value: &'static str,
-    /// Seconds before `now` the argument means.
-    elapsed: u64,
-    /// Seconds GNU moves the cutoff from the actual instant.
+    /// The expression inside the matrix's `-type f ( … )` wrapper.
+    expression: &'static [&'static str],
+    /// Ferret's cutoff: the actual instant less any clock units, or the
+    /// local date resolved at the offset that instant seeds.
+    cutoff: i64,
+    /// Seconds GNU moves that cutoff.
     gnu_shift: i64,
     reason: &'static str,
 }
 
 #[rustfmt::skip]
-const D148_EXCEPTIONS: [ClockException; 9] = [
-    ClockException { zone: "Asia/Almaty", now: 1_709_226_000, value: "now", elapsed: 0, gnu_shift: 3600,
-        reason: "D148: +06 to +05 at 2024-02-29T18:00Z; GNU now reads 18:00Z" },
-    ClockException { zone: "Asia/Almaty", now: 1_709_226_000, value: "today", elapsed: 0, gnu_shift: 3600,
-        reason: "D148: GNU today is its shifted now, one hour late" },
-    ClockException { zone: "Asia/Almaty", now: 1_709_226_000, value: "24 hours ago", elapsed: 86_400, gnu_shift: 3600,
-        reason: "D148: GNU subtracts clock units from its shifted now" },
-    ClockException { zone: "Europe/Moscow", now: 1_414_270_800, value: "now", elapsed: 0, gnu_shift: 3600,
-        reason: "D148: +04 to +03 at 2014-10-25T22:00Z; GNU now reads 22:00Z" },
-    ClockException { zone: "Europe/Moscow", now: 1_414_270_800, value: "today", elapsed: 0, gnu_shift: 3600,
-        reason: "D148: GNU today is its shifted now, one hour late" },
-    ClockException { zone: "Europe/Moscow", now: 1_414_270_800, value: "24 hours ago", elapsed: 86_400, gnu_shift: 3600,
-        reason: "D148: GNU subtracts clock units from its shifted now" },
-    ClockException { zone: "America/Caracas", now: 1_197_183_600, value: "now", elapsed: 0, gnu_shift: -1800,
-        reason: "D148: -04 to -0430 at 2007-12-09T07:00Z; GNU now reads 06:30Z" },
-    ClockException { zone: "America/Caracas", now: 1_197_183_600, value: "today", elapsed: 0, gnu_shift: -1800,
-        reason: "D148: GNU today is its shifted now, 30 minutes early" },
-    ClockException { zone: "America/Caracas", now: 1_197_183_600, value: "24 hours ago", elapsed: 86_400, gnu_shift: -1800,
-        reason: "D148: GNU subtracts clock units from its shifted now" },
+const D148_EXCEPTIONS: [ClockException; 24] = [
+    ClockException { zone: "Asia/Almaty", now: 1_709_226_000, expression: &["-newermt", "now"],
+        cutoff: 1_709_226_000, gnu_shift: 3600, reason: "D148: +06 to +05 at 2024-02-29T18:00Z; GNU now reads 18:00Z" },
+    ClockException { zone: "Asia/Almaty", now: 1_709_226_000, expression: &["-newermt", "today"],
+        cutoff: 1_709_226_000, gnu_shift: 3600, reason: "D148: GNU today is its shifted now, one hour late" },
+    ClockException { zone: "Asia/Almaty", now: 1_709_226_000, expression: &["-newermt", "1 second ago"],
+        cutoff: 1_709_225_999, gnu_shift: 3600, reason: "D148: GNU subtracts clock units from its shifted now" },
+    ClockException { zone: "Asia/Almaty", now: 1_709_226_000, expression: &["-newermt", "24 hours ago"],
+        cutoff: 1_709_139_600, gnu_shift: 3600, reason: "D148: GNU subtracts clock units from its shifted now" },
+    ClockException { zone: "Asia/Almaty", now: 1_709_226_000, expression: &["-newermt", "now", ",", "-newermt", "2024-02-29 23:30"],
+        cutoff: 1_709_227_800, gnu_shift: 3600, reason: "D148: the actual instant seeds 23:30 at +06, not GNU's +05" },
+    ClockException { zone: "Asia/Almaty", now: 1_709_226_000, expression: &["-newermt", "today", ",", "-newermt", "2024-02-29 23:30"],
+        cutoff: 1_709_227_800, gnu_shift: 3600, reason: "D148: the actual instant seeds 23:30 at +06, not GNU's +05" },
+    ClockException { zone: "Asia/Almaty", now: 1_709_226_000, expression: &["-newermt", "1 second ago", ",", "-newermt", "2024-02-29 23:30"],
+        cutoff: 1_709_227_800, gnu_shift: 3600, reason: "D148: the actual instant seeds 23:30 at +06, not GNU's +05" },
+    ClockException { zone: "Asia/Almaty", now: 1_709_226_000, expression: &["-newermt", "24 hours ago", ",", "-newermt", "2024-02-29 23:30"],
+        cutoff: 1_709_227_800, gnu_shift: 3600, reason: "D148: the actual instant seeds 23:30 at +06, not GNU's +05" },
+    ClockException { zone: "Europe/Moscow", now: 1_414_270_800, expression: &["-newermt", "now"],
+        cutoff: 1_414_270_800, gnu_shift: 3600, reason: "D148: +04 to +03 at 2014-10-25T22:00Z; GNU now reads 22:00Z" },
+    ClockException { zone: "Europe/Moscow", now: 1_414_270_800, expression: &["-newermt", "today"],
+        cutoff: 1_414_270_800, gnu_shift: 3600, reason: "D148: GNU today is its shifted now, one hour late" },
+    ClockException { zone: "Europe/Moscow", now: 1_414_270_800, expression: &["-newermt", "1 second ago"],
+        cutoff: 1_414_270_799, gnu_shift: 3600, reason: "D148: GNU subtracts clock units from its shifted now" },
+    ClockException { zone: "Europe/Moscow", now: 1_414_270_800, expression: &["-newermt", "24 hours ago"],
+        cutoff: 1_414_184_400, gnu_shift: 3600, reason: "D148: GNU subtracts clock units from its shifted now" },
+    ClockException { zone: "Europe/Moscow", now: 1_414_270_800, expression: &["-newermt", "now", ",", "-newermt", "2014-10-26 01:30"],
+        cutoff: 1_414_272_600, gnu_shift: 3600, reason: "D148: the actual instant seeds 01:30 at +04, not GNU's +03" },
+    ClockException { zone: "Europe/Moscow", now: 1_414_270_800, expression: &["-newermt", "today", ",", "-newermt", "2014-10-26 01:30"],
+        cutoff: 1_414_272_600, gnu_shift: 3600, reason: "D148: the actual instant seeds 01:30 at +04, not GNU's +03" },
+    ClockException { zone: "Europe/Moscow", now: 1_414_270_800, expression: &["-newermt", "1 second ago", ",", "-newermt", "2014-10-26 01:30"],
+        cutoff: 1_414_272_600, gnu_shift: 3600, reason: "D148: the actual instant seeds 01:30 at +04, not GNU's +03" },
+    ClockException { zone: "Europe/Moscow", now: 1_414_270_800, expression: &["-newermt", "24 hours ago", ",", "-newermt", "2014-10-26 01:30"],
+        cutoff: 1_414_272_600, gnu_shift: 3600, reason: "D148: the actual instant seeds 01:30 at +04, not GNU's +03" },
+    ClockException { zone: "America/Caracas", now: 1_197_183_600, expression: &["-newermt", "now"],
+        cutoff: 1_197_183_600, gnu_shift: -1800, reason: "D148: -04 to -0430 at 2007-12-09T07:00Z; GNU now reads 06:30Z" },
+    ClockException { zone: "America/Caracas", now: 1_197_183_600, expression: &["-newermt", "today"],
+        cutoff: 1_197_183_600, gnu_shift: -1800, reason: "D148: GNU today is its shifted now, 30 minutes early" },
+    ClockException { zone: "America/Caracas", now: 1_197_183_600, expression: &["-newermt", "1 second ago"],
+        cutoff: 1_197_183_599, gnu_shift: -1800, reason: "D148: GNU subtracts clock units from its shifted now" },
+    ClockException { zone: "America/Caracas", now: 1_197_183_600, expression: &["-newermt", "24 hours ago"],
+        cutoff: 1_197_097_200, gnu_shift: -1800, reason: "D148: GNU subtracts clock units from its shifted now" },
+    ClockException { zone: "America/Caracas", now: 1_197_183_600, expression: &["-newermt", "now", ",", "-newermt", "2007-12-09 02:45"],
+        cutoff: 1_197_184_500, gnu_shift: -1800, reason: "D148: the actual instant seeds 02:45 at -0430, not GNU's -04" },
+    ClockException { zone: "America/Caracas", now: 1_197_183_600, expression: &["-newermt", "today", ",", "-newermt", "2007-12-09 02:45"],
+        cutoff: 1_197_184_500, gnu_shift: -1800, reason: "D148: the actual instant seeds 02:45 at -0430, not GNU's -04" },
+    ClockException { zone: "America/Caracas", now: 1_197_183_600, expression: &["-newermt", "1 second ago", ",", "-newermt", "2007-12-09 02:45"],
+        cutoff: 1_197_184_500, gnu_shift: -1800, reason: "D148: the actual instant seeds 02:45 at -0430, not GNU's -04" },
+    ClockException { zone: "America/Caracas", now: 1_197_183_600, expression: &["-newermt", "24 hours ago", ",", "-newermt", "2007-12-09 02:45"],
+        cutoff: 1_197_184_500, gnu_shift: -1800, reason: "D148: the actual instant seeds 02:45 at -0430, not GNU's -04" },
 ];
+
+/// Each D148 zone's sampled overlap date, seeded by the clock expressions
+/// below so the matrix covers the offset a clock argument hands on.
+const D148_OVERLAPS: [(&str, &str); 3] = [
+    ("Asia/Almaty", "2024-02-29 23:30"),
+    ("Europe/Moscow", "2014-10-26 01:30"),
+    ("America/Caracas", "2007-12-09 02:45"),
+];
+const D148_CLOCKS: [&str; 4] = ["now", "today", "1 second ago", "24 hours ago"];
 
 /// The zone differential's comparison count: one per zone mode, sampled
 /// instant and expression. A drop means part of the matrix stopped running.
-const COMPARISONS: usize = 202_563;
+const COMPARISONS: usize = 203_863;
 
 /// What one zone process compared, reported to the parent on stdout.
 const TALLY: &str = "ferret-tz-tally";
@@ -426,6 +468,10 @@ fn compare_at(zone: &str, now: u64, tally: &mut Tally) {
             expressions.extend(values.map(|value| vec!["-newermt", value, ",", "-newermt", date]));
         }
     }
+    if let Some((_, date)) = D148_OVERLAPS.iter().find(|(name, _)| *name == zone) {
+        expressions.push(vec!["-newermt", "1 second ago"]);
+        expressions.extend(D148_CLOCKS.map(|value| vec!["-newermt", value, ",", "-newermt", date]));
+    }
     for expression in expressions {
         let expression: Vec<_> = ["-type", "f", "("]
             .into_iter()
@@ -449,7 +495,9 @@ fn compare_at(zone: &str, now: u64, tally: &mut Tally) {
         let case = format!("{zone} now={now} {expression:?}");
         tally.total += 1;
         let exception = D148_EXCEPTIONS.iter().position(|row| {
-            row.zone == zone && row.now == now && expression[3..] == ["-newermt", row.value, ")"]
+            row.zone == zone
+                && row.now == now
+                && expression[3..expression.len() - 1] == *row.expression
         });
         if !gnu.status.success() {
             if plan.is_ok() {
@@ -480,7 +528,7 @@ fn compare_at(zone: &str, now: u64, tally: &mut Tally) {
         }
         // Ferret selects GNU's own answer for the actual instant; GNU's
         // answer is that instant moved by the documented shift.
-        let instant = now as i64 - exception.elapsed as i64;
+        let instant = exception.cutoff;
         let gnu_at = |stamp: i64| {
             let at = gnu::output(oracle_at(now).env("TZ", zone).arg(&tree.0).args([
                 "-type",
@@ -492,10 +540,7 @@ fn compare_at(zone: &str, now: u64, tally: &mut Tally) {
             at.stdout
         };
         if records(&output.bytes, b'\n') != records(&gnu_at(instant), b'\n') {
-            differences.push(format!(
-                "{}: ferret left the instant: {case}",
-                exception.reason
-            ));
+            differences.push(format!("{}: ferret cutoff moved: {case}", exception.reason));
         }
         if records(&gnu.stdout, b'\n') != records(&gnu_at(instant + exception.gnu_shift), b'\n') {
             differences.push(format!("{}: GNU shift changed: {case}", exception.reason));

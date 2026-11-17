@@ -8668,7 +8668,7 @@ extracted like the content index (D143).
 
 ## D148 — Whether to copy GNU's shifted `now` in a standard-time overlap
 
-**Status: Open; review round 1, 2026-11-15.** The original timezone brief
+**Status: Answered B, 2026-11-17; acted on.** The original timezone brief
 requires an options brief instead of choosing a GNU bug to copy.
 
 **Question:** Should ferret copy GNU find 4.11.0 when an unambiguous reference
@@ -8720,15 +8720,25 @@ No option has been implemented; the failing differential remains visible.
 > recommendation. **Answer: B.**
 
 **Acted on (2026-11-18, branch `tz`, commit "own GNU's shifted clock
-instants as D148 exceptions"):** no product change; ferret already kept
-`now`, `today` and hour/minute/second units on the supplied instant. The
-zone differential owns exactly nine exceptions, `D148_EXCEPTIONS` in
-`find/tests/timezones.rs`: `now`, `today` and `24 hours ago` at
+instants as D148 exceptions", widened by "own the offset a D148 clock
+argument seeds"):** no product change; ferret already kept `now`, `today`
+and hour/minute/second units on the supplied instant, and seeds a following
+local date from that instant's offset. GNU seeds it from its shifted
+reading, so `now , 2024-02-29 23:30` in Almaty resolves 23:30 at +06
+(17:30Z) in ferret and at +05 (18:30Z) in GNU. The zone differential owns
+24 exceptions, `D148_EXCEPTIONS` in `find/tests/timezones.rs`, at
 2024-02-29T17:00Z in Asia/Almaty, 2014-10-25T21:00Z in Europe/Moscow and
-2007-12-09T07:00Z in America/Caracas. Each must still differ: ferret must
-match GNU's own `-newermt @instant`, and GNU must match that instant moved
-by +1 h (Almaty, Moscow) or -30 min (Caracas). Every other comparison must
-agree: 202,554 of 202,563, asserted by `differential_against_pinned_gnu`.
+2007-12-09T07:00Z in America/Caracas: `now`, `today`, `1 second ago` and
+`24 hours ago` alone, and each followed by that zone's repeated local hour
+(23:30, 01:30, 02:45). Each must still differ: ferret must match GNU's own
+`-newermt @cutoff`, and GNU must match that cutoff moved by +1 h (Almaty,
+Moscow) or -30 min (Caracas). Every other sampled comparison agrees:
+203,839 of 203,863, asserted by `differential_against_pinned_gnu`.
+
+`now , <local date>` and `@<same instant> , <local date>` can resolve the
+date differently in ferret. That is GNU's own seeding, not this exception:
+at 2024-01-15T12:00Z in New York, GNU 4.11.0 resolves `2024-11-03 01:30`
+as EST after `now` and as EDT after `@1705320000`, and ferret matches both.
 
 ## D149 — Whether one name representation may regress at high cardinality
 
