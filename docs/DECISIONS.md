@@ -9028,7 +9028,7 @@ fact that would change it: the daemon log not being read by anyone; then A.
 
 ## D153 — Whether the checkpoint stores a document-to-names inverse
 
-**Status: open (2026-11-18).**
+**Status: answered A (Dave, 2026-11-18): leave it.** No change.
 
 **Question:** Should the checkpoint store a document-to-names inverse, so that
 a one-shot content search stops paying the full `DocNames` build?
@@ -9053,3 +9053,5 @@ Recommendation: A. Most content searches go through the daemon, where the
 build is cached. The fact that would change it: evidence that one-shot
 content search on catalogs of 5M+ names is a common path; then B, the only
 option that removes the cost rather than shrinking it.
+
+> Dave (2026-11-18, on the decisions page): agrees. **Answer: A.**
