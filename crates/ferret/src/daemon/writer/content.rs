@@ -72,16 +72,8 @@ fn follow(host: &Arc<Host>, engine: &Arc<Engine>) -> io::Result<Option<Duration>
                 .and_then(|w| w.next_due())
                 .is_some_and(|due| due <= Instant::now())
     };
-    #[cfg(debug_assertions)]
-    let checks = std::sync::atomic::AtomicU64::new(0);
-    let stopped = || {
-        #[cfg(debug_assertions)]
-        {
-            let checks = checks.fetch_add(1, Ordering::Relaxed) + 1;
-            content_checkpoint(host, "follow", checks, &should_interrupt);
-        }
-        should_interrupt() || started.elapsed() >= Duration::from_millis(100)
-    };
+    let interrupted = checked(host, "follow", &should_interrupt);
+    let stopped = || interrupted() || started.elapsed() >= Duration::from_millis(100);
     if stopped() {
         return Ok(Some(Duration::from_secs(1)));
     }
@@ -189,16 +181,7 @@ fn merge(
     stopped: &(dyn Fn() -> bool + Sync),
 ) -> io::Result<()> {
     let should_interrupt = || stopped() || urgent(host);
-    #[cfg(debug_assertions)]
-    let checks = std::sync::atomic::AtomicU64::new(0);
-    let interrupted = || {
-        #[cfg(debug_assertions)]
-        {
-            let checks = checks.fetch_add(1, Ordering::Relaxed) + 1;
-            content_checkpoint(host, "merge", checks, &should_interrupt);
-        }
-        should_interrupt()
-    };
+    let interrupted = checked(host, "merge", &should_interrupt);
     let limiter = host.scheduler.limiter();
     let pace = |bytes: usize| paced(&limiter, bytes, &should_interrupt);
     let budget = ferret_index::Budget {
@@ -211,6 +194,28 @@ fn merge(
     match engine.merge_content(Some(pin), &budget) {
         Ok(_) | Err(crate::engine::Error::Content(ferret_index::Error::Cancelled)) => Ok(()),
         Err(error) => Err(io::Error::other(error)),
+    }
+}
+
+/// `interrupted`, as a content budget's `stopped`. Debug builds also count
+/// the calls and pass each through the `phase` test gate
+/// ([`content_checkpoint`]).
+fn checked<'a>(
+    host: &'a Host,
+    phase: &'a str,
+    interrupted: &'a (dyn Fn() -> bool + Sync),
+) -> impl Fn() -> bool + Sync + 'a {
+    #[cfg(debug_assertions)]
+    let checks = std::sync::atomic::AtomicU64::new(0);
+    #[cfg(not(debug_assertions))]
+    let _ = (host, phase);
+    move || {
+        #[cfg(debug_assertions)]
+        {
+            let checks = checks.fetch_add(1, Ordering::Relaxed) + 1;
+            content_checkpoint(host, phase, checks, interrupted);
+        }
+        interrupted()
     }
 }
 
@@ -277,16 +282,7 @@ pub(super) fn retry_backstop(host: &Host, engine: &Engine) -> Result<(), crate::
 /// is not the background `follow` gate, with one counter for the command.
 pub(super) fn follow_explicit(host: &Host, engine: &Engine, pass: Pass) -> Result<(), String> {
     let should_interrupt = || host.stop.load(Ordering::Acquire) || lock(&host.lifecycle).draining;
-    #[cfg(debug_assertions)]
-    let checks = std::sync::atomic::AtomicU64::new(0);
-    let stopped = || {
-        #[cfg(debug_assertions)]
-        {
-            let checks = checks.fetch_add(1, Ordering::Relaxed) + 1;
-            content_checkpoint(host, "explicit", checks, &should_interrupt);
-        }
-        should_interrupt()
-    };
+    let stopped = checked(host, "explicit", &should_interrupt);
     let pace = |_bytes: usize| Ok(());
     let budget = ferret_index::Budget {
         bytes: u64::MAX,
