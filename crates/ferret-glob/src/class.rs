@@ -22,12 +22,12 @@
 //! written plus the other case of each letter in it, as the regex it
 //! replaced did, so `[A-z]` also matches `_`.
 //!
-//! `--` is never an operator: in every dialect `[0-9--4]` is the range `0-9`
-//! plus the range `-`..`4`. Search classes used to reach the regex crate's
-//! `--` class subtraction by accident through the regex lowering this crate
-//! replaced; nothing documented or tested it, and none of 3,425 logged
-//! queries used it (D155 A). Revisit if queries
-//! that rely on it turn up: D155 B restores it for Search, C refuses it.
+//! Search alone also subtracts: `[0-9--4]` is 0-9 without 4, and
+//! `[a-z--aeiou]` the consonants, as under the regex lowering this crate
+//! replaced (D155 B). Shells and the other dialects read `--` as a range
+//! hyphen, so there `[0-9--4]` adds the range `-`..`4`; search keeps the
+//! extra operator because it was a working feature, and where a shell would
+//! accept the bracket the only answer that changes is that one.
 
 use crate::{Class, Dialect, Error};
 
@@ -159,8 +159,21 @@ fn item(pattern: &[u8], at: usize, escapes: bool) -> Option<(u8, bool, usize)> {
 }
 
 /// The members' union, joining `a-z` ranges; `None` when find reads the
-/// bracket as matching nothing.
+/// bracket as matching nothing. In search, `--` between two nonempty
+/// operands subtracts, left to right (D155).
 fn assemble(members: &[Member], dialect: Dialect) -> Result<Option<Class>, Error> {
+    if let Some(at) = difference(members, dialect) {
+        let (Some(mut left), Some(right)) = (
+            assemble(&members[..at], dialect)?,
+            assemble(&members[at + 2..], dialect)?,
+        ) else {
+            return Ok(None);
+        };
+        for (word, bits) in left.0.iter_mut().zip(right.0) {
+            *word &= !bits;
+        }
+        return Ok(Some(left));
+    }
     let fold = dialect.fold();
     let mut class = Class::EMPTY;
     let mut valid = true;
@@ -217,6 +230,28 @@ fn assemble(members: &[Member], dialect: Dialect) -> Result<Option<Class>, Error
         at += 1;
     }
     Ok(valid.then_some(class))
+}
+
+/// Where the last subtraction's `--` starts: a search bracket's two plain
+/// hyphens with a member on each side. The last, so `a--b--c` is
+/// `(a--b)--c`; `[+--]`, with nothing after, stays the range `+`..`-`.
+fn difference(members: &[Member], dialect: Dialect) -> Option<usize> {
+    let hyphen = |member: &Member| {
+        matches!(
+            member,
+            Member::Byte {
+                value: b'-',
+                plain: true,
+                ..
+            }
+        )
+    };
+    if !matches!(dialect, Dialect::Search { .. }) {
+        return None;
+    }
+    (1..members.len().saturating_sub(2))
+        .rev()
+        .find(|&at| hyphen(&members[at]) && hyphen(&members[at + 1]))
 }
 
 /// A POSIX class in the C locale. Git's `[:space:]` omits vertical tab and

@@ -9083,7 +9083,7 @@ than about 40-60 MiB per checkpoint is worth, take B′ (or B).
 
 ## D155 — Whether search-glob brackets keep `--` subtraction
 
-**Status: recommended A, no code change; open for Dave (2026-11-18).**
+**Status: answered B (Dave, 2026-11-18); acted on the same day.**
 
 **Question:** Before the glob engine moved into `ferret-glob` (D147 C, merged
 `3b8b898e`), search globs lowered to a regex, and an interior `-` passed
@@ -9105,6 +9105,19 @@ query log on 2026-11-18 puts `--` inside a bracket.
 
 Recommendation: A. The fact that would change it: search queries that rely
 on subtraction (then B), or that use `--` in brackets at all (then C).
+
+> Dave (2026-11-18, on the decisions page): "Where it is a feature that
+> doesn't exist in grep and would just be an error, we should allow the extra
+> functionality. Remember that we just want to make it easy for people to
+> transition, not necessarily match it exactly. We don't need to remove
+> features and we certainly don't want to reproduce its bugs, Hyram's law
+> withstanding." **Answer: B.**
+
+Acted on: `class.rs` subtracts at a search bracket's last `--` with a member
+on each side, so `a--b--c` is `(a--b)--c`, folding applies to each operand,
+and `!` complements the result. `[+--]` and `[--4]`, with no member on one
+side, stay ranges. The only shell-valid bracket whose answer differs from a
+shell is one with such a `--`, for example `[0-9--4]`.
 
 ## D156 — Whether a refused thread reaches the user by one route
 
