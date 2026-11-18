@@ -358,3 +358,15 @@ fn a_long_subtraction_chain_compiles_in_constant_stack() {
     assert!(glob.matches(b"a"));
     assert!(!glob.matches(b"b"));
 }
+
+#[test]
+fn a_long_gitignore_bracket_compiles_in_linear_time() {
+    // 100,000 `-[:alpha:]` groups: a parser that regroups the members so far
+    // at every `[` took quadratic time here. Each hyphen follows a class, so
+    // none is a range and every class is real.
+    let source = format!("q[{}]", "-[:alpha:]".repeat(100_000));
+    let glob = Glob::new(source.as_bytes(), GITIGNORE).unwrap();
+    assert!(glob.matches(b"q-"));
+    assert!(glob.matches(b"qz"));
+    assert!(!glob.matches(b"q0"));
+}

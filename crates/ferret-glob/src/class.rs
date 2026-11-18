@@ -66,6 +66,7 @@ pub(crate) fn parse(
         at += 1;
     }
     let mut members = Vec::new();
+    let mut grouping = Grouping::Free;
     let end = loop {
         let Some((value, escaped, next)) = item(pattern, at, escapes) else {
             return malformed();
@@ -77,18 +78,20 @@ pub(crate) fn parse(
         // In git a `[` ending a range is the range's end byte, whatever
         // follows, so `[a-[:alpha:]]` is `a`, then `:alpha:` as plain
         // members, closed by the first `]`.
-        let range_end = dialect == Dialect::Gitignore && after_range_hyphen(&members);
+        let range_end = dialect == Dialect::Gitignore && grouping == Grouping::RangeHyphen;
         let named = match (dialect, delimiter) {
             (Dialect::Gitignore, Some(b':')) if !range_end => delimiter,
             (Dialect::Find { .. }, Some(b':' | b'=' | b'.')) => delimiter,
             _ => None,
         };
         let (Some(delimiter), b'[', false) = (named, value, escaped) else {
-            members.push(Member::Byte {
+            let member = Member::Byte {
                 value,
                 plain: !escaped,
                 exact: false,
-            });
+            };
+            grouping = grouping.then(&member);
+            members.push(member);
             at = next;
             continue;
         };
@@ -103,7 +106,7 @@ pub(crate) fn parse(
         };
         let name = &pattern[name_start..name_start + length];
         at = name_start + length + 2;
-        members.push(match (delimiter, name) {
+        let member = match (delimiter, name) {
             (b':', _) => match posix(name, dialect) {
                 Some(class) => Member::Set(class),
                 None if dialect == Dialect::Gitignore => return Err(Error::Class),
@@ -115,7 +118,9 @@ pub(crate) fn parse(
                 exact: true,
             },
             _ => Member::Invalid,
-        });
+        };
+        grouping = grouping.then(&member);
+        members.push(member);
     };
     let class = assemble(&members, dialect)?;
     Ok(Some((
@@ -128,33 +133,37 @@ pub(crate) fn parse(
     )))
 }
 
-/// Whether the last member is a hyphen that makes a range with the member
-/// before it, grouping the members as `union` will. A hyphen first in the
-/// bracket, or right after a finished range, is a plain member.
-fn after_range_hyphen(members: &[Member]) -> bool {
-    let len = members.len();
-    let hyphen = |member: &Member| {
-        matches!(
-            member,
-            Member::Byte {
-                value: b'-',
-                plain: true,
-                ..
-            }
-        )
-    };
-    let mut at = 0;
-    while at + 2 < len {
-        if matches!(members[at], Member::Byte { .. }) && hyphen(&members[at + 1]) {
-            at += 3;
-        } else {
-            at += 1;
+/// Where the members so far stand in `union`'s grouping into `a-z` ranges,
+/// kept as each member is pushed so the parser can ask in constant time
+/// whether a `[` ends a range. It follows `union`'s rule: a byte, then a
+/// plain hyphen, then any member make a range; a hyphen first in the bracket
+/// or right after a finished range is a plain member.
+#[derive(Clone, Copy, PartialEq)]
+enum Grouping {
+    /// The next member starts afresh.
+    Free,
+    /// The last member is a byte that a hyphen would make a range start.
+    Byte,
+    /// The last member is a hyphen awaiting its range's end.
+    RangeHyphen,
+}
+
+impl Grouping {
+    fn then(self, member: &Member) -> Self {
+        match (self, member) {
+            (Self::RangeHyphen, _) => Self::Free,
+            (
+                Self::Byte,
+                Member::Byte {
+                    value: b'-',
+                    plain: true,
+                    ..
+                },
+            ) => Self::RangeHyphen,
+            (_, Member::Byte { .. }) => Self::Byte,
+            _ => Self::Free,
         }
     }
-    len >= 2
-        && at == len - 2
-        && matches!(members[at], Member::Byte { .. })
-        && hyphen(&members[len - 1])
 }
 
 /// The byte at `at` and the index after it, with whether a backslash
