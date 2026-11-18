@@ -353,13 +353,23 @@ impl Drop for Denied {
     }
 }
 fn find_subtree(pin: &QuerySession, tree: &Tree, live: bool) -> Vec<Vec<u8>> {
+    find_in(pin, tree, &["tree/sub", "-type", "f", "-print"], live)
+}
+
+/// `tree -name late.txt -print`, a find the name index's postings could
+/// answer: they hold only catalogued rows, so a live scope below `tree` must
+/// send it to the walk, whose live fallback finds the unobserved file. The
+/// start is above the live scope so that postings would be the plan: an
+/// opaque `tree/sub` alone counts no rows, and so plans a walk anyway.
+fn find_late(pin: &QuerySession, tree: &Tree) {
+    let found = find_in(pin, tree, &["tree", "-name", "late.txt", "-print"], false);
+    assert_eq!(found, vec![b"tree/sub/late.txt".to_vec()]);
+}
+
+fn find_in(pin: &QuerySession, tree: &Tree, args: &[&str], live: bool) -> Vec<Vec<u8>> {
+    let args: Vec<_> = args.iter().map(std::ffi::OsString::from).collect();
     let plan = Plan::parse_at(
-        &[
-            "tree/sub".into(),
-            "-type".into(),
-            "f".into(),
-            "-print".into(),
-        ],
+        &args,
         &tree.0,
         SystemTime::now(),
         &ferret_query::find::ProcessOptions::default(),
@@ -394,7 +404,6 @@ fn an_unreadable_ferretignore_retains_real_old_rows_and_find_uses_live_fallback(
     assert_eq!(report.report.protected_scopes, 1);
     let retained = engine.pin();
     assert_projection(&retained, &tree);
-    assert!(!retained.name_index().can_accelerate_find());
     let scope = tree.root().join("sub").as_os_str().as_bytes().to_vec();
     let resolved = retained.catalog().resolve(&scope).unwrap();
     let ferret_catalog::Target::Inode(id) = resolved.target else {
@@ -437,6 +446,7 @@ fn an_unreadable_ferretignore_retains_real_old_rows_and_find_uses_live_fallback(
         find_subtree(&retained, &tree, true)
     );
     assert!(find_subtree(&retained, &tree, false).contains(&b"tree/sub/late.txt".to_vec()));
+    find_late(&retained, &tree);
     engine.refresh(request(&engine, &tree), &options()).unwrap();
     tree.oracle(&engine.pin());
 }
@@ -454,7 +464,6 @@ fn directory_eacces_removes_old_children_and_the_opaque_row_keeps_live_fallback(
     assert_eq!(report.report.protected_scopes, 0);
     let opaque = engine.pin();
     assert_projection(&opaque, &tree);
-    assert!(!opaque.name_index().can_accelerate_find());
     let resolved = opaque
         .catalog()
         .resolve(denied.0.as_os_str().as_bytes())
@@ -477,6 +486,7 @@ fn directory_eacces_removes_old_children_and_the_opaque_row_keeps_live_fallback(
         find_subtree(&opaque, &tree, true)
     );
     assert!(find_subtree(&opaque, &tree, false).contains(&b"tree/sub/late.txt".to_vec()));
+    find_late(&opaque, &tree);
     engine.refresh(request(&engine, &tree), &options()).unwrap();
     tree.oracle(&engine.pin());
 }
@@ -886,11 +896,14 @@ fn generated_create_move_hardlink_ignore_retention_and_epoch_name_sequences_matc
                     ),
                     Err(ferret_query::RunError::Stale(_))
                 ));
-                assert!(
-                    old.name_index()
-                        .select(current.catalog(), None, &[], |_| true)
-                        .is_err()
-                );
+                assert!(matches!(
+                    Query::parse("", SystemTime::now()).unwrap().name_selection(
+                        current.catalog(),
+                        old.name_index(),
+                        None
+                    ),
+                    Err(ferret_query::RunError::Stale(_))
+                ));
             }
         }
         engine.refresh(request(&engine, &tree), &options()).unwrap();
@@ -992,15 +1005,20 @@ fn rare_scoped_postings_become_a_common_scope_walk_when_delta_births_change_the_
         else {
             panic!("scope")
         };
-        pin.name_index()
-            .select(
+        // A case-sensitive glob on the needle: a prefix test, as these
+        // names hold no glob metacharacters.
+        let mut prefix = b"case:".to_vec();
+        prefix.extend_from_slice(needle);
+        prefix.push(b'*');
+        Query::from_args([prefix], SystemTime::now())
+            .unwrap()
+            .name_selection(
                 pin.catalog(),
+                pin.name_index(),
                 Some(Handle {
                     generation: pin.generation(),
                     id: dir,
                 }),
-                &[],
-                |name| name.starts_with(needle),
             )
             .unwrap()
     };
@@ -1112,11 +1130,14 @@ fn an_independent_catalog_incarnation_cannot_reuse_another_name_term_base() {
         current.generation().incarnation
     );
     let adopted = ferret_query::NameIndex::adopt(current.catalog(), Some(old.name_index()));
-    assert!(
-        old.name_index()
-            .select(current.catalog(), None, &[], |_| true)
-            .is_err()
-    );
+    assert!(matches!(
+        Query::parse("", SystemTime::now()).unwrap().name_selection(
+            current.catalog(),
+            old.name_index(),
+            None
+        ),
+        Err(ferret_query::RunError::Stale(_))
+    ));
     assert!(old.name_index().warm(current.catalog()).is_err());
     let query = Query::parse("name-term:receipt", SystemTime::now()).unwrap();
     let mut rows = Vec::new();

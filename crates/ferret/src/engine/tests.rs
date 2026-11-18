@@ -963,16 +963,15 @@ fn root_scope(tree: &Tree, view: &QuerySession) -> (ferret_query::NamePlan, Opti
             })
             .sum()
     }
-    let selection = view
-        .name_index()
-        .select(
+    let exact = Query::parse(r"case:re:^needle\.txt$", SystemTime::now()).unwrap();
+    let selection = exact
+        .name_selection(
             catalog,
+            view.name_index(),
             Some(ferret_catalog::Handle {
                 generation: catalog.generation(),
                 id: root,
             }),
-            &[],
-            |name| name == b"needle.txt",
         )
         .unwrap();
     (

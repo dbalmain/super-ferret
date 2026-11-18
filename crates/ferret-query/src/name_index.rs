@@ -275,14 +275,6 @@ impl NameIndex {
         *self.counts.entry(key).or_default() -= 1;
     }
 
-    /// A postings find source must not bypass live fallback or its diagnostics.
-    pub fn can_accelerate_find(&self) -> bool {
-        !self.live_scopes
-    }
-
-    pub fn generation(&self) -> Generation {
-        self.generation
-    }
     /// Cumulative plan selections and estimated candidates across adopted
     /// generations of this resident planner.
     pub fn counters(&self) -> (u64, u64, u64) {
@@ -341,7 +333,7 @@ impl NameIndex {
     /// distinct names. The predicate preserves substring/glob/regex semantics.
     /// A name the view suppressed more rows of than the table counts is a
     /// corrupt name table, which only its full check would otherwise find.
-    pub fn select(
+    pub(crate) fn select(
         &self,
         catalog: &Catalog,
         scope: Option<Handle<InoId>>,
@@ -417,6 +409,33 @@ impl NameIndex {
             generation: self.generation,
             scope,
         })
+    }
+
+    /// The rows below `scope` whose names `matches`, for a find that would
+    /// otherwise walk it: `None` when find must walk after all. A live scope
+    /// anywhere needs the walk's live fallback and diagnostics; a scope walk
+    /// plan's rows are the whole scope, which find would re-test one path at
+    /// a time for more than its walk costs; and a stale view falls back like
+    /// any other. A corrupt name table is an error, as for
+    /// [`NameIndex::select`].
+    pub(crate) fn find_rows(
+        &self,
+        catalog: &Catalog,
+        scope: Handle<InoId>,
+        matches: impl FnMut(&[u8]) -> bool,
+    ) -> Result<Option<Vec<NameId>>, RunError> {
+        if self.live_scopes {
+            return Ok(None);
+        }
+        let selection = match self.select(catalog, Some(scope), &[], matches) {
+            Ok(selection) => selection,
+            Err(RunError::Stale(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if selection.estimate.plan != NamePlan::Postings {
+            return Ok(None);
+        }
+        Ok(selection.rows(catalog).ok())
     }
 
     /// The distinct-name keys holding every one of `terms`, ascending.
