@@ -9060,8 +9060,9 @@ option that removes the cost rather than shrinking it.
 
 ## D154 — How much of the names writer's peak-memory work to keep
 
-**Status: answered A (Dave, 2026-11-18): keep all of it.** Merging with the
-`writer-peak` branch after its codex round-1 fix.
+**Status: answered A (Dave, 2026-11-18): keep all of it.** Merged
+(6c059226) with the codex round-1 fix for skewed prefixes and a byte fixture
+pinning D149's format. B′ measured as estimated, so the answer stands.
 
 **Question:** The D149 names writer's peak can fall by 116 MiB at 10.166M
 distinct names (1,790 to 1,674 MiB, -6.5%) with commit time and catalog bytes
@@ -9072,7 +9073,7 @@ change. Should all of it ship, or a smaller cut?
 | --- | --- | --- |
 | A. Keep all | -116 MiB | A block-head sentinel (`HEAD`) in the layout's `shared` array, a `Places` walker that re-derives record offsets, keys read back from the image, and one shared entry-buffer pool |
 | B. Sort rewrite, buffer pool and eight parts per thread only | About -50 MiB (the records pass becomes the peak) | About 40 fewer lines than A |
-| B′. A, but keep base's per-name key array through record writing | About -77 MiB (estimate; being measured) | Removes the sentinel, `Places` and the read-back; costs 4 B per distinct name |
+| B′. A, but keep base's per-name key array through record writing | -76 MiB measured (1,713 against A's 1,675 MiB; branch `writer-peak-keys`, 58 fewer lines) | Removes the sentinel, `Places` and the read-back; costs 4 B per distinct name |
 | C. Revert | 0 | None |
 
 Recommendation: A. The interface is unchanged and the complexity stays in
@@ -9128,7 +9129,14 @@ shell is one with such a `--`, for example `[0-9--4]`.
 
 ## D156 — Whether a refused thread reaches the user by one route
 
-**Status: answered A (Dave, 2026-11-18); in progress on branch `fix-threads2`.**
+**Status: answered A (Dave, 2026-11-18); acted on (merged 8def94fe).**
+`Started` is gone; `spawn_up_to` returns its handles and records one
+`Shortfall` at the first refusal, whose `started` counts this call's starts
+only. Grep wraps its completion and walk calls in `noting` and warns once:
+"the system refused a thread; the search continued on fewer". Find stays
+silent on a refused thread, as before (its `on_refused` was `None`); a find
+warning would be a new visible change, left for a report that asks for it.
+ferret-threads' public items went from 15 to 14.
 
 **Question:** Should `ferret-threads` drop `Started`, so that every refused
 thread is reported through the `noting` collector, at the cost of D108's
