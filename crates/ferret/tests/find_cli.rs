@@ -1808,7 +1808,7 @@ fn a_dotdot_that_leaves_and_reenters_coverage_still_resolves() {
 const FULL: &str = "No space left on device (os error 28)";
 
 #[test]
-fn a_stdout_write_error_names_standard_output() {
+fn a_stdout_write_error_says_writing_stdout() {
     // The start is `d`, not `.`: the label is the target, never an entry or
     // a placeholder.
     let tree = CommandTree::new("stdout-full");
@@ -1821,7 +1821,7 @@ fn a_stdout_write_error_names_standard_output() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        format!("ferret: find: standard output: {FULL}\n"),
+        format!("ferret: find: writing stdout: {FULL}\n"),
     );
 }
 

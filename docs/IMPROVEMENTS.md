@@ -931,10 +931,9 @@ warnings.
   2026-11-15 in item 19's review; exit codes match). On a full disk the
   daemon prints `ferret: search: writing stdout: …`, in-process search
   prints `ferret: writing results: …` (`search.rs`, off limits by standing
-  instruction). Daemon find prints `ferret: find: writing stdout: …`;
-  in-process find now labels the failed target, `ferret: find: standard
-  output: …` (and `ferret: find: <file>: …` for `-fprint` and friends), so
-  the two still differ in wording for stdout.
+  instruction). Find now agrees: in-process and daemon both print
+  `ferret: find: writing stdout: …`, and in-process names a failed
+  `-fprint`-style file as `ferret: find: <file>: …`.
 
 ## Not surveyed in depth
 

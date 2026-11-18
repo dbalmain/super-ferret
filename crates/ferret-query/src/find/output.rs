@@ -328,8 +328,9 @@ pub(super) struct Record {
     files: Vec<(super::action::SharedFile, OutputBuffer)>,
 }
 
-/// How an output error names standard output.
-pub(super) const STDOUT_LABEL: &str = "standard output";
+/// How an output error names standard output, in the words every other
+/// command and the daemon use: `ferret: find: writing stdout: …`.
+pub(super) const STDOUT_LABEL: &str = "writing stdout";
 
 /// An output error carrying the label of the target that failed: standard
 /// output, or an output file's path as the command line gave it. It displays
