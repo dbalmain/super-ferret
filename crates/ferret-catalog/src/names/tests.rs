@@ -230,6 +230,46 @@ fn containing_agrees_with_a_filter_over_every_name() {
     }
 }
 
+/// Names of the longest length a row holds, `u16::MAX` bytes, so a block's
+/// head spans many units, with a short name between their two rows.
+#[test]
+fn names_of_the_longest_length_round_trip() {
+    let long = vec![b'h'; usize::from(u16::MAX)];
+    let rows = vec![long.clone(), b"i".to_vec(), long.clone()];
+    let image = image(&rows, 1);
+    let names = Names::open(&image, rows.len() as u32).unwrap();
+    assert_eq!(names.verify(), Ok(()));
+    for (row, name) in rows.iter().enumerate() {
+        assert_eq!(names.name(NameId(row as u32)), &name[..], "row {row}");
+    }
+    let key = names.key(NameId(0));
+    assert_eq!(names.key(NameId(2)), key);
+    // The long name alone fills 128 units, so its block spans more.
+    let (at, end) = names.span(key.block());
+    assert!(end - at > 128 * UNIT, "{} units", (end - at) / UNIT);
+    let mut got = Vec::new();
+    names.rows_of(&[key], &mut got);
+    assert_eq!(got, [0, 2]);
+}
+
+/// A needle longer than a test search chunk is found whole: names join a
+/// block at a time, never split, so the chunk is no limit on a match.
+#[test]
+fn a_needle_longer_than_a_chunk_finds_its_name() {
+    let needle = vec![b'a'; super::search::CHUNK + 1];
+    let rows = vec![needle.clone(), b"b".to_vec()];
+    let image = image(&rows, 1);
+    let names = Names::open(&image, rows.len() as u32).unwrap();
+    let mut got = Vec::new();
+    names.containing(
+        |hay, from| {
+            (from..=hay.len().checked_sub(needle.len())?).find(|&s| hay[s..].starts_with(&needle))
+        },
+        &mut got,
+    );
+    assert_eq!(got, [names.key(NameId(0))]);
+}
+
 #[test]
 fn a_build_is_the_same_bytes_on_any_number_of_threads() {
     // Enough rows for the split to cut several parts, names sharing their
