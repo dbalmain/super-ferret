@@ -328,6 +328,51 @@ pub(super) struct Record {
     files: Vec<(super::action::SharedFile, OutputBuffer)>,
 }
 
+/// How an output error names standard output.
+pub(super) const STDOUT_LABEL: &str = "standard output";
+
+/// An output error carrying the label of the target that failed: standard
+/// output, or an output file's path as the command line gave it. It displays
+/// as the wrapped error, since the host prints the label itself.
+#[derive(Debug)]
+struct TargetError {
+    label: PathBuf,
+    error: io::Error,
+}
+impl std::fmt::Display for TargetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+impl std::error::Error for TargetError {}
+
+/// Labels an error with the target it was writing, unless the error already
+/// names one (a spill file's own fault, or an inner label).
+pub(super) fn labelled(label: &Path, error: io::Error) -> io::Error {
+    if error_path(&error).is_some() {
+        return error;
+    }
+    io::Error::new(
+        error.kind(),
+        TargetError {
+            label: label.to_owned(),
+            error,
+        },
+    )
+}
+
+/// What an output error should be reported against: its spill file or its
+/// target's label.
+pub(super) fn error_path(error: &io::Error) -> Option<&Path> {
+    let inner = error.get_ref()?;
+    if let Some(target) = inner.downcast_ref::<TargetError>() {
+        return Some(target.label.as_path());
+    }
+    inner
+        .downcast_ref::<SpillError>()
+        .map(|spill| spill.path.as_path())
+}
+
 /// The spill file an output error names, when the fault was in a capture's
 /// temporary file rather than its destination.
 pub fn spill_path(error: &io::Error) -> Option<&Path> {
@@ -392,7 +437,11 @@ pub(super) fn commit_stdout(
     buffer: &mut OutputBuffer,
     gate: &Mutex<()>,
 ) -> io::Result<()> {
-    commit(gate, || effects.output(buffer))
+    commit(gate, || {
+        effects
+            .output(buffer)
+            .map_err(|error| labelled(Path::new(STDOUT_LABEL), error))
+    })
 }
 
 fn commit(gate: &Mutex<()>, write: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
@@ -424,17 +473,16 @@ impl<E: Effects> EntryEffects<'_, E> {
             if self.quit.load(Ordering::Acquire) {
                 Ok(())
             } else {
-                let result = self.host.output(&mut self.record.stdout).and_then(|()| {
-                    for (file, spool) in &mut self.record.files {
-                        let mut guard = lock(file);
-                        let file = guard.as_mut().ok_or_else(|| {
-                            io::Error::other("output file target was not opened during preparation")
-                        })?;
-                        spool.emit(|bytes| file.write_all(bytes))?;
-                        file.flush()?;
-                    }
-                    Ok(())
-                });
+                let result = self
+                    .host
+                    .output(&mut self.record.stdout)
+                    .map_err(|error| labelled(Path::new(STDOUT_LABEL), error))
+                    .and_then(|()| {
+                        for (file, spool) in &mut self.record.files {
+                            file.write_record(spool)?;
+                        }
+                        Ok(())
+                    });
                 if quit {
                     self.quit.store(true, Ordering::Release);
                 }

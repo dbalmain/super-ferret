@@ -13,6 +13,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::output::OutputBuffer;
@@ -28,9 +29,70 @@ pub(super) enum Action {
     List(Target, std::time::SystemTime),
 }
 
-/// A shared, lazily-opened output file. `None` until `Target::open` runs
-/// during `prepare`'s ordered pass (#6).
-pub(super) type SharedFile = Arc<Mutex<Option<BufWriter<File>>>>;
+/// A shared, lazily-opened output file, opaque to hosts: they only pass it
+/// back to `Effects::file`. The writer is `None` until
+/// `Target::open` runs during `prepare`'s ordered pass (#6). Its errors are
+/// labelled with the path as given, and a failed file reports once.
+#[derive(Debug)]
+pub struct OutputFile {
+    label: PathBuf,
+    writer: Mutex<Option<BufWriter<File>>>,
+    failed: AtomicBool,
+}
+pub type SharedFile = Arc<OutputFile>;
+
+impl OutputFile {
+    pub(super) fn new(label: PathBuf) -> SharedFile {
+        Arc::new(Self {
+            label,
+            writer: Mutex::new(None),
+            failed: AtomicBool::new(false),
+        })
+    }
+
+    fn unopened() -> io::Error {
+        io::Error::other("output file target was not opened during preparation")
+    }
+
+    /// Runs a write against the opened writer. A file that already failed
+    /// was reported when it did; later work on it is dropped, not repeated.
+    fn with_writer(
+        &self,
+        write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if self.failed.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let mut guard = lock(&self.writer);
+        let Some(writer) = guard.as_mut() else {
+            return Err(Self::unopened());
+        };
+        write(writer).map_err(|error| {
+            self.failed.store(true, Ordering::Release);
+            super::output::labelled(&self.label, error)
+        })
+    }
+
+    pub(super) fn write_all(&self, bytes: &[u8]) -> io::Result<()> {
+        self.with_writer(|writer| writer.write_all(bytes))
+    }
+
+    /// Flushes what was committed; an unopened writer has nothing.
+    pub(super) fn flush(&self) -> io::Result<()> {
+        if lock(&self.writer).is_none() {
+            return Ok(());
+        }
+        self.with_writer(|writer| writer.flush())
+    }
+
+    /// Writes a captured record and flushes it.
+    pub(super) fn write_record(&self, record: &mut OutputBuffer) -> io::Result<()> {
+        self.with_writer(|writer| {
+            record.write_to(writer)?;
+            writer.flush()
+        })
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(super) enum Target {
@@ -66,7 +128,7 @@ impl Target {
         let Self::File(path, file) = self else {
             return Ok(());
         };
-        let mut guard = lock(file);
+        let mut guard = lock(&file.writer);
         if guard.is_some() {
             return Ok(());
         }
@@ -114,12 +176,7 @@ pub(super) struct State {
 
 fn flush_files(files: &[SharedFile]) -> io::Result<()> {
     for file in files {
-        // `None` here means this target's `prepare`-time open is the one
-        // still pending (or failed and already reported); either way there
-        // is nothing committed yet to flush.
-        if let Some(writer) = lock(file).as_mut() {
-            writer.flush()?;
-        }
+        file.flush()?;
     }
     Ok(())
 }

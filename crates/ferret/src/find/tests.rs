@@ -1,5 +1,4 @@
 #![allow(clippy::disallowed_methods)] // tests start plain threads
-use std::io::BufWriter;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
@@ -201,11 +200,7 @@ fn spilled_file_record_excludes_a_short_record_between_destination_writes() {
         fn error(&mut self, error: &WalkError) {
             panic!("{error:?}");
         }
-        fn file(
-            &mut self,
-            file: &Arc<Mutex<Option<BufWriter<std::fs::File>>>>,
-            bytes: &[u8],
-        ) -> io::Result<()> {
+        fn file(&mut self, file: &ferret_query::find::SharedFile, bytes: &[u8]) -> io::Result<()> {
             self.cli.file(file, bytes)?;
             if !self.emitted.swap(true, Ordering::SeqCst) {
                 short_record(&self.plan, &self.short, self.cli.clone());

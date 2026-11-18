@@ -15,13 +15,13 @@ mod zone;
 
 use ferret_catalog::{Fields, Tree};
 use ferret_glob::Glob;
-use ferret_threads::lock;
 use std::ffi::OsString;
 use std::io;
 use std::path::Path;
 
 pub use zone::{ZoneDiagnostic, zone_diagnostic};
 
+pub use action::SharedFile;
 pub use output::{OutputBuffer, spill_path};
 pub use parse::{ParseError, Plan};
 pub use walk::{
@@ -291,12 +291,7 @@ pub trait Effects {
     }
     /// Writes an output-file record through the evaluator's entry adapter.
     fn file(&mut self, file: &action::SharedFile, bytes: &[u8]) -> io::Result<()> {
-        use std::io::Write;
-        let mut guard = lock(file);
-        let writer = guard.as_mut().ok_or_else(|| {
-            io::Error::other("output file target was not opened during preparation")
-        })?;
-        writer.write_all(bytes)
+        file.write_all(bytes)
     }
     /// Prompts and reads one answer line. Only initial y/Y is yes in C locale.
     fn confirm(&mut self, program: &std::ffi::OsStr, path: &Path) -> io::Result<bool> {
