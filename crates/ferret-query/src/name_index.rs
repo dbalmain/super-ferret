@@ -8,9 +8,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use ferret_catalog::{
-    Catalog, Generation, Handle, InoId, NameId, NameKey, Names, PackedNameLists, PackedStrings,
-    RetryFromCurrent, Target,
+    Catalog, DecodeError, Generation, Handle, InoId, NameId, NameKey, Names, OpenError,
+    PackedNameLists, PackedStrings, RetryFromCurrent, Target,
 };
+
+use crate::RunError;
 
 /// Candidate work, before the ordinary exact evaluator and output transaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -265,6 +267,14 @@ impl NameIndex {
         }
     }
 
+    /// Uncounts one more row of `key`, as a checkpoint whose counts claim
+    /// fewer rows than the view suppressed would: a corrupt counts section
+    /// must be signed to load, and this crate cannot sign one.
+    #[cfg(test)]
+    pub(crate) fn uncount(&mut self, key: NameKey) {
+        *self.counts.entry(key).or_default() -= 1;
+    }
+
     /// A postings find source must not bypass live fallback or its diagnostics.
     pub fn can_accelerate_find(&self) -> bool {
         !self.live_scopes
@@ -329,38 +339,48 @@ impl NameIndex {
 
     /// Terms constrain the distinct table first; an empty slice scans all
     /// distinct names. The predicate preserves substring/glob/regex semantics.
+    /// A name the view suppressed more rows of than the table counts is a
+    /// corrupt name table, which only its full check would otherwise find.
     pub fn select(
         &self,
         catalog: &Catalog,
         scope: Option<Handle<InoId>>,
         terms: &[&[u8]],
         mut matches: impl FnMut(&[u8]) -> bool,
-    ) -> Result<NameSelection, RetryFromCurrent> {
-        catalog.generation().check(self.generation)?;
+    ) -> Result<NameSelection, RunError> {
+        catalog
+            .generation()
+            .check(self.generation)
+            .map_err(RunError::Stale)?;
         let scope = scope
             .map(|handle| catalog.checked_inode(handle))
-            .transpose()?;
+            .transpose()
+            .map_err(RunError::Stale)?;
         let names = catalog.name_table();
         let mut keys = Vec::new();
         let mut hits = 0u64;
         let mut keep = |key: NameKey, name: &[u8], rows: u32| {
             let count = i64::from(rows) + self.counts.get(&key).copied().unwrap_or(0);
-            assert!(count >= 0, "negative effective posting count");
+            let Ok(count) = u64::try_from(count) else {
+                return ControlFlow::Break(());
+            };
             if count != 0 && matches(name) {
-                hits += count as u64;
+                hits += count;
                 keys.push(key);
             }
+            ControlFlow::Continue(())
         };
-        if terms.is_empty() {
-            names.scan(None, |key, name, rows| {
-                keep(key, name, rows);
-                ControlFlow::Continue(())
-            });
-        } else {
-            names.scan(Some(&self.term_keys(&names, terms)), |key, name, rows| {
-                keep(key, name, rows);
-                ControlFlow::Continue(())
-            });
+        let only = (!terms.is_empty()).then(|| self.term_keys(&names, terms));
+        let mut corrupt = false;
+        names.scan(only.as_deref(), |key, name, rows| {
+            let flow = keep(key, name, rows);
+            corrupt = flow.is_break();
+            flow
+        });
+        if corrupt {
+            return Err(RunError::Open(OpenError::Decode(DecodeError::Corrupt(
+                "names",
+            ))));
         }
         let mut delta = Vec::new();
         for (name, rows) in &self.delta {

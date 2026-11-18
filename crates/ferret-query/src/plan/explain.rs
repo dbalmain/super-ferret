@@ -36,8 +36,7 @@ impl Estimate<'_> {
         Ok(Bounds {
             possible: self
                 .index
-                .select(self.catalog, None, &[], |name| test.matches(name))
-                .map_err(RunError::Stale)?
+                .select(self.catalog, None, &[], |name| test.matches(name))?
                 .estimate
                 .hits
                 .min(self.live),

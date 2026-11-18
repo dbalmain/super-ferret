@@ -160,7 +160,7 @@ impl Query {
         catalog: &Catalog,
         index: &crate::NameIndex,
         scope: Option<ferret_catalog::Handle<InoId>>,
-    ) -> Result<crate::name_index::NameSelection, ferret_catalog::RetryFromCurrent> {
+    ) -> Result<crate::name_index::NameSelection, RunError> {
         let terms: Vec<_> = self
             .names
             .iter()
@@ -220,9 +220,7 @@ impl Query {
         if scope.is_none() && self.names.is_empty() && self.driver.is_none() {
             return self.s1_run(catalog, stopped, emit);
         }
-        let mut selection = self
-            .name_selection(catalog, index, scope)
-            .map_err(RunError::Stale)?;
+        let mut selection = self.name_selection(catalog, index, scope)?;
         if let Some(plan) = forced {
             selection.estimate.plan = plan;
         }

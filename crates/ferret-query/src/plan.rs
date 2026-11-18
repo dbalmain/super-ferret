@@ -432,9 +432,7 @@ impl Query {
         if self.names.is_empty() && self.driver.is_none() {
             return Ok(u64::from(catalog.name_count()));
         }
-        let selection = self
-            .name_selection(catalog, index, None)
-            .map_err(RunError::Stale)?;
+        let selection = self.name_selection(catalog, index, None)?;
         Ok(selection.estimate.hits)
     }
 

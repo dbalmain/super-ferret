@@ -108,10 +108,7 @@ fn name_query_samples(
         generation: catalog.generation(),
         id,
     });
-    let estimate = query
-        .name_selection(catalog, index, scope)
-        .map_err(|_| "stale query index")?
-        .estimate;
+    let estimate = query.name_selection(catalog, index, scope)?.estimate;
     let (mut times, mut firsts, mut count) = (Vec::new(), Vec::new(), 0);
     for sample in 0..6 {
         let started = Instant::now();
