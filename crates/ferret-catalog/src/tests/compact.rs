@@ -160,13 +160,6 @@ fn pinned_unloaded_readers_and_unchanged_sequence_handles_survive_dense_remappin
         })
         .is_err()
     );
-    assert!(
-        new.checked_name(Handle {
-            generation,
-            id: crate::NameId(u32::MAX)
-        })
-        .is_err()
-    );
     assert_eq!(new.next_inode().0, new.inode_count());
     assert_eq!(new.next_name().0, new.name_count());
     assert_eq!(new.next_doc(), old.next_doc());

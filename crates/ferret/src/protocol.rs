@@ -120,7 +120,6 @@ pub(crate) enum Op {
     Find,
     Grep,
     Status,
-    Reload,
     Index,
     IndexRebuild,
     RootsRemove,
@@ -133,7 +132,6 @@ impl Op {
             Self::Find => "find",
             Self::Grep => "grep",
             Self::Status => "status",
-            Self::Reload => "reload",
             Self::Index => "index",
             Self::IndexRebuild => "index-rebuild",
             Self::RootsRemove => "roots-remove",
@@ -146,7 +144,6 @@ impl Op {
             "find" => Some(Op::Find),
             "grep" => Some(Op::Grep),
             "status" => Some(Op::Status),
-            "reload" => Some(Op::Reload),
             "index" => Some(Op::Index),
             "index-rebuild" => Some(Op::IndexRebuild),
             "roots-remove" => Some(Op::RootsRemove),
@@ -324,7 +321,7 @@ fn request_args(fields: &[(String, Value)], op: &Op) -> Result<Vec<Vec<u8>>, Req
         }
         Some(_) => Err(RequestErrorKind::InvalidField("args")),
         // Control requests take no arguments; queries must say theirs.
-        None if matches!(op, Op::Status | Op::Reload) => Ok(Vec::new()),
+        None if *op == Op::Status => Ok(Vec::new()),
         None => Err(RequestErrorKind::MissingField("args")),
     }
 }

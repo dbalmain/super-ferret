@@ -98,7 +98,7 @@ impl LazyCatalog {
             })
             .sum();
         if bytes >= PREFETCH_BYTES {
-            self.prefetch(&[]);
+            self.prefetch();
         }
         self.load(&SECTIONS)?;
         if let Some(o) = &self.overlay {
@@ -239,14 +239,14 @@ impl LazyCatalog {
         }
     }
 
-    /// Reads and checks the sections but `skip` on a few threads, ignoring
+    /// Reads and checks every section on a few threads, ignoring
     /// failures: [`Self::load_all`] then finds them loaded, and loads any
     /// that failed again in order, so it reports what a serial load would.
     /// Each section with nothing to wait for heads a chain, and every other
     /// section follows its largest need in that need's chain, at any depth,
     /// so it starts as soon as the need is checked rather than when every
     /// chain is. Longest chains go first.
-    fn prefetch(&self, skip: &[Section]) {
+    fn prefetch(&self) {
         const WORKERS: usize = 4;
         let size = |section: Section| {
             let (start, end) = self.layout.range(section);
@@ -254,12 +254,12 @@ impl LazyCatalog {
         };
         let mut chains: Vec<Vec<Section>> = Vec::new();
         let mut chain_of = [None; SECTIONS.len()];
-        let mut pending: Vec<_> = SECTIONS.into_iter().filter(|s| !skip.contains(s)).collect();
+        let mut pending = SECTIONS.to_vec();
         // Needs are acyclic, so each pass places at least one section.
         while !pending.is_empty() {
             let before = pending.len();
             pending.retain(|&section| {
-                let needs = section.needs().iter().filter(|n| !skip.contains(n));
+                let needs = section.needs().iter();
                 if needs.clone().any(|&n| chain_of[n as usize].is_none()) {
                     return true;
                 }

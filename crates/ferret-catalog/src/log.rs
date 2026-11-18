@@ -310,7 +310,7 @@ fn read_envelope(
     let mut head = [0; 64];
     file.read_exact_at(&mut head, at).map_err(io_error)?;
     if &head[..8] != TX_MAGIC
-        || !matches!(u32_at(&head, 8), 5 | crate::format::VERSION)
+        || u32_at(&head, 8) != crate::format::VERSION
         || head[52..64] != [0; 12]
     {
         return Err(corrupt("log transaction header"));

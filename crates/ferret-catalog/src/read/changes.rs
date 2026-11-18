@@ -19,7 +19,6 @@ impl Catalog {
     /// Name rows the selected overlay replaced since the checkpoint, each
     /// with whether it is live in this view: tombstones included, also for
     /// names born earlier in the epoch. Bounded by the overlay's name rows.
-    /// Requires Names.
     pub fn changed_names(&self) -> impl Iterator<Item = (NameId, bool)> + '_ {
         self.overlay
             .iter()

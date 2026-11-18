@@ -382,24 +382,24 @@ impl Catalog {
     pub fn base_name_count(&self) -> u32 {
         self.layout.names as u32
     }
-    /// Live inode ids; requires a section loading the Life projection.
+    /// Live inode ids.
     pub fn inode_ids(&self) -> impl Iterator<Item = InoId> + '_ {
         (0..self.next_inode().0)
             .filter(|&id| self.is_live_inode(InoId(id)))
             .map(InoId)
     }
-    /// Live directories; requires Names (or Links for base kinds).
+    /// Live directories.
     pub fn dir_ids(&self) -> impl Iterator<Item = InoId> + '_ {
         self.inode_ids().filter(|&id| self.is_directory(id))
     }
-    /// Whether an epoch inode is live. Requires Life when a log is present.
+    /// Whether an epoch inode is live.
     pub fn is_live_inode(&self, id: InoId) -> bool {
         self.overlay
             .as_ref()
             .map_or(id.0 < self.base_inode_count(), |o| o.live_inode(id.0))
     }
     /// Indexed names referring to a live inode, independent of `st_nlink`.
-    /// Requires Names; the base inverse is cached and log LifePut replaces it.
+    /// The base inverse is cached and log LifePut replaces it.
     pub fn indexed_name_count(&self, id: InoId) -> u32 {
         if !self.is_live_inode(id) {
             return 0;
@@ -440,7 +440,7 @@ impl Catalog {
                 .is_none_or(|o| !o.namespace().suppresses(id.0))
     }
     /// Contiguous effective delta heap and explicit (offset, epoch id) spans.
-    /// Requires Names. The base heap is never copied here.
+    /// The base heap is never copied here.
     pub fn delta_names(&self) -> (&[u8], &[(usize, u32)]) {
         self.overlay.as_ref().map_or((&[][..], &[][..]), |o| {
             (&o.namespace().heap, &o.namespace().spans)
@@ -481,13 +481,6 @@ impl Catalog {
         Ok(handle.id)
     }
 
-    /// Resolves a checked name handle only after validating its source view.
-    pub fn checked_name(&self, handle: Handle<NameId>) -> Result<NameId, RetryFromCurrent> {
-        self.generation().check(handle.generation)?;
-        assert!(handle.id.0 < self.next_name().0, "name handle out of range");
-        Ok(handle.id)
-    }
-
     /// The published snapshot path, for diagnostics and benchmark I/O.
     /// Readers retain a descriptor; reopening this path does not pin a view.
     pub fn snapshot_path(dir: &Path) -> Result<Option<PathBuf>, OpenError> {
@@ -500,7 +493,7 @@ impl Catalog {
         ))))
     }
 
-    /// Last trustworthy subtree sequence. Requires RetainedAt.
+    /// Last trustworthy subtree sequence.
     pub fn retained_at(&self, dir: InoId) -> Option<u64> {
         if let Some(Record::DirPut { retained_at, .. }) = self.ns_record(overlay::DIR, dir.0) {
             return *retained_at;
@@ -510,7 +503,7 @@ impl Catalog {
             .nullable(dir.0 as usize)
     }
 
-    /// Writer policy fingerprint. Requires Policy.
+    /// Writer policy fingerprint.
     pub fn policy(&self) -> Hash {
         if let Some(Record::PolicyPut { hash }) = self.ns_record(overlay::POLICY, 0) {
             return *hash;
@@ -520,8 +513,7 @@ impl Catalog {
         fingerprint
     }
 
-    /// Indexed inode reference count for a live document. Requires DocRefs
-    /// (which loads Docs and Doc for validation).
+    /// Indexed inode reference count for a live document.
     pub fn doc_references(&self, id: DocId) -> Option<u32> {
         match self.family_record(Family::Docs, overlay::DOC, id.0) {
             Some(Record::DocPut { references, .. }) => return Some(*references),
