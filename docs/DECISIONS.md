@@ -9055,3 +9055,28 @@ content search on catalogs of 5M+ names is a common path; then B, the only
 option that removes the cost rather than shrinking it.
 
 > Dave (2026-11-18, on the decisions page): agrees. **Answer: A.**
+
+## D154 — How much of the names writer's peak-memory work to keep
+
+**Status: answered A (Dave, 2026-11-18): keep all of it.** Merging with the
+`writer-peak` branch after its codex round-1 fix.
+
+**Question:** The D149 names writer's peak can fall by 116 MiB at 10.166M
+distinct names (1,790 to 1,674 MiB, -6.5%) with commit time and catalog bytes
+unchanged, at +89 net product lines inside `names/build.rs` and no interface
+change. Should all of it ship, or a smaller cut?
+
+| Option | Peak saving at 10.166M | Cost |
+| --- | --- | --- |
+| A. Keep all | -116 MiB | A block-head sentinel (`HEAD`) in the layout's `shared` array, a `Places` walker that re-derives record offsets, keys read back from the image, and one shared entry-buffer pool |
+| B. Sort rewrite, buffer pool and eight parts per thread only | About -50 MiB (the records pass becomes the peak) | About 40 fewer lines than A |
+| B′. A, but keep base's per-name key array through record writing | About -77 MiB (estimate; being measured) | Removes the sentinel, `Places` and the read-back; costs 4 B per distinct name |
+| C. Revert | 0 | None |
+
+Recommendation: A. The interface is unchanged and the complexity stays in
+one file. The build's own plan already peaks at about 1,565 MiB, so no option
+can go much lower by this route. The fact that would reverse it: if
+`build.rs`'s line count or a bug in the sentinel and `Places` path costs more
+than about 40-60 MiB per checkpoint is worth, take B′ (or B).
+
+> Dave (2026-11-18, on the decisions page): agrees. **Answer: A.**

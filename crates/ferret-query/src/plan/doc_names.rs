@@ -1,6 +1,13 @@
 //! [`DocNames`]: the DocId → names inverse a content query emits rows
 //! through, built once per catalog generation and adopted across an
 //! overlay's small changes rather than rebuilt.
+//!
+//! Built from the catalog per query, never stored (D153 A, 2026-11-18): the
+//! full build passes every name, about 220 ms at 12.6M names and 24 ms at
+//! 1.7M, which only a one-shot content search pays; the daemon caches it.
+//! Revisit if one-shot content search on catalogs of 5M+ names becomes a
+//! common path: D153 B stores the inverse in the checkpoint, for about 6-9%
+//! of the file.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
