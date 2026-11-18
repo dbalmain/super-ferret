@@ -9080,3 +9080,28 @@ can go much lower by this route. The fact that would reverse it: if
 than about 40-60 MiB per checkpoint is worth, take B′ (or B).
 
 > Dave (2026-11-18, on the decisions page): agrees. **Answer: A.**
+
+## D155 — Whether search-glob brackets keep `--` subtraction
+
+**Status: recommended A, no code change; open for Dave (2026-11-18).**
+
+**Question:** Before the glob engine moved into `ferret-glob` (D147 C, merged
+`3b8b898e`), search globs lowered to a regex, and an interior `-` passed
+through unescaped, so regex's `--` class subtraction was reachable:
+`[0-9--4]` meant 0-9 without 4. The shared bracket assembler reads it as a
+union (`0-9` plus the range `-`..`4`), and `[a--b]` is now a reversed-range
+error. Should Search classes keep the union reading?
+
+Evidence: the old doc called `[...]` a byte class with everything else
+literal; a test pins "regex syntax in a glob is literal"; no test, DESIGN or
+DECISIONS entry mentions subtraction; none of the 3,425 queries in Dave's
+query log on 2026-11-18 puts `--` inside a bracket.
+
+| Option | Buys | Costs |
+| --- | --- | --- |
+| A. Keep union (current) | One bracket grammar for all four dialects, as POSIX shells read brackets; no code | A silent change for anyone who wrote `--` in a search class |
+| B. Restore subtraction for Search only | Identical results to before the merge | About 20-30 lines in `class.rs`, a dialect-table row, precedence tests; an operator no shell glob has |
+| C. Refuse an interior `--` followed by another byte in Search | An error instead of a changed answer | A special case that must still accept `[+--]` |
+
+Recommendation: A. The fact that would change it: search queries that rely
+on subtraction (then B), or that use `--` in brackets at all (then C).

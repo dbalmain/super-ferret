@@ -26,8 +26,8 @@
 //! plus the range `-`..`4`. Search classes used to reach the regex crate's
 //! `--` class subtraction by accident through the regex lowering this crate
 //! replaced; nothing documented or tested it, and none of 3,425 logged
-//! queries used it (2026-11-18, decisions page G1 A). Revisit if queries
-//! that rely on it turn up: G1 B restores it for Search, G1 C refuses it.
+//! queries used it (D155 A). Revisit if queries
+//! that rely on it turn up: D155 B restores it for Search, C refuses it.
 
 use crate::{Class, Dialect, Error};
 
