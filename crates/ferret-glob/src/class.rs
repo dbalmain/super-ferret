@@ -74,8 +74,12 @@ pub(crate) fn parse(
             break next;
         }
         let delimiter = pattern.get(next).copied();
+        // In git a `[` ending a range is the range's end byte, whatever
+        // follows, so `[a-[:alpha:]]` is `a`, then `:alpha:` as plain
+        // members, closed by the first `]`.
+        let range_end = dialect == Dialect::Gitignore && after_range_hyphen(&members);
         let named = match (dialect, delimiter) {
-            (Dialect::Gitignore, Some(b':')) => delimiter,
+            (Dialect::Gitignore, Some(b':')) if !range_end => delimiter,
             (Dialect::Find { .. }, Some(b':' | b'=' | b'.')) => delimiter,
             _ => None,
         };
@@ -99,31 +103,6 @@ pub(crate) fn parse(
         };
         let name = &pattern[name_start..name_start + length];
         at = name_start + length + 2;
-        if dialect == Dialect::Gitignore
-            && !name.contains(&b'\\')
-            && let Some(Member::Byte {
-                value: b'-',
-                plain: true,
-                ..
-            }) = members.last()
-        {
-            // In git, a POSIX-looking token after a range hyphen is raw
-            // bracket syntax (one with an escape is an unknown name below): its
-            // `]` ends the class, which keeps the single bytes
-            // before the hyphen, and the bracket's own final `]` is
-            // then an ordinary pattern byte.
-            members.pop();
-            if members.is_empty() {
-                return Err(Error::Class);
-            }
-            let mut class = Class::EMPTY;
-            for member in &members {
-                if let Member::Byte { value, .. } = member {
-                    class.insert(*value);
-                }
-            }
-            return Ok(Some((if negated { class.complement() } else { class }, at)));
-        }
         members.push(match (delimiter, name) {
             (b':', _) => match posix(name, dialect) {
                 Some(class) => Member::Set(class),
@@ -147,6 +126,35 @@ pub(crate) fn parse(
         },
         end,
     )))
+}
+
+/// Whether the last member is a hyphen that makes a range with the member
+/// before it, grouping the members as `union` will. A hyphen first in the
+/// bracket, or right after a finished range, is a plain member.
+fn after_range_hyphen(members: &[Member]) -> bool {
+    let len = members.len();
+    let hyphen = |member: &Member| {
+        matches!(
+            member,
+            Member::Byte {
+                value: b'-',
+                plain: true,
+                ..
+            }
+        )
+    };
+    let mut at = 0;
+    while at + 2 < len {
+        if matches!(members[at], Member::Byte { .. }) && hyphen(&members[at + 1]) {
+            at += 3;
+        } else {
+            at += 1;
+        }
+    }
+    len >= 2
+        && at == len - 2
+        && matches!(members[at], Member::Byte { .. })
+        && hyphen(&members[len - 1])
 }
 
 /// The byte at `at` and the index after it, with whether a backslash

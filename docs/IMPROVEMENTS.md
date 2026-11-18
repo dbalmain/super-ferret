@@ -899,9 +899,6 @@ warnings.
 
 ### Noted, not listed
 
-- Gitignore `q[a-[:alpha:]]`: git also matches `ql]` and `q:]`, reading
-  `:alpha:` as members after the range, where ferret keeps only `{a}`. The
-  gap predates `ferret-glob`; worth a D16 oracle row.
 - Consider reusing `ferret-verify`'s `scan::Finder` for content verification;
   the earlier source comment proposed this, but it is not a scheduled change.
 - Consider a lazy document-to-name inverse for content following and search;
