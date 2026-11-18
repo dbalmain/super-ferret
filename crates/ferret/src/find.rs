@@ -267,22 +267,32 @@ pub fn run_json(args: &[OsString], index: Option<&Path>) -> Exit {
 
 #[derive(Clone)]
 enum Output {
-    /// Set once a write finds the reader gone, and shared by this invocation's
-    /// worker clones. As for grep (D94), find then ends silently with exit 0:
-    /// what it would still report has nowhere to go, and GNU find would
-    /// already have died of SIGPIPE.
-    Stdout(Arc<AtomicBool>),
+    /// Shared by this invocation's worker clones.
+    Stdout(Arc<StdoutState>),
     #[cfg(test)]
     Test(Arc<Mutex<Box<dyn Write + Send>>>),
 }
 
+/// What standard output's failures have shown so far.
+#[derive(Default)]
+struct StdoutState {
+    /// Set once a write finds the reader gone. As for grep (D94), find then
+    /// ends silently with exit 0: what it would still report has nowhere to
+    /// go, and GNU find would already have died of SIGPIPE.
+    closed: AtomicBool,
+    /// Set by any failed write, which was reported when it failed. The
+    /// unwritten bytes stay in stdout's buffer, so later writes and flushes
+    /// are dropped rather than retried and reported again.
+    failed: AtomicBool,
+}
+
 impl Output {
     fn stdout() -> Self {
-        Self::Stdout(Arc::new(AtomicBool::new(false)))
+        Self::Stdout(Arc::default())
     }
     fn closed(&self) -> bool {
         match self {
-            Self::Stdout(closed) => closed.load(Ordering::Relaxed),
+            Self::Stdout(state) => state.closed.load(Ordering::Relaxed),
             #[cfg(test)]
             Self::Test(_) => false,
         }
@@ -294,12 +304,19 @@ impl Output {
         write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<()> {
         match self {
-            Self::Stdout(closed) => {
-                let written = write(&mut io::stdout().lock());
-                if let Err(error) = &written
-                    && error.kind() == io::ErrorKind::BrokenPipe
-                {
-                    closed.store(true, Ordering::Relaxed);
+            Self::Stdout(state) => {
+                // Checked and set under stdout's lock, so only one failure
+                // is ever returned to be reported.
+                let mut stdout = io::stdout().lock();
+                if state.failed.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                let written = write(&mut stdout);
+                if let Err(error) = &written {
+                    state.failed.store(true, Ordering::Relaxed);
+                    if error.kind() == io::ErrorKind::BrokenPipe {
+                        state.closed.store(true, Ordering::Relaxed);
+                    }
                 }
                 written
             }

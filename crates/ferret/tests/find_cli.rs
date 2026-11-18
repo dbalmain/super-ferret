@@ -1808,20 +1808,41 @@ fn a_dotdot_that_leaves_and_reenters_coverage_still_resolves() {
 const FULL: &str = "No space left on device (os error 28)";
 
 #[test]
-fn a_stdout_write_error_says_writing_stdout() {
+fn a_stdout_write_error_says_writing_stdout_once() {
     // The start is `d`, not `.`: the label is the target, never an entry or
-    // a placeholder.
+    // a placeholder. Without a newline the failed bytes stay in stdout's
+    // buffer, where the final flush must not retry and report them again.
     let tree = CommandTree::new("stdout-full");
     fs::write(tree.0.join("d/a"), b"").unwrap();
+    for args in [&["-print"][..], &["-printf", "x"]] {
+        let output = tree
+            .command(&[&["-I", "d"][..], args].concat())
+            .stdout(fs::File::create("/dev/full").unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            format!("ferret: find: writing stdout: {FULL}\n"),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn every_failing_output_target_reports_once() {
+    // A failed stdout must not hide the file that failed with it.
+    let tree = CommandTree::new("both-full");
+    fs::write(tree.0.join("d/a"), b"").unwrap();
     let output = tree
-        .command(&["-I", "d", "-print"])
+        .command(&["-I", "d", "-print", "-fprint", "/dev/full"])
         .stdout(fs::File::create("/dev/full").unwrap())
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        format!("ferret: find: writing stdout: {FULL}\n"),
+        format!("ferret: find: writing stdout: {FULL}\nferret: find: /dev/full: {FULL}\n"),
     );
 }
 

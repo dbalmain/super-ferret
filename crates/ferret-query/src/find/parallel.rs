@@ -6,6 +6,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use super::output::output_error;
 use super::schedule::{self, Schedule, Share, Split, Step, Visitor};
 
 use super::{
@@ -182,18 +183,6 @@ impl Task {
     fn finish(&mut self, effects: &mut impl Effects) -> u64 {
         self.flush(effects);
         self.errors + self.control.actions.errors
-    }
-}
-
-/// Flush-time failures are output failures: the host's stdout, or an output
-/// file, each labelled where it was written. Anything still unlabelled came
-/// from flushing the host's stdout.
-fn output_error(error: std::io::Error) -> WalkError {
-    WalkError {
-        path: super::output::error_path(&error)
-            .unwrap_or(std::path::Path::new(super::output::STDOUT_LABEL))
-            .to_owned(),
-        error,
     }
 }
 

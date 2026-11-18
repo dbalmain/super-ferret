@@ -8,10 +8,10 @@ use super::*;
 #[test]
 fn a_closed_pipe_ends_only_its_own_invocation() {
     let first = Output::stdout();
-    let Output::Stdout(closed) = &first else {
+    let Output::Stdout(state) = &first else {
         unreachable!()
     };
-    closed.store(true, Ordering::Relaxed);
+    state.closed.store(true, Ordering::Relaxed);
     assert!(first.closed());
     assert!(!Output::stdout().closed());
 }

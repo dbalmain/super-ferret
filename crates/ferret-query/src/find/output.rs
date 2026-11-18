@@ -374,6 +374,18 @@ pub(super) fn error_path(error: &io::Error) -> Option<&Path> {
         .map(|spill| spill.path.as_path())
 }
 
+/// Flush-time failures are output failures: the host's stdout, or an output
+/// file, each labelled where it was written. Anything still unlabelled came
+/// from flushing the host's stdout.
+pub(super) fn output_error(error: io::Error) -> WalkError {
+    WalkError {
+        path: error_path(&error)
+            .unwrap_or(Path::new(STDOUT_LABEL))
+            .to_owned(),
+        error,
+    }
+}
+
 /// The spill file an output error names, when the fault was in a capture's
 /// temporary file rather than its destination.
 pub fn spill_path(error: &io::Error) -> Option<&Path> {
@@ -472,23 +484,30 @@ impl<E: Effects> EntryEffects<'_, E> {
         }
         let result = commit(self.gate, || {
             if self.quit.load(Ordering::Acquire) {
-                Ok(())
-            } else {
-                let result = self
-                    .host
-                    .output(&mut self.record.stdout)
-                    .map_err(|error| labelled(Path::new(STDOUT_LABEL), error))
-                    .and_then(|()| {
-                        for (file, spool) in &mut self.record.files {
-                            file.write_record(spool)?;
-                        }
-                        Ok(())
-                    });
-                if quit {
-                    self.quit.store(true, Ordering::Release);
-                }
-                result
+                return Ok(());
             }
+            // Every target is tried, so one failure cannot hide another. All
+            // but the last are reported here, in target order; the caller
+            // reports the one returned.
+            let stdout = self
+                .host
+                .output(&mut self.record.stdout)
+                .map_err(|error| labelled(Path::new(STDOUT_LABEL), error));
+            let files = self
+                .record
+                .files
+                .iter_mut()
+                .map(|(file, spool)| file.write_record(spool));
+            let mut failed = None;
+            for error in std::iter::once(stdout).chain(files).filter_map(Result::err) {
+                if let Some(earlier) = failed.replace(error) {
+                    self.host.error(&output_error(earlier));
+                }
+            }
+            if quit {
+                self.quit.store(true, Ordering::Release);
+            }
+            failed.map_or(Ok(()), Err)
         });
         self.record.clear();
         result

@@ -13,7 +13,6 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::output::OutputBuffer;
@@ -36,17 +35,23 @@ pub(super) enum Action {
 #[derive(Debug)]
 pub struct OutputFile {
     label: PathBuf,
-    writer: Mutex<Option<BufWriter<File>>>,
-    failed: AtomicBool,
+    writer: Mutex<Writer>,
 }
 pub type SharedFile = Arc<OutputFile>;
+
+/// An output file's writer and whether it has failed, under one lock so
+/// that concurrent writers cannot both see it healthy and both report.
+#[derive(Debug, Default)]
+struct Writer {
+    file: Option<BufWriter<File>>,
+    failed: bool,
+}
 
 impl OutputFile {
     pub(super) fn new(label: PathBuf) -> SharedFile {
         Arc::new(Self {
             label,
-            writer: Mutex::new(None),
-            failed: AtomicBool::new(false),
+            writer: Mutex::new(Writer::default()),
         })
     }
 
@@ -60,15 +65,15 @@ impl OutputFile {
         &self,
         write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
     ) -> io::Result<()> {
-        if self.failed.load(Ordering::Acquire) {
+        let mut guard = lock(&self.writer);
+        if guard.failed {
             return Ok(());
         }
-        let mut guard = lock(&self.writer);
-        let Some(writer) = guard.as_mut() else {
+        let Some(writer) = guard.file.as_mut() else {
             return Err(Self::unopened());
         };
         write(writer).map_err(|error| {
-            self.failed.store(true, Ordering::Release);
+            guard.failed = true;
             super::output::labelled(&self.label, error)
         })
     }
@@ -79,7 +84,7 @@ impl OutputFile {
 
     /// Flushes what was committed; an unopened writer has nothing.
     pub(super) fn flush(&self) -> io::Result<()> {
-        if lock(&self.writer).is_none() {
+        if lock(&self.writer).file.is_none() {
             return Ok(());
         }
         self.with_writer(|writer| writer.flush())
@@ -129,11 +134,11 @@ impl Target {
             return Ok(());
         };
         let mut guard = lock(&file.writer);
-        if guard.is_some() {
+        if guard.file.is_some() {
             return Ok(());
         }
         let opened = File::create(options.observed_path(path).as_ref())?;
-        *guard = Some(BufWriter::with_capacity(4096, opened));
+        guard.file = Some(BufWriter::with_capacity(4096, opened));
         Ok(())
     }
 }
