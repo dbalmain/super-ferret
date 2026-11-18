@@ -843,6 +843,12 @@ it is a writer command). The strings stay on the wire only. Small, low risk,
 suited to a cheaper model. No output byte may change: the socket tests in
 `tests/daemon.rs` are the check.
 
+**Done (2026-11-15, `328942a2`; marked 2026-11-18).** The client parses
+`Op` once (`Op::from_name`); one `for_op` table holds each command's
+accepted events, broken-pipe exit and writer flag, and `failure_exit`
+matches on `Op`. No `op` string comparison is left in the client; the
+strings stay on the wire.
+
 ### 20. Comments state the rule, not the decision number
 
 Source outside the bench holds 446 references to decision numbers in 145
