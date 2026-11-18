@@ -2,7 +2,6 @@
 //! barriers on a thread that keeps the process's starting nice; inotify drains
 //! on another thread while the producer publishes. Queries use Engine's
 //! immutable pins and never enter this queue.
-#![allow(clippy::disallowed_methods)] // daemon-lifetime threads; each pass runs under `noting` inside them
 
 use std::ffi::OsStr;
 use std::io;
@@ -172,6 +171,7 @@ pub(super) fn start(
     receive: mpsc::Receiver<Message>,
 ) -> io::Result<std::thread::JoinHandle<()>> {
     let signal_host = host.clone();
+    #[allow(clippy::disallowed_methods)] // the daemon-lifetime sampler; it starts no pass
     std::thread::spawn(move || {
         while !signal_host.stop.load(Ordering::Acquire) {
             std::thread::sleep(Duration::from_secs(1));
@@ -181,6 +181,8 @@ pub(super) fn start(
     // Named so that threads it starts without a name of their own inherit
     // "ferret-writer" and can be told from an explicit command's workers,
     // which inherit "ferret-command".
+    #[allow(clippy::disallowed_methods)]
+    // the daemon-lifetime writer; each pass runs under `noting` on it
     std::thread::Builder::new()
         .name("ferret-writer".into())
         .spawn(move || {
@@ -272,7 +274,8 @@ fn load(host: &Arc<Host>) -> io::Result<(Arc<Engine>, Option<Arc<Watch>>)> {
     // A daemon started before the first `ferret index` publishes an empty
     // catalog, holding the lock until its session owns it.
     // Opening the content index starts threads (ferret-open), so it is a
-    // pass like any other: a refusal warns once, before clients are served.
+    // pass like any other: a refusal warns once, before the engine is published
+    // ready.
     let engine = background_pass(|| -> io::Result<_> {
         let session = ferret_crawl::open_or_create(&host.index, &IndexOptions::default())
             .map_err(io::Error::other)?;
@@ -310,40 +313,44 @@ fn serve(host: &Arc<Host>, receive: mpsc::Receiver<Message>) -> io::Result<()> {
     // here until the command finishes, which keeps a watch refresh queued.
     let lane = CommandLane::spawn(host, &engine, &watch)?;
     ferret_crawl::lower_index_priority(crate::environment::get().nice())?;
-    let mut background = Background::new(host, &engine, &watch, context);
-    loop {
-        if host.stop.load(Ordering::Acquire) {
-            break;
-        }
-        let now = Instant::now();
-        let deadline = background.deadline(now);
-        let draining = lock(&host.lifecycle).draining;
-        // Drain forbids background work, so its deadlines never advance and
-        // an expired one would spin until stop. Only a command or the stop
-        // intake can change anything.
-        let message = host.writer_send.receive(
-            &receive,
-            (!draining).then(|| deadline.saturating_duration_since(now)),
-        );
-        match message {
-            Ok(Message::Command(command)) => {
-                if run_command(host, &lane, &background.options, *command)? {
-                    background.initial = true;
+    // The merge worker starts on this scope, so a turn can keep its handle
+    // for the next. Dropping `background` cancels and joins it.
+    std::thread::scope(|scope| {
+        let mut background = Background::new(host, &engine, &watch, context);
+        loop {
+            if host.stop.load(Ordering::Acquire) {
+                break;
+            }
+            let now = Instant::now();
+            let deadline = background.deadline(now);
+            let draining = lock(&host.lifecycle).draining;
+            // Drain forbids background work, so its deadlines never advance
+            // and an expired one would spin until stop. Only a command or the
+            // stop intake can change anything.
+            let message = host.writer_send.receive(
+                &receive,
+                (!draining).then(|| deadline.saturating_duration_since(now)),
+            );
+            match message {
+                Ok(Message::Command(command)) => {
+                    if run_command(host, &lane, &background.options, *command)? {
+                        background.initial = true;
+                    }
+                    background.content_due = Instant::now();
+                    continue;
                 }
-                background.content_due = Instant::now();
+                Ok(Message::Intake) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if lock(&host.lifecycle).draining {
                 continue;
             }
-            Ok(Message::Intake) | Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            background.backstop_if_due();
+            background.poll_if_due();
+            background_pass(|| background.turn(scope))?;
         }
-        if lock(&host.lifecycle).draining {
-            continue;
-        }
-        background.backstop_if_due();
-        background.poll_if_due();
-        background_pass(|| background.turn())?;
-    }
-    drop(background);
+        io::Result::Ok(())
+    })?;
     // The merge worker is joined. This thread still holds the catalog lock
     // until it returns. A test can hold that window open (D110).
     #[cfg(debug_assertions)]
@@ -384,6 +391,7 @@ fn open_watch() -> Option<Arc<Watch>> {
 /// Starts the thread that turns inotify events into writer wakeups.
 fn spawn_intake(host: &Arc<Host>, watch: Arc<Watch>) -> io::Result<()> {
     let intake_host = host.clone();
+    #[allow(clippy::disallowed_methods)] // daemon-lifetime watch intake; it starts no pass
     std::thread::Builder::new()
         .name("ferret-intake".into())
         .spawn(move || {
@@ -693,4 +701,5 @@ fn controller_fields(
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)] // tests start plain threads
 mod tests;

@@ -1,6 +1,5 @@
 //! Ordinary client transport, native event rendering and pre-query fallback.
 //! Sending a query commits to this transport: failures afterwards never replay.
-#![allow(clippy::disallowed_methods)] // daemon-lifetime threads, not pass workers
 
 use std::ffi::OsString;
 use std::fs;
@@ -186,6 +185,7 @@ fn spawn(endpoint: &Endpoint, index: &Path) -> io::Result<()> {
         .spawn()?;
     // Reap direct-spawn failures while this client is alive; a resident daemon
     // is reparented when its short-lived originating client exits.
+    #[allow(clippy::disallowed_methods)] // a child reaper, not a pass worker
     std::thread::spawn(move || {
         let _ = child.wait();
     });

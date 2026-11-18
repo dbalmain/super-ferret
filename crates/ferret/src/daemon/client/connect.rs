@@ -1,7 +1,6 @@
 //! Reaching the daemon: connecting to the index's endpoint, starting an
 //! owner when none answers, and the hello handshake that checks its build
 //! and capabilities.
-#![allow(clippy::disallowed_methods)] // daemon-lifetime threads, not pass workers
 
 use std::fs;
 use std::io::{self, BufReader, Write};
@@ -257,6 +256,7 @@ pub(crate) struct Probe {
 pub(crate) fn probe(index: &Path) -> io::Result<Probe> {
     let index = index.to_owned();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
+    #[allow(clippy::disallowed_methods)] // a bounded health probe, not a pass worker
     std::thread::Builder::new()
         .name("ferret-health-probe".into())
         .spawn(move || {

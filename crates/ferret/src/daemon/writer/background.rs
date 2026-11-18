@@ -24,7 +24,7 @@ pub(super) struct Background<'h> {
     retry_due: Option<Duration>,
     pub(super) initial: bool,
     pub(super) content_due: Instant,
-    content_state: content::State,
+    content_state: content::State<'h>,
 }
 
 impl<'h> Background<'h> {
@@ -120,8 +120,8 @@ impl<'h> Background<'h> {
     }
 
     /// One background turn: wait out a retry or a pause, take a content
-    /// turn, or refresh.
-    pub(super) fn turn(&mut self) -> io::Result<()> {
+    /// turn, or refresh. A merge the content turn starts runs on `scope`.
+    pub(super) fn turn(&mut self, scope: &'h std::thread::Scope<'h, '_>) -> io::Result<()> {
         let scheduler = &self.host.scheduler;
         if self.retry_due.is_some_and(|retry| scheduler.now() < retry) {
             return Ok(());
@@ -151,7 +151,7 @@ impl<'h> Background<'h> {
         if burst.is_none() && !self.initial {
             if Instant::now() >= self.content_due {
                 self.content_due = Instant::now()
-                    + content::turn(self.host, self.engine, &mut self.content_state)?;
+                    + content::turn(self.host, self.engine, &mut self.content_state, scope)?;
             }
             return Ok(());
         }

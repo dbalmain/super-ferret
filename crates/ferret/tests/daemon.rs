@@ -2622,6 +2622,60 @@ fn daemon_load_warns_once_when_segment_open_threads_are_refused() {
     assert!(tree.run(&["search", "second.txt"]).status.success());
 }
 
+/// Review of T1 round 2, P2: a refused `ferret-merge` thread leaves the merge
+/// pending and the daemon serving, and warns once however often the writer
+/// retries it. Before the fix the merge started outside `ferret-threads`, so
+/// a refusal (`EAGAIN` under `RLIMIT_NPROC`) took the writer's fatal path.
+#[test]
+#[cfg(debug_assertions)]
+fn daemon_keeps_serving_when_its_merge_thread_is_refused() {
+    let tree = Tree::new();
+    for i in 0..600 {
+        let text = (0..400)
+            .map(|word| format!("word{i}part{word} "))
+            .collect::<String>();
+        fs::write(tree.base.join(format!("src/merge-{i}.txt")), text).unwrap();
+    }
+    assert!(tree.local(&["index", "src"]).status.success());
+    let pid = tree.start(&[
+        ("FERRET_TEST_REFUSE_THREADS", "ferret-merge=0"),
+        ("FERRET_BACKSTOP_MS", "3600000"),
+        ("FERRET_POLL_MS", "300000"),
+    ]);
+    // Deleting 240 of the 600 documents makes a merge eligible.
+    for i in 0..240 {
+        fs::remove_file(tree.base.join(format!("src/merge-{i}.txt"))).unwrap();
+    }
+    let warnings = || {
+        fs::read_to_string(tree.base.join("daemon.log"))
+            .unwrap()
+            .lines()
+            .filter(|l| l.contains("refused a thread"))
+            .count()
+    };
+    let refused_by = Instant::now() + HANG;
+    while warnings() == 0 {
+        assert!(tree.try_wait(pid).is_none(), "{}", tree.evidence());
+        assert!(
+            Instant::now() < refused_by,
+            "no merge was refused; {}",
+            tree.evidence()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Past two of the writer's one-second retries.
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(tree.try_wait(pid).is_none(), "{}", tree.evidence());
+    let found = tree.run(&["search", "merge-599.txt"]);
+    assert!(found.status.success(), "{}", tree.evidence());
+    assert!(
+        String::from_utf8_lossy(&found.stdout).contains("merge-599.txt"),
+        "{}",
+        tree.evidence()
+    );
+    assert_eq!(warnings(), 1, "{}", tree.evidence());
+}
+
 #[test]
 fn grep_falls_back_when_a_peer_closes_before_hello_or_refuses_it() {
     for args in [&["grep", "main", "src"][..], &["grep", "--files", "src"]] {
