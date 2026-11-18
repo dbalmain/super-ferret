@@ -416,6 +416,10 @@ milestone docs (S1B, S1PLUS, S2, S3), and DECISIONS.md is 8,430 lines of which
 only the open briefs are live. This costs nothing at build time but every agent
 that greps `docs/` pays for it.
 
+**Done (2026-11-18, D145 A, merge `d0ee41c9`).** Closed docs, research pages
+and raw results moved to github.com/dbalmain/super-ferret-archive; citations in
+the Rust sources and docs point there.
+
 ## Updates after Dave's answers (2026-11-14)
 
 These override the item text above where they differ.
