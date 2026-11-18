@@ -8,7 +8,7 @@ use super::{NameKey, Names};
 /// Joined name bytes gathered before each search pass: large enough that a
 /// pass's setup is small against its scan, small enough to stay in cache.
 /// Tests use a small one, so that their tables take several passes.
-const CHUNK: usize = if cfg!(test) { 1 << 10 } else { 64 << 10 };
+pub(super) const CHUNK: usize = if cfg!(test) { 1 << 10 } else { 64 << 10 };
 
 impl Names<'_> {
     /// Appends the keys of names in which `find(haystack, from)` finds a

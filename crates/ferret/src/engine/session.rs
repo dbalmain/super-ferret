@@ -218,12 +218,11 @@ impl QuerySession {
         effects: E,
         workers: usize,
     ) -> Result<Outcome, Unsupported> {
-        let source = if plan.no_ignore() || plan.is_information() {
-            plan.live_source()
+        if plan.no_ignore() || plan.is_information() {
+            plan.run_parallel(plan.live_source(), effects, workers)
         } else {
-            plan.indexed_catalog_source(self.catalog.clone(), self.names.get())
-        };
-        plan.run_parallel(source, effects, workers)
+            plan.run_indexed(self.catalog.clone(), self.names.get(), effects, workers)
+        }
     }
 }
 
