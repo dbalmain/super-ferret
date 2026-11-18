@@ -69,7 +69,7 @@ impl Plan {
         let tree = catalog.tree();
         let selected = self
             .indexed_pattern()
-            .zip(index.filter(|index| index.can_accelerate_find()))
+            .zip(index)
             .filter(|_| !self.touches_nested_root(&tree))
             .map_or(Ok(None), |(pattern, index)| {
                 self.indexed_entries(&catalog, index, pattern)
@@ -131,8 +131,9 @@ impl Plan {
 
     /// Each start and the entries below it whose names match `pattern`, read
     /// from the name postings, with each entry's catalog target. `None` when
-    /// a start is not a catalogued directory, postings are not the plan, or
-    /// the index is stale; an error when its name table is corrupt.
+    /// a start is not a catalogued directory or the index sends find to the
+    /// walk ([`crate::NameIndex::find_rows`]); an error when its name table
+    /// is corrupt.
     fn indexed_entries(
         &self,
         catalog: &ferret_catalog::Catalog,
@@ -154,28 +155,20 @@ impl Plan {
             if !resolved.remainder.is_empty() || !catalog.is_directory(dir) {
                 return Ok(None);
             }
-            let selection = match index.select(
-                catalog,
-                Some(Handle {
-                    generation: catalog.generation(),
-                    id: dir,
-                }),
-                &[],
-                |name| pattern.matches(name),
-            ) {
-                Ok(selection) => selection,
-                Err(crate::RunError::Stale(_)) => return Ok(None),
-                Err(error) => {
-                    return Err(WalkError {
-                        path: start.clone(),
-                        error: io::Error::new(io::ErrorKind::InvalidData, error),
-                    });
-                }
-            };
-            if selection.estimate.plan != crate::NamePlan::Postings {
-                return Ok(None);
-            }
-            let Ok(rows) = selection.rows(catalog) else {
+            let rows = index
+                .find_rows(
+                    catalog,
+                    Handle {
+                        generation: catalog.generation(),
+                        id: dir,
+                    },
+                    |name| pattern.matches(name),
+                )
+                .map_err(|error| WalkError {
+                    path: start.clone(),
+                    error: io::Error::new(io::ErrorKind::InvalidData, error),
+                })?;
+            let Some(rows) = rows else {
                 return Ok(None);
             };
             // Include the starting entry even when its own basename matches.

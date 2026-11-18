@@ -942,11 +942,14 @@ warnings.
   `(NameId, Name)` would move that choice into the selection. It touches
   the common-name query path, so it needs a before/after measurement;
   per-id `catalog.name()` calls or boxed dispatch per row would regress it.
-  The same review's two smaller cuts are not yet done: remove the unused
-  `NameIndex::generation`, make `select` crate-private (external engine
-  tests go through `Query::name_selection`), and fold find's
+  The same review's two smaller cuts were taken (2026-11-18): the unused
+  `NameIndex::generation` is gone, `select` is crate-private (external
+  engine tests go through `Query::name_selection`), and find's
   `can_accelerate_find` / `select` / reject-`ScopeWalk` / `rows` sequence
-  into one crate-private `find_rows` returning `Option<Vec<NameId>>`.
+  is one crate-private `NameIndex::find_rows` returning
+  `Option<Vec<NameId>>`. Rejecting a scope walk there is a cost guard, not
+  a correctness one: find re-tests every candidate, so no test fails
+  without it.
 
 ## Not surveyed in depth
 
