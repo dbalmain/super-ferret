@@ -6,7 +6,7 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ferret_verify::{Dialect, FindRegex};
 
@@ -644,7 +644,7 @@ impl<'a> Parser<'a> {
         let file = match self.streams.get(&path) {
             Some(file) => file.clone(),
             None => {
-                let file = Arc::new(Mutex::new(None));
+                let file = super::action::OutputFile::new(path.clone());
                 self.streams.insert(path.clone(), file.clone());
                 file
             }

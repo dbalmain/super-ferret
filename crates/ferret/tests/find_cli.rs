@@ -1802,3 +1802,47 @@ fn a_dotdot_that_leaves_and_reenters_coverage_still_resolves() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert_eq!(output.stdout, b"".as_slice(), "{output:?}");
 }
+
+// ── output write errors name the target that failed ──
+
+const FULL: &str = "No space left on device (os error 28)";
+
+#[test]
+fn a_stdout_write_error_names_standard_output() {
+    // The start is `d`, not `.`: the label is the target, never an entry or
+    // a placeholder.
+    let tree = CommandTree::new("stdout-full");
+    fs::write(tree.0.join("d/a"), b"").unwrap();
+    let output = tree
+        .command(&["-I", "d", "-print"])
+        .stdout(fs::File::create("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        format!("ferret: find: standard output: {FULL}\n"),
+    );
+}
+
+#[test]
+fn an_output_file_write_error_names_that_file_once() {
+    let tree = CommandTree::new("fprint-full");
+    fs::write(tree.0.join("d/a"), b"").unwrap();
+    for (primary, extra) in [
+        ("-fprint", None),
+        ("-fprintf", Some("%p\n")),
+        ("-fls", None),
+    ] {
+        let mut args = vec!["-I", "d", primary, "/dev/full"];
+        args.extend(extra);
+        let output = tree.run(&args);
+        assert_eq!(output.status.code(), Some(1), "{primary}: {output:?}");
+        assert!(output.stdout.is_empty(), "{primary}: {output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            format!("ferret: find: /dev/full: {FULL}\n"),
+            "{primary}"
+        );
+    }
+}

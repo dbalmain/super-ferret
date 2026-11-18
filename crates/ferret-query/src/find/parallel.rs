@@ -147,7 +147,7 @@ impl Task {
                 EvaluationError::Output(error) => (error, true),
             };
             effects.error(&WalkError {
-                path: super::output::spill_path(&error)
+                path: super::output::error_path(&error)
                     .unwrap_or(entry.path())
                     .to_owned(),
                 error,
@@ -171,12 +171,9 @@ impl Task {
         .commit(false);
         if let Err(error) = committed
             .and_then(|()| self.control.actions.flush(effects, false))
-            .and_then(|()| effects.flush())
+            .and_then(|()| flush_stdout(effects))
         {
-            effects.error(&WalkError {
-                path: ".".into(),
-                error,
-            });
+            effects.error(&output_error(error));
             self.errors += 1;
             self.quit.store(true, Ordering::Release);
         }
@@ -186,6 +183,24 @@ impl Task {
         self.flush(effects);
         self.errors + self.control.actions.errors
     }
+}
+
+/// Flush-time failures are output failures: the host's stdout, or an output
+/// file, each labelled where it was written. Anything still unlabelled came
+/// from flushing the host's stdout.
+fn output_error(error: std::io::Error) -> WalkError {
+    WalkError {
+        path: super::output::error_path(&error)
+            .unwrap_or(std::path::Path::new(super::output::STDOUT_LABEL))
+            .to_owned(),
+        error,
+    }
+}
+
+fn flush_stdout(effects: &mut impl Effects) -> std::io::Result<()> {
+    effects.flush().map_err(|error| {
+        super::output::labelled(std::path::Path::new(super::output::STDOUT_LABEL), error)
+    })
 }
 
 pub(super) fn run(
@@ -210,10 +225,7 @@ pub(super) fn run(
     outcome.errors += task.finish(effects)
         + super::action::flush_shared(&shared, effects, &gate, &plan.process).map_or_else(
             |error| {
-                effects.error(&WalkError {
-                    path: ".".into(),
-                    error,
-                });
+                effects.error(&output_error(error));
                 1
             },
             std::convert::identity,
@@ -301,12 +313,9 @@ impl<E: Effects> Visitor<LiveWalk, Task> for Worker<'_, E> {
         })
         .commit(false)
         .and_then(|()| parent.control.actions.flush_files())
-        .and_then(|()| self.effects.flush())
+        .and_then(|()| flush_stdout(&mut self.effects))
         {
-            self.effects.error(&WalkError {
-                path: ".".into(),
-                error,
-            });
+            self.effects.error(&output_error(error));
             parent.errors += 1;
             self.quit.store(true, Ordering::Release);
         }
@@ -346,10 +355,7 @@ impl Plan {
         let mut outcome = Outcome::default();
         let Some(expression) = self.prepare(&source, &mut effects, &mut outcome)? else {
             if let Err(error) = effects.flush() {
-                effects.error(&WalkError {
-                    path: ".".into(),
-                    error,
-                });
+                effects.error(&output_error(error));
                 outcome.errors += 1;
             }
             return Ok(outcome);
@@ -378,10 +384,7 @@ impl Plan {
         let errors = errors
             + super::action::flush_shared(&shared, &mut effects, &gate, &self.process).map_or_else(
                 |error| {
-                    effects.error(&WalkError {
-                        path: ".".into(),
-                        error,
-                    });
+                    effects.error(&output_error(error));
                     1
                 },
                 std::convert::identity,
