@@ -79,9 +79,10 @@ struct Host {
     writer_status: Mutex<writer::Status>,
     writer_running: AtomicBool,
     writer_pending: AtomicUsize,
-    /// Which service thread ended after the engine was ready: the writer or
-    /// watch intake. The host drains and exits rather than serve a catalog
-    /// nothing refreshes. Set through [`fatal`].
+    /// Which service ended: the writer, while loading or after, or watch
+    /// intake. The host drains and exits rather than hold the socket with
+    /// no engine or serve a catalog nothing refreshes. Set through
+    /// [`fatal`].
     fatal: Mutex<Option<&'static str>>,
     stop: AtomicBool,
 }
@@ -592,9 +593,10 @@ fn identity_checkpoint() {
         std::thread::sleep(Duration::from_millis(1));
     }
 }
-/// A service thread stopped after the engine was ready. Logs the cause and
-/// drains, so the host exits 3 through the ordered teardown (D110) and the
-/// next client starts a fresh daemon.
+/// A service thread stopped: the writer failed to load or stopped later,
+/// or watch intake stopped. Logs the cause and drains, so the host exits 3
+/// through the ordered teardown (D110) and the next client runs in process
+/// or starts a fresh daemon.
 fn fatal(host: &Host, service: &'static str, cause: &dyn std::fmt::Display) {
     crate::cli::error(&format!("daemon: {service}: {cause}"));
     lock(&host.fatal).get_or_insert(service);

@@ -1720,6 +1720,137 @@ fn a_rebuilt_catalog_incarnation_is_confirmed_and_adopted() {
     );
 }
 
+/// Replaces the tree's catalog with a real format-6 one, which this build
+/// cannot read and does not migrate. `fixtures/v6` is what the last deployed
+/// pre-v7 ferret wrote on 2026-11-19 for one indexed file, its content index
+/// included.
+fn install_v6_catalog(tree: &Tree) {
+    let index = tree.base.join("index");
+    fs::remove_dir_all(&index).unwrap();
+    fs::create_dir_all(index.join("index")).unwrap();
+    for (name, bytes) in [
+        ("current", &include_bytes!("fixtures/v6/current")[..]),
+        ("snapshot.0", &include_bytes!("fixtures/v6/snapshot.0")[..]),
+        ("changes.0", &include_bytes!("fixtures/v6/changes.0")[..]),
+        (
+            "index/manifest",
+            &include_bytes!("fixtures/v6/index/manifest")[..],
+        ),
+        (
+            "index/seg-0-0-0.seg",
+            &include_bytes!("fixtures/v6/index/seg-0-0-0.seg")[..],
+        ),
+        (
+            "index/seg-0-0-0.tri",
+            &include_bytes!("fixtures/v6/index/seg-0-0-0.tri")[..],
+        ),
+    ] {
+        fs::write(index.join(name), bytes).unwrap();
+    }
+}
+
+/// The first line a daemon sends on a new connection, if one answers.
+fn first_hello(tree: &Tree) -> Option<String> {
+    let stream = fixture::connect_socket(tree.sockets().pop()?).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .ok()?;
+    let mut hello = String::new();
+    BufReader::new(stream).read_line(&mut hello).ok()?;
+    Some(hello)
+}
+
+/// The upgrade to format 7 on a host whose catalog is still v6: a search
+/// starts the new daemon, which cannot open the catalog. Then `ferret index
+/// ROOT...`, routed or with `FERRET_NO_DAEMON`, must replace the catalog, and
+/// a ready daemon must serve and watch it, with no manual kill. A daemon
+/// that failed to load once held its socket forever, refusing the routed
+/// index with exit 3 and leaving later searches on fallback.
+#[test]
+fn v6_daemon_start_then_explicit_index_recovers() {
+    for without_daemon in [false, true] {
+        let tree = Tree::new();
+        install_v6_catalog(&tree);
+        // Long enough that no daemon idles out during the test.
+        let run = |args: &[&str]| {
+            tree.command(args)
+                .env("FERRET_DAEMON_IDLE_MS", "600000")
+                .output()
+                .unwrap()
+        };
+        let refused = run(&["search", "main"]);
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert_eq!(refused.status.code(), Some(3), "{stderr}");
+        assert!(
+            stderr.contains("from another version of ferret; run `ferret index DIR...`"),
+            "{stderr}"
+        );
+        // The search started a daemon. Let its load attempt finish: the
+        // daemon leaves, or (before the fix) stays to report `failed`.
+        wait(|| {
+            fixture_daemons(&tree.base).is_empty()
+                || first_hello(&tree).is_some_and(|h| h.contains("\"state\":\"failed\""))
+        });
+
+        let indexed = if without_daemon {
+            tree.local(&["index", "src"])
+        } else {
+            run(&["index", "src"])
+        };
+        let stderr = String::from_utf8_lossy(&indexed.stderr);
+        assert_eq!(indexed.status.code(), Some(0), "{stderr}");
+        assert!(stderr.contains("rebuilding it from scratch"), "{stderr}");
+        if without_daemon {
+            // Nothing spawned after a no-daemon index; the next search does.
+            assert!(run(&["search", "main"]).status.success());
+        }
+        let (_reader, hello) = tree.connect();
+        assert!(hello.contains("\"state\":\"ready\""), "{hello}");
+
+        fs::write(tree.base.join("src/fresh.rs"), b"fn fresh() {}\n").unwrap();
+        wait(|| {
+            let found = run(&["search", "fresh.rs"]);
+            found.status.success() && String::from_utf8_lossy(&found.stdout).contains("fresh.rs")
+        });
+        let line = socket_log(&tree);
+        assert!(
+            line.contains("fresh.rs"),
+            "the watch refresh was not served: {line}"
+        );
+    }
+}
+
+/// A writer that waits out a load which then fails must not report the
+/// failure as its own: the owner leaves, and the index runs in process.
+#[test]
+#[cfg(debug_assertions)]
+fn a_writer_waiting_on_a_load_that_fails_indexes_in_process() {
+    let tree = Tree::new();
+    install_v6_catalog(&tree);
+    let gate = tree.base.join("loading");
+    fs::write(&gate, b"hold").unwrap();
+    let pid = tree.start(&[
+        ("FERRET_DAEMON_TEST_LOAD_GATE", gate.to_str().unwrap()),
+        ("FERRET_DAEMON_IDLE_MS", "600000"),
+    ]);
+    let child = tree
+        .command(&["index", "src"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Time for the writer to connect and wait on the loading owner; the
+    // gate holds the owner in loading however long that takes.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!exited(&tree, pid), "the owner left while still loading");
+    fs::remove_file(&gate).unwrap();
+    let indexed = bounded_output(child);
+    let stderr = String::from_utf8_lossy(&indexed.stderr);
+    assert_eq!(indexed.status.code(), Some(0), "{stderr}");
+    wait(|| exited(&tree, pid));
+    assert!(tree.local(&["search", "main.rs"]).status.success());
+}
+
 #[test]
 fn socket_request_line_limit_excludes_the_newline() {
     let tree = Tree::new();
