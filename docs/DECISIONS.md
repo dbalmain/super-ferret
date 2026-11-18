@@ -9180,8 +9180,12 @@ The names part is about +343 ms at 10.166M: copying the names out of the
 source (+157), sorting them (291, eight threads) and encoding the table
 (287, of which 117 rebuilds the postings), less the old heap writer it
 replaced. The other +87 ms is the inode sizing loop, unchanged code that
-got slower when `BlockSizer` moved into intpack (90c297ee); that is being
-checked separately as a cross-crate inlining loss, not a names cost.
+got slower when `BlockSizer` moved into intpack (90c297ee). That was
+inlining: without `#[inline]`, thin LTO inlined `push` only after the loop
+was optimised, and fat LTO did not recover it either. Three `#[inline]`s on
+intpack branch `inline-audit` (cc8ceff, on the pinned fdf3f134) bring the
+sizing loop back from 376 to 284 ms at 10.166M and 63 to 48 ms at 1.7M,
+peak unchanged; pushing it and bumping the pin waits on Dave.
 Tried and dropped: storing each name's length in the sort entry (no
 change), four parts per thread (no change, +18 MiB peak).
 
