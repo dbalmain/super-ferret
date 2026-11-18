@@ -180,9 +180,9 @@ pub(super) fn start(
     });
     // Named so that threads it starts without a name of their own inherit
     // "ferret-writer" and can be told from an explicit command's workers,
-    // which inherit "ferret-command".
+    // which inherit "ferret-command". The daemon-lifetime writer; each pass
+    // runs under `noting` on it.
     #[allow(clippy::disallowed_methods)]
-    // the daemon-lifetime writer; each pass runs under `noting` on it
     std::thread::Builder::new()
         .name("ferret-writer".into())
         .spawn(move || {
