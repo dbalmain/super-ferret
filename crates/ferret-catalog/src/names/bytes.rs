@@ -22,7 +22,7 @@ pub struct NameBytes<'a> {
 const STACK: usize = 256;
 
 impl<'a> NameBytes<'a> {
-    pub(crate) fn new(head: &'a [u8], tail: &'a [u8]) -> Self {
+    pub(super) fn new(head: &'a [u8], tail: &'a [u8]) -> Self {
         Self { head, tail }
     }
 

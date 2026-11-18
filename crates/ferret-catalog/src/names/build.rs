@@ -47,7 +47,7 @@ impl RowNames {
         true
     }
 
-    pub(crate) fn rows(&self) -> usize {
+    fn rows(&self) -> usize {
         self.starts.len().saturating_sub(1)
     }
 
