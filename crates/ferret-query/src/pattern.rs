@@ -55,7 +55,8 @@ impl PathGlob {
 
     /// Whether `path` matches. Without a `**` each part matches one
     /// component, so the parts are compared with the path's last components
-    /// directly: O(path).
+    /// directly: one pass over the components, each costing what
+    /// `Glob::matches` costs on it.
     pub(crate) fn matches(&self, path: &[u8]) -> bool {
         if self.globstar {
             return self.stepped(path);
