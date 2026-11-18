@@ -9,7 +9,8 @@
 //! records pass, so the layout marks heads with [`HEAD`], [`place`] finds
 //! each record's position again, and the keys are read back from the
 //! records. The simpler alternative, D154 B′, keeps the per-name key array
-//! and drops all three, at B_PRIME_COST. Revisit it if this code proves
+//! and drops all three, 58 lines fewer, for +38 MiB of peak (1,713 against
+//! 1,675 MiB) at the same commit time. Revisit it if this code proves
 //! costly to maintain.
 
 use std::sync::Mutex;
