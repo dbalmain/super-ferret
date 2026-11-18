@@ -223,9 +223,15 @@ fn sort(names: &RowNames, threads: usize) -> Sorted {
             }
         },
     );
-    let mut sizes = vec![0; parts];
-    for &p in &part {
+    // Each part's size and the range of rows it falls in, which is all a
+    // sorting thread scans for them: when one part holds nearly every row,
+    // one thread sorts every part, and the empty parts cost it nothing.
+    let (mut sizes, mut within) = (vec![0; parts], vec![(rows, 0); parts]);
+    for (row, &p) in part.iter().enumerate() {
         sizes[usize::from(p)] += 1;
+        let (first, end) = &mut within[usize::from(p)];
+        *first = (*first).min(row);
+        *end = row + 1;
     }
     // A part has at most as many distinct names as rows, so each sorts
     // into its rows' span of `distinct` and `counts`; the spans are then
@@ -233,6 +239,7 @@ fn sort(names: &RowNames, threads: usize) -> Sorted {
     let (mut distinct, mut counts) = (vec![0u32; rows], vec![0u32; rows]);
     let ids: Vec<AtomicU32> = (0..rows).map(|_| AtomicU32::new(0)).collect();
     let spans = (0..parts as u8)
+        .zip(&within)
         .zip(spans(&mut distinct, &sizes))
         .zip(spans(&mut counts, &sizes));
     // The entries of the parts being sorted, one buffer a sorting thread,
@@ -244,15 +251,21 @@ fn sort(names: &RowNames, threads: usize) -> Sorted {
     let sorters = threads.min(rows / most).max(1);
     let mut buffers = vec![Entry::default(); sorters * most];
     let buffers = Mutex::new(buffers.chunks_mut(most).collect::<Vec<_>>());
-    let found = fan_out(spans.collect(), sorters, |((p, firsts), counts)| {
-        let mine = (0..rows as u32).filter(|&row| part[row as usize] == p);
-        let entries = lock(&buffers)
-            .pop()
-            .unwrap_or_else(|| unreachable!("a buffer a thread"));
-        let found = sort_part(names, mine, entries, firsts, counts, &ids);
-        lock(&buffers).push(entries);
-        found
-    });
+    let found = fan_out(
+        spans.collect(),
+        sorters,
+        |(((p, within), firsts), counts)| {
+            let mine = (within.0..within.1.max(within.0))
+                .filter(|&row| part[row] == p)
+                .map(|row| row as u32);
+            let entries = lock(&buffers)
+                .pop()
+                .unwrap_or_else(|| unreachable!("a buffer a thread"));
+            let found = sort_part(names, mine, entries, firsts, counts, &ids);
+            lock(&buffers).push(entries);
+            found
+        },
+    );
     // Each part's first distinct name, as the parts' tables close up.
     let (mut firsts, mut at, mut from) = (Vec::with_capacity(parts), 0, 0);
     for (&found, &size) in found.iter().zip(&sizes) {
