@@ -578,6 +578,20 @@ On a sparse 195k-file tree the daemon's queries stay within a few
 percent or ms: literal 2.01 against 2.00 ms, `-size` 31.9 against 28.1,
 `*con*` 4.08 against 4.45, `*.rs` 11.35 against 12.73.
 
+A second follow-up (branch `writer-peak`) cut the writer's peak without
+an interface change: the sort no longer keeps a by-part row array, a
+postings array or per-part vectors (parts write into spans of one array,
+row ids are stored in place, the postings are rebuilt from the row ids
+after the names are dropped), the records are placed without a per-name
+key array (keys are read back from the records), and the parts' sort
+buffers are one allocation by the caller, since buffers freed by worker
+threads stayed in the allocator's arenas, about 60 MiB at 10M rows. On a
+different 390-name list from the table's, interleaved release runs at
+10.166M rows: distinct names 1,784-1,799 to 1,673-1,675 MiB (-116), commit
+4.45-4.81 to 4.53-4.64 s (same within noise); repeated names 1,556-1,557
+to 1,499 MiB, where the build's own planning (1,498 MiB) is now the
+peak. The output is byte-identical.
+
 ### 14. One checkpoint serializer
 
 `build/write.rs` (from walk batches) and `compact.rs` (from a view with its

@@ -392,11 +392,16 @@ The writer is built for 10M entries (D40). Workers fill columnar batches, about
 120 B per entry. The build first decides every id with a few `u32` index arrays
 per entry, deduplicating inodes and documents by sorting rather than through
 maps, so every build error comes before a byte is written. The name table is
-built in memory: the names sorted in four parts per thread, postings, then the
-records laid out in order but read and written on every thread, identical
-bytes at any thread count. Its sort is the checkpoint's peak, 1,703 MiB at
-10.166M distinct names against the heap's 1,522 MiB (D149); streaming the
-records to the file was tried and saved nothing, since the peak is the sort. Once the document
+built in memory: the names sorted in eight parts per thread (on fewer
+threads when one part holds most rows), each part
+writing its distinct names into its rows' span of one array and each row's
+name id in place, then the records laid out in order and written by chunk on
+every thread, then the postings and keys read back once the names are
+dropped; identical bytes at any thread count. Its sort and its records pass
+share the checkpoint's peak, 1,703 MiB at 10.166M distinct names against
+the heap's 1,522 MiB when D149 shipped and about 115 MiB lower since
+(IMPROVEMENTS item 13); streaming the records to the file was tried and
+saved nothing, since the peak was the sort. Once the document
 ids are decided it keeps each file inode's content state and frees the batches'
 hashes. It then streams the columns to their places in `catalog.tmp`, each
 through a bounded 64 KiB buffer that a larger write bypasses, freeing batch
