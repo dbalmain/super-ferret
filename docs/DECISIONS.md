@@ -9113,9 +9113,12 @@ on subtraction (then B), or that use `--` in brackets at all (then C).
 > features and we certainly don't want to reproduce its bugs, Hyram's law
 > withstanding." **Answer: B.**
 
-Acted on: `class.rs` subtracts at a search bracket's last `--` with a member
-on each side, so `a--b--c` is `(a--b)--c`, folding applies to each operand,
-and `!` complements the result. `[+--]` and `[--4]`, with no member on one
+Acted on: `class.rs` splits a search bracket at each `--` with a member on
+each side, found left to right without overlapping as the regex lowering read
+them (so `[a---b]` is `a` less `-b`), and subtracts the operands in order
+without recursion, so `a--b--c` is `(a--b)--c`. Folding applies to each
+operand, and `!` complements the result. (Codex round 2 caught a first
+version that split at the last pair and recursed once per operator.) `[+--]` and `[--4]`, with no member on one
 side, stay ranges. The only shell-valid bracket whose answer differs from a
 shell is one with such a `--`, for example `[0-9--4]`.
 

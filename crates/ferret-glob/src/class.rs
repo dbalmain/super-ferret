@@ -158,22 +158,28 @@ fn item(pattern: &[u8], at: usize, escapes: bool) -> Option<(u8, bool, usize)> {
     }
 }
 
-/// The members' union, joining `a-z` ranges; `None` when find reads the
-/// bracket as matching nothing. In search, `--` between two nonempty
-/// operands subtracts, left to right (D155).
+/// The bracket's class: in search, the first operand less each later one,
+/// left to right (D155); elsewhere one operand. `None` when find reads the
+/// bracket as matching nothing.
 fn assemble(members: &[Member], dialect: Dialect) -> Result<Option<Class>, Error> {
-    if let Some(at) = difference(members, dialect) {
-        let (Some(mut left), Some(right)) = (
-            assemble(&members[..at], dialect)?,
-            assemble(&members[at + 2..], dialect)?,
-        ) else {
+    let mut operands = operands(members, dialect);
+    let Some(mut class) = union(operands.next().unwrap_or_default(), dialect)? else {
+        return Ok(None);
+    };
+    for operand in operands {
+        let Some(less) = union(operand, dialect)? else {
             return Ok(None);
         };
-        for (word, bits) in left.0.iter_mut().zip(right.0) {
+        for (word, bits) in class.0.iter_mut().zip(less.0) {
             *word &= !bits;
         }
-        return Ok(Some(left));
     }
+    Ok(Some(class))
+}
+
+/// The members' union, joining `a-z` ranges; `None` when find reads the
+/// bracket as matching nothing.
+fn union(members: &[Member], dialect: Dialect) -> Result<Option<Class>, Error> {
     let fold = dialect.fold();
     let mut class = Class::EMPTY;
     let mut valid = true;
@@ -232,10 +238,11 @@ fn assemble(members: &[Member], dialect: Dialect) -> Result<Option<Class>, Error
     Ok(valid.then_some(class))
 }
 
-/// Where the last subtraction's `--` starts: a search bracket's two plain
-/// hyphens with a member on each side. The last, so `a--b--c` is
-/// `(a--b)--c`; `[+--]`, with nothing after, stays the range `+`..`-`.
-fn difference(members: &[Member], dialect: Dialect) -> Option<usize> {
+/// A bracket's operands, split at search's `--`: two plain hyphens with a
+/// member on each side, found left to right without overlapping, as the
+/// regex lowering read them. So `[a---b]` is `a` less `-b`, while `[+--]`
+/// and `[--4]`, short of a member on one side, are ranges.
+fn operands(members: &[Member], dialect: Dialect) -> impl Iterator<Item = &[Member]> {
     let hyphen = |member: &Member| {
         matches!(
             member,
@@ -246,12 +253,27 @@ fn difference(members: &[Member], dialect: Dialect) -> Option<usize> {
             }
         )
     };
-    if !matches!(dialect, Dialect::Search { .. }) {
-        return None;
-    }
-    (1..members.len().saturating_sub(2))
-        .rev()
-        .find(|&at| hyphen(&members[at]) && hyphen(&members[at + 1]))
+    let search = matches!(dialect, Dialect::Search { .. });
+    let mut start = 0;
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        let split = search
+            .then(|| {
+                (start + 1..members.len().saturating_sub(2))
+                    .find(|&at| hyphen(&members[at]) && hyphen(&members[at + 1]))
+            })
+            .flatten();
+        let end = split.unwrap_or(members.len());
+        let operand = &members[start..end];
+        match split {
+            Some(at) => start = at + 2,
+            None => done = true,
+        }
+        Some(operand)
+    })
 }
 
 /// A POSIX class in the C locale. Git's `[:space:]` omits vertical tab and

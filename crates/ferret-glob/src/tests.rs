@@ -102,6 +102,14 @@ fn dialects_read_the_same_bytes_differently() {
         (b"[a-z--E]", &[ISEARCH], b"F", Ok(true)),
         (b"[+--]", &[SEARCH], b",", Ok(true)),
         (b"[--4]", &[SEARCH], b"0", Ok(true)),
+        // Operators are found left to right without overlap: `[a---b]` is
+        // `a` less `-b`, not `a-` less `b`.
+        (b"[a---b]", &[SEARCH], b"a", Ok(true)),
+        (b"[a---b]", &[SEARCH], b"-", Ok(false)),
+        (b"[!a---b]", &[SEARCH], b"-", Ok(true)),
+        (b"[a\\---b]", &[SEARCH], b"-", Ok(false)),
+        (b"[]--a]", &[SEARCH], b"]", Ok(true)),
+        (b"[a--a]", &[SEARCH], b"a", Ok(false)),
         // Folding: literals and ranges fold, find's C-locale classes and
         // `[=x=]` do not.
         (b"*.RS", &[IFIND, ISEARCH], b"a.rs", Ok(true)),
@@ -324,4 +332,14 @@ fn pathological_stars_have_bounded_work() {
             assert!(steps <= bound, "{label} n={n}: {steps} > {bound}");
         }
     }
+}
+
+#[test]
+fn a_long_subtraction_chain_compiles_in_constant_stack() {
+    // 100,000 operators: recursion per operator would overflow a test
+    // thread's 2 MiB stack long before this.
+    let source = format!("[a{}]", "--b".repeat(100_000));
+    let glob = Glob::new(source.as_bytes(), SEARCH).unwrap();
+    assert!(glob.matches(b"a"));
+    assert!(!glob.matches(b"b"));
 }
