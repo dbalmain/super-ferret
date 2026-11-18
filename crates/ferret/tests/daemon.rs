@@ -495,6 +495,66 @@ fn socket_search_log_carries_the_local_content_report() {
     assert_eq!(content(socket), expected);
 }
 
+/// D150's pair counters count each document a phrase's filters answered
+/// for once, whichever pass asked first. Here the rare-term conjunction
+/// asks only about c.txt; the probe table then asks about a.txt and b.txt
+/// for the first time, below it, and b.txt's filter rules the phrase out.
+/// They were once taken for repeats: `probed: 1, ruled_out: 0`.
+#[test]
+fn pair_counters_include_new_lower_docs_in_boolean_probe_pass() {
+    let tree = Tree::new();
+    // A fresh catalog with pair files on, so the four documents are DocIds
+    // 0 to 3 in one segment that has a pair file.
+    let settings = fs::read_to_string(tree.base.join("index/settings")).unwrap();
+    assert!(settings.contains("\n# phrase_filter = on\n"), "{settings}");
+    fs::remove_dir_all(tree.base.join("index")).unwrap();
+    fs::create_dir_all(tree.base.join("index")).unwrap();
+    fs::write(
+        tree.base.join("index/settings"),
+        settings.replace("# phrase_filter = on", "phrase_filter = on"),
+    )
+    .unwrap();
+    fs::create_dir_all(tree.base.join("docs")).unwrap();
+    for (name, words) in [
+        ("a.txt", "alpha beta zeta\n"),
+        ("b.txt", "alpha gamma beta zeta\n"),
+        ("c.txt", "alpha beta rare\n"),
+        ("d.txt", "filler\n"),
+    ] {
+        fs::write(tree.base.join("docs").join(name), words).unwrap();
+    }
+    let indexed = tree.local(&["index", "docs"]);
+    assert!(indexed.status.success(), "{indexed:?}");
+
+    let args = [
+        "search",
+        "--scan",
+        "(",
+        "text:alpha beta",
+        "text:rare",
+        ")",
+        "OR",
+        "text:zeta",
+    ];
+    let pairs = |line: &str| {
+        let pairs = json_value(line, "pairs").unwrap_or_else(|| panic!("{line}"));
+        ["phrases", "probed", "ruled_out"].map(|key| json_value(pairs, key).unwrap().to_owned())
+    };
+    let local = tree.local(&args);
+    assert_eq!(local.status.code(), Some(0), "{local:?}");
+    let rows = String::from_utf8_lossy(&local.stdout);
+    assert_eq!(rows.lines().count(), 3, "{rows}");
+    let log = fs::read_to_string(tree.base.join("home/state/ferret/log.jsonl")).unwrap();
+    let line = log.lines().last().unwrap();
+    assert!(line.contains(r#""cmd":"search""#), "{line}");
+    assert_eq!(pairs(line), ["1", "3", "1"], "{line}");
+
+    tree.start(&[]);
+    let remote = tree.run(&args);
+    assert_eq!(remote.stdout, local.stdout, "{remote:?}");
+    assert_eq!(pairs(&socket_log(&tree)), ["1", "3", "1"]);
+}
+
 #[test]
 fn concurrent_first_use_has_one_host_and_all_clients_answer() {
     let tree = Tree::new();

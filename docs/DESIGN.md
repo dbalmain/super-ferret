@@ -835,7 +835,8 @@ refresh, each with `"v":1`. A `search` line records:
 - for a content query, `content.pairs` (D150): `phrases`, its text atoms
   with several units; `files` and `segments`, the view's segments with a
   pair file and all of them; `probed` and `ruled_out`, the documents a pair
-  file answered for and those it ruled out. Added under `"v":1`, so a
+  file answered for and those it ruled out, each document once whichever
+  pass asked first. Added under `"v":1`, so a
   content line without it predates D150.
 
 An index line records:
