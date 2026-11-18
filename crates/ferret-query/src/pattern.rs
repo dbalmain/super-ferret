@@ -17,6 +17,9 @@ use ferret_glob::{Dialect, Glob};
 #[derive(Debug)]
 pub(crate) struct PathGlob {
     anchored: bool,
+    /// Whether a part is a `**`, the only part that can match other than
+    /// one component.
+    globstar: bool,
     parts: Box<[Part]>,
 }
 
@@ -34,9 +37,10 @@ impl PathGlob {
                 b"**" => Ok(Part::Globstar),
                 _ => Glob::new(component, Dialect::Search { fold }).map(Part::Glob),
             })
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<Box<[Part]>, _>>()?;
         Ok(Self {
             anchored: glob.starts_with(b"/"),
+            globstar: parts.iter().any(|part| matches!(part, Part::Globstar)),
             parts,
         })
     }
@@ -49,9 +53,29 @@ impl PathGlob {
         }
     }
 
-    /// Steps the set of reached part positions through the path one
-    /// component at a time: O(parts x components) component matches.
+    /// Whether `path` matches. Without a `**` each part matches one
+    /// component, so the parts are compared with the path's last components
+    /// directly: O(path).
     pub(crate) fn matches(&self, path: &[u8]) -> bool {
+        if self.globstar {
+            return self.stepped(path);
+        }
+        let mut components = path.rsplit(|&byte| byte == b'/');
+        let tail = self
+            .parts
+            .iter()
+            .rev()
+            .all(|part| match (part, components.next()) {
+                (Part::Glob(glob), Some(component)) => glob.matches(component),
+                _ => false,
+            });
+        tail && (!self.anchored || components.next().is_none())
+    }
+
+    /// Steps the set of reached part positions through the path one
+    /// component at a time: O(parts x components) component matches. Any
+    /// glob's answer, and [`PathGlob::matches`]'s for one with a `**`.
+    pub(crate) fn stepped(&self, path: &[u8]) -> bool {
         let count = self.parts.len();
         let mut reached = vec![false; count + 1];
         let mut next = vec![false; count + 1];
