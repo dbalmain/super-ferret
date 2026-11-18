@@ -9201,3 +9201,35 @@ Recommendation: A. The fact that would change it: a user-visible wait on
 commit, or the writer's peak becoming the memory limit; either makes C worth
 building, since it is the only option that could win time and peak together.
 Full write-up: `.ai/commit-time.md` (local).
+
+## D158 — What a daemon does when it cannot load its catalog
+
+**Status: built as A (2026-11-19); awaiting Dave.** Found by Sol's
+whole-stretch review before the v7 push: a daemon that failed to load (a v6
+catalog after the upgrade, a corrupt catalog, a lock held by a direct index)
+kept its socket in a `failed` state forever, and `ferret index ROOT...` exited
+3 instead of replacing the catalog. Fixed in `37d29bae`: a load failure exits
+through `fatal`, and a writer command that meets a failed or vanishing owner
+drains it and runs in process.
+
+**Question:** While the catalog stays unreadable, should each command start a
+daemon that fails and exits, or should one daemon stay and retry?
+
+- **A. Exit; the next command starts a new one (built).** Measured in release
+  against a v6 catalog: each command's background daemon fails and exits in
+  about 2.8 ms; search wall 2.10 ms against 1.96 ms with `FERRET_NO_DAEMON`;
+  about 110 bytes of daemon log per command. Lasts until one `ferret index`.
+  Status, stats and healthcheck do not auto-start. Under the contrib systemd
+  unit (`Restart=on-failure`) the supervisor retries until its start limit
+  instead.
+- **B. Stay failed, re-open when the published manifest changes, let writers
+  drain it.** No daemon per command; about half a day; a corrupt catalog still
+  leaves a dead host holding the socket.
+- **C. A, plus a failed-load stamp in the endpoint directory** so clients skip
+  auto-start while the manifest is unchanged. About 2 hours plus stamp
+  staleness handling.
+
+**Recommendation: A.** The cost is about 3 ms and 110 bytes per command during
+a window that one `ferret index` ends. **Would change it:** a caller that runs
+searches at a high rate against a catalog that stays unreadable (an editor or
+prompt integration); then C.
