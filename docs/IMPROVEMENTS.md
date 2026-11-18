@@ -935,9 +935,9 @@ warnings.
   daemon prints `ferret: search: writing stdout: …`, in-process search
   prints `ferret: writing results: …` (`search.rs`, off limits by standing
   instruction). Daemon find prints `ferret: find: writing stdout: …`;
-  in-process find reports it against the entry it was printing,
-  `ferret: find: .: …` (`ferret-query/src/find/parallel.rs`, printed in
-  `find.rs`), and the `.` label for `find src` looks wrong on its own.
+  in-process find now labels the failed target, `ferret: find: standard
+  output: …` (and `ferret: find: <file>: …` for `-fprint` and friends), so
+  the two still differ in wording for stdout.
 - **Test helpers connect to the daemon socket by full path**
   (`tests/daemon.rs`, `tests/watch.rs`). The product goes through
   `/proc/self/fd/N/…` and is unaffected, but a long `TMPDIR` (an agent's
