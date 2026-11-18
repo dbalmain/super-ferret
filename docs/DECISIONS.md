@@ -9167,7 +9167,9 @@ case. The fact that would change it: anything outside this repository parsing
 
 ## D157 — Whether to win back the checkpoint commit time D149 added
 
-**Status: open (2026-11-18).** Recommendation A, which needs no work.
+**Status: decided A (2026-11-18).** Leave it; no work.
+
+> Dave: Agree
 
 **Question:** D149's name table made the checkpoint commit about 10% slower;
 should we build anything to win that back?
