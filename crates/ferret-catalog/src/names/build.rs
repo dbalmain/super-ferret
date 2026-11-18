@@ -3,6 +3,14 @@
 //! engine open used to sort them (D133); a checkpoint now does it once, at
 //! write. The sort moves row numbers, never names: the names stay where
 //! [`RowNames`] put them.
+//!
+//! The shape after the sort exists to lower the writer's peak (D154 A: -116
+//! MiB at 10.166M distinct names): no per-name key array lives through the
+//! records pass, so the layout marks heads with [`HEAD`], [`place`] finds
+//! each record's position again, and the keys are read back from the
+//! records. The simpler alternative, D154 B′, keeps the per-name key array
+//! and drops all three, at B_PRIME_COST. Revisit it if this code proves
+//! costly to maintain.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -231,10 +239,9 @@ fn sort(names: &RowNames, threads: usize) -> Sorted {
     // allocated here as one: buffers a worker allocated and freed would stay
     // in its allocator's arena (about 60 MiB at 10M rows) through the
     // encode. A buffer holds the largest part, so fewer threads sort when
-    // the parts are uneven: the buffers never pass the rows by more than a
-    // part.
+    // the parts are uneven: the buffers never hold more entries than rows.
     let most = sizes.iter().copied().max().unwrap_or(0).max(1);
-    let sorters = threads.min(rows.div_ceil(most)).max(1);
+    let sorters = threads.min(rows / most).max(1);
     let mut buffers = vec![Entry::default(); sorters * most];
     let buffers = Mutex::new(buffers.chunks_mut(most).collect::<Vec<_>>());
     let found = fan_out(spans.collect(), sorters, |((p, firsts), counts)| {
