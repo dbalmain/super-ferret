@@ -191,7 +191,7 @@ checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
 [[package]]
 name = "intpack"
 version = "0.1.0"
-source = "git+https://github.com/dbalmain/intpack?rev=fdf3f134075a950df679b62234f3c93130f93f8d#fdf3f134075a950df679b62234f3c93130f93f8d"
+source = "git+https://github.com/dbalmain/intpack?rev=821ab930a3cf007233b0f7b0a88f3f0dd72a4250#821ab930a3cf007233b0f7b0a88f3f0dd72a4250"
 
 [[package]]
 name = "libc"

@@ -415,6 +415,27 @@ fn a_changed_byte_is_refused_or_reads_safely() {
     }
 }
 
+#[test]
+fn verify_reports_a_changed_posting_byte_without_panicking() {
+    let rows = edge_rows();
+    let image = image(&rows, 1);
+    let names = Names::open(&image, rows.len() as u32).unwrap();
+    let payload = image.len() - names.payload.len();
+    let mut refused = 0;
+    for at in payload..image.len() {
+        for flip in [0x01, 0x80, 0xff] {
+            let mut bad = image.clone();
+            bad[at] ^= flip;
+            if let Ok(names) = Names::open(&bad, rows.len() as u32) {
+                // Only verify: the readers may still panic on such a block
+                // (module doc), which is what verify is for.
+                refused += usize::from(names.verify().is_err());
+            }
+        }
+    }
+    assert!(refused > 0, "no posting change was refused");
+}
+
 /// `image`, of one block, with its counts part replaced by `counts`, the
 /// block's `counts@` end moved to match, and the header's lengths too.
 fn with_counts(image: &[u8], counts: &[u8]) -> Vec<u8> {
