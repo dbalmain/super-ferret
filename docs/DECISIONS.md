@@ -9108,7 +9108,7 @@ on subtraction (then B), or that use `--` in brackets at all (then C).
 
 ## D156 — Whether a refused thread reaches the user by one route
 
-**Status: open (2026-11-18). Recommendation A.**
+**Status: answered A (Dave, 2026-11-18); in progress on branch `fix-threads2`.**
 
 **Question:** Should `ferret-threads` drop `Started`, so that every refused
 thread is reported through the `noting` collector, at the cost of D108's
@@ -9131,3 +9131,5 @@ producer is reported as "1 of T" even when all T search workers started
 Recommendation: A. The count it loses is already misleading in the producer
 case. The fact that would change it: anything outside this repository parsing
 "N of T threads" (then B).
+
+> Dave (2026-11-18, on the decisions page): agrees. **Answer: A.**
