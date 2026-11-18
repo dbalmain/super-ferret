@@ -103,8 +103,9 @@ pub(crate) enum Atom {
 pub(crate) struct Class([u64; 4]);
 
 /// A glob that a caller can answer without the matcher, for indexing rules
-/// by literal. Every folding glob is [`Shape::Other`], so a literal here is
-/// always compared byte for byte.
+/// by literal. A folding glob is [`Shape::Everything`] when it is `*`, and
+/// otherwise [`Shape::Other`], so a literal here is always compared byte for
+/// byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape<'a> {
     /// `name`: the subject is these bytes.

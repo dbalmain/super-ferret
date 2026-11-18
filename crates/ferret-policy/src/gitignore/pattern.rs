@@ -343,12 +343,19 @@ impl Pattern {
                 _ => None,
             };
         }
-        let any = Glob::new(b"?*", Dialect::Gitignore).ok();
+        let any = std::cell::OnceCell::new();
+        let any = || {
+            any.get_or_init(|| {
+                Glob::new(b"?*", Dialect::Gitignore)
+                    .unwrap_or_else(|_| unreachable!("`?*` is a valid gitignore glob"))
+            })
+            .clone()
+        };
         let project = |target: Option<usize>| {
             let glob = match target? {
-                ANY => any.clone()?,
+                ANY => any(),
                 at => match &self.components[at] {
-                    Component::Glob(glob) if glob.shape() == Shape::Everything => any.clone()?,
+                    Component::Glob(glob) if glob.shape() == Shape::Everything => any(),
                     Component::Glob(glob) => glob.clone(),
                     Component::Globstar { .. } | Component::Never => return None,
                 },
