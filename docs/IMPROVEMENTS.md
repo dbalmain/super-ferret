@@ -942,8 +942,11 @@ warnings.
   `(NameId, Name)` would move that choice into the selection. It touches
   the common-name query path, so it needs a before/after measurement;
   per-id `catalog.name()` calls or boxed dispatch per row would regress it.
-  The other two cuts from that review (unused `generation`, crate-private
-  `select`, and find's one-call `find_rows`) were taken.
+  The same review's two smaller cuts are not yet done: remove the unused
+  `NameIndex::generation`, make `select` crate-private (external engine
+  tests go through `Query::name_selection`), and fold find's
+  `can_accelerate_find` / `select` / reject-`ScopeWalk` / `rows` sequence
+  into one crate-private `find_rows` returning `Option<Vec<NameId>>`.
 
 ## Not surveyed in depth
 
