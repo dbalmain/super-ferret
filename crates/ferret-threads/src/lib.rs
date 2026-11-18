@@ -292,9 +292,11 @@ pub fn fan_out<I: Send, T: Send>(
 /// elsewhere does not report into it (a long-lived worker wraps each job in
 /// its own `noting`). An inner `noting` replaces the outer collector for its
 /// extent: what it collects comes back through its own result and is not
-/// seen by the outer one. Every thread `f` starts must finish inside `f`,
+/// seen by the outer one. Every thread `f` starts should finish inside `f`,
 /// as a scope's threads do; a refusal noted after `noting` returns lands in
-/// a collector already drained, and is lost.
+/// a collector already drained, and is lost. A thread meant to outlive `f`
+/// (the daemon's content merge, kept across writer turns) wraps its own work
+/// in `noting`, so its refusals have a live collector.
 pub fn noting<R>(f: impl FnOnce() -> R) -> (R, Option<Shortfall>) {
     let refusals = Arc::new(Mutex::new(None));
     let result = {

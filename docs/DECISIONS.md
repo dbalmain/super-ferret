@@ -9071,7 +9071,7 @@ change. Should all of it ship, or a smaller cut?
 
 | Option | Peak saving at 10.166M | Cost |
 | --- | --- | --- |
-| A. Keep all | -116 MiB | A block-head sentinel (`HEAD`) in the layout's `shared` array, a `Places` walker that re-derives record offsets, keys read back from the image, and one shared entry-buffer pool |
+| A. Keep all | -116 MiB | A block-head sentinel (`HEAD`) in the layout's `shared` array, a `Places` walker that re-derives record offsets (a `place` function since codex round 1), keys read back from the image, and one shared entry-buffer pool |
 | B. Sort rewrite, buffer pool and eight parts per thread only | About -50 MiB (the records pass becomes the peak) | About 40 fewer lines than A |
 | B′. A, but keep base's per-name key array through record writing | -76 MiB measured (1,713 against A's 1,675 MiB; branch `writer-peak-keys`, 58 fewer lines) | Removes the sentinel, `Places` and the read-back; costs 4 B per distinct name |
 | C. Revert | 0 | None |
