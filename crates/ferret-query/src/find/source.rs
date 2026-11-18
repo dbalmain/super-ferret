@@ -30,28 +30,57 @@ impl Plan {
         self.catalog_source(tree).walk
     }
 
+    /// Runs this plan over the catalog: over the entries a resident name
+    /// `index` selects where its postings can answer, else as a catalog
+    /// walk. A corrupt name table is reported as an error on the start that
+    /// read it, and the walk answers instead, so the output stays whole and
+    /// find exits 1. Hosts send `-I` and information plans to
+    /// [`Plan::live_source`].
+    pub fn run_indexed<E: Effects + Clone + Send>(
+        &self,
+        catalog: ferret_catalog::Catalog,
+        index: Option<&crate::NameIndex>,
+        mut effects: E,
+        workers: usize,
+    ) -> Result<Outcome, Unsupported> {
+        let (source, corrupt) = self.indexed_catalog_source(catalog, index);
+        if let Some(error) = &corrupt {
+            effects.error(error);
+        }
+        let mut outcome = self.run_parallel(source, effects, workers)?;
+        outcome.errors += u64::from(corrupt.is_some());
+        Ok(outcome)
+    }
+
     /// Counted postings are safe only for a name test followed by printing,
     /// without traversal controls, effects, symlink following or live scopes.
     /// Candidates still use the ordinary entry evaluator and output commit.
     /// Without a built `index` this is the catalog walk: building one to
-    /// answer a single find costs more than the walk it would save.
-    pub fn indexed_catalog_source(
+    /// answer a single find costs more than the walk it would save. It is
+    /// also the catalog walk, returned with the error, when the index finds
+    /// its name table corrupt.
+    fn indexed_catalog_source(
         &self,
         catalog: ferret_catalog::Catalog,
         index: Option<&crate::NameIndex>,
-    ) -> LiveWalk {
+    ) -> (LiveWalk, Option<WalkError>) {
         let tree = catalog.tree();
-        let Some((paths, known)) = self
+        let selected = self
             .indexed_pattern()
             .zip(index.filter(|index| index.can_accelerate_find()))
             .filter(|_| !self.touches_nested_root(&tree))
-            .and_then(|(pattern, index)| self.indexed_entries(&catalog, index, pattern))
-        else {
-            return self.parallel_catalog_source(tree);
-        };
-        let mut options = self.options.clone();
-        options.max_depth = Some(0);
-        CatalogSource::known(tree, paths, known, options).walk
+            .map_or(Ok(None), |(pattern, index)| {
+                self.indexed_entries(&catalog, index, pattern)
+            });
+        match selected {
+            Ok(Some((paths, known))) => {
+                let mut options = self.options.clone();
+                options.max_depth = Some(0);
+                (CatalogSource::known(tree, paths, known, options).walk, None)
+            }
+            Ok(None) => (self.parallel_catalog_source(tree), None),
+            Err(error) => (self.parallel_catalog_source(tree), Some(error)),
+        }
     }
 
     /// The name pattern of a `-name P -print` find that postings can answer.
@@ -100,41 +129,53 @@ impl Plan {
 
     /// Each start and the entries below it whose names match `pattern`, read
     /// from the name postings, with each entry's catalog target. `None` when
-    /// a start is not a catalogued directory or postings are not the plan.
+    /// a start is not a catalogued directory, postings are not the plan, or
+    /// the index is stale; an error when its name table is corrupt.
     fn indexed_entries(
         &self,
         catalog: &ferret_catalog::Catalog,
         index: &crate::NameIndex,
         pattern: &Glob,
-    ) -> Option<KnownEntries> {
+    ) -> Result<Option<KnownEntries>, WalkError> {
         use ferret_catalog::{Handle, Target};
         use std::os::unix::ffi::{OsStrExt, OsStringExt};
         let mut paths = Vec::new();
         let mut known = Vec::new();
         for start in &self.paths {
             let logical = self.options.logical_path(start);
-            let resolved = catalog.resolve(logical.as_os_str().as_bytes())?;
+            let Some(resolved) = catalog.resolve(logical.as_os_str().as_bytes()) else {
+                return Ok(None);
+            };
             let Target::Inode(dir) = resolved.target else {
-                return None;
+                return Ok(None);
             };
             if !resolved.remainder.is_empty() || !catalog.is_directory(dir) {
-                return None;
+                return Ok(None);
             }
-            let selection = index
-                .select(
-                    catalog,
-                    Some(Handle {
-                        generation: catalog.generation(),
-                        id: dir,
-                    }),
-                    &[],
-                    |name| pattern.matches(name),
-                )
-                .ok()?;
+            let selection = match index.select(
+                catalog,
+                Some(Handle {
+                    generation: catalog.generation(),
+                    id: dir,
+                }),
+                &[],
+                |name| pattern.matches(name),
+            ) {
+                Ok(selection) => selection,
+                Err(crate::RunError::Stale(_)) => return Ok(None),
+                Err(error) => {
+                    return Err(WalkError {
+                        path: start.clone(),
+                        error: io::Error::new(io::ErrorKind::InvalidData, error),
+                    });
+                }
+            };
             if selection.estimate.plan != crate::NamePlan::Postings {
-                return None;
+                return Ok(None);
             }
-            let rows = selection.rows(catalog).ok()?;
+            let Ok(rows) = selection.rows(catalog) else {
+                return Ok(None);
+            };
             // Include the starting entry even when its own basename matches.
             paths.push(start.clone());
             known.push(None);
@@ -148,14 +189,17 @@ impl Plan {
                 }
                 full.clear();
                 catalog.path(row, &mut full);
-                let suffix = full
+                let Some(suffix) = full
                     .strip_prefix(prefix.as_slice())
-                    .and_then(|suffix| suffix.strip_prefix(b"/"))?;
+                    .and_then(|suffix| suffix.strip_prefix(b"/"))
+                else {
+                    return Ok(None);
+                };
                 paths.push(start.join(OsString::from_vec(suffix.to_vec())));
                 known.push(Some(target));
             }
         }
-        Some((paths, known))
+        Ok(Some((paths, known)))
     }
 
     /// Creates a catalog walk over `tree`, opened with at least

@@ -854,3 +854,56 @@ fn a_name_suppressed_past_its_count_is_a_corrupt_table() {
         )))
     ));
 }
+
+/// Find reports the corrupt table rather than quietly walking instead: the
+/// same state as above, through the resident find source a daemon runs. The
+/// catalog walk still answers, so the output is whole and find exits 1.
+#[test]
+fn find_reports_a_corrupt_name_table() {
+    #[derive(Clone, Default)]
+    struct Shared(std::sync::Arc<std::sync::Mutex<Output>>);
+    impl Effects for Shared {
+        fn print(&mut self, path: &Path, nul: bool) -> io::Result<()> {
+            self.0.lock().unwrap().print(path, nul)
+        }
+        fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+            self.0.lock().unwrap().write(bytes)
+        }
+        fn error(&mut self, error: &WalkError) {
+            self.0.lock().unwrap().error(error);
+        }
+    }
+    let (_s, mut state, mut w) = setup("overlay-overcount-find");
+    let old = state.clone();
+    let (&edge, _) = state
+        .edges
+        .iter()
+        .find(|(_, e)| e.name == b"old.rs")
+        .unwrap();
+    state.remove(edge);
+    let view = publish(&mut state, &old, &mut w);
+    let mut index = crate::NameIndex::new(&view);
+    let (_, root) = view.roots().next().unwrap();
+    let args = [
+        OsString::from(std::str::from_utf8(root).unwrap()),
+        "-name".into(),
+        "old.rs".into(),
+        "-print".into(),
+    ];
+    let plan = Plan::parse(&args, &crate::find::process_options()).unwrap();
+    let find = |index: &crate::NameIndex| {
+        let out = Shared::default();
+        let outcome = plan
+            .run_indexed(view.clone(), Some(index), out.clone(), 1)
+            .unwrap();
+        let out = std::mem::take(&mut *out.0.lock().unwrap());
+        (outcome.errors, out.errors)
+    };
+    // Control: before the count goes short, find answers without error.
+    assert_eq!(find(&index), (0, Vec::new()));
+    index.uncount(view.checkpoint_base().name_table().key(NameId(edge)));
+    let (errors, reported) = find(&index);
+    assert_eq!(errors, 1);
+    assert_eq!(reported.len(), 1, "{reported:?}");
+    assert!(reported[0].contains("names"), "{reported:?}");
+}
