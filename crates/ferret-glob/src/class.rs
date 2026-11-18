@@ -238,10 +238,12 @@ fn union(members: &[Member], dialect: Dialect) -> Result<Option<Class>, Error> {
     Ok(valid.then_some(class))
 }
 
-/// A bracket's operands, split at search's `--`: two plain hyphens with a
-/// member on each side, found left to right without overlapping, as the
-/// regex lowering read them. So `[a---b]` is `a` less `-b`, while `[+--]`
-/// and `[--4]`, short of a member on one side, are ranges.
+/// A bracket's operands, split at search's `--`: two plain hyphens found left
+/// to right without overlapping, as the regex lowering read them. The
+/// bracket's own first and last hyphens are never an operator, but an operand
+/// between two operators may be empty. So `[a---b]` is `a` less `-b`,
+/// `[a----b]` is `a` less nothing less `b`, and `[+--]` and `[--4]` are
+/// ranges.
 fn operands(members: &[Member], dialect: Dialect) -> impl Iterator<Item = &[Member]> {
     let hyphen = |member: &Member| {
         matches!(
@@ -262,7 +264,7 @@ fn operands(members: &[Member], dialect: Dialect) -> impl Iterator<Item = &[Memb
         }
         let split = search
             .then(|| {
-                (start + 1..members.len().saturating_sub(2))
+                (start.max(1)..members.len().saturating_sub(2))
                     .find(|&at| hyphen(&members[at]) && hyphen(&members[at + 1]))
             })
             .flatten();
