@@ -352,7 +352,7 @@ impl<'a> Names<'a> {
 
     /// Row `row`'s name. Panics past the last row.
     #[inline]
-    pub fn name(&self, row: NameId) -> NameBytes<'a> {
+    pub(crate) fn name(&self, row: NameId) -> NameBytes<'a> {
         assert!(row.0 < self.rows, "name row {} out of range", row.0);
         let p = self.keys.get(row.0 as usize) as usize;
         self.name_at(p >> UNIT_SHIFT << UNIT_SHIFT, p)
