@@ -1974,7 +1974,7 @@ fn a_pass_with_refused_threads_writes_the_same_files() {
             ferret_threads::noting(|| follow_with_readers(&name, 4, &catalog, &corpus, &many));
         assert_eq!(followed, expected, "{name}");
         let shortfall = shortfall.expect("a refused thread is noted");
-        assert_eq!((shortfall.running, shortfall.asked), noted, "{name}");
+        assert_eq!((shortfall.started, shortfall.asked), noted, "{name}");
     }
 }
 

@@ -14,7 +14,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use ferret_threads::{Shortfall, lock, on_panic, spawn_up_to, wait};
+use ferret_threads::{lock, on_panic, spawn_up_to, wait};
 
 /// A walk that can lend part of its remaining work to another worker.
 pub trait Split: Send + Sized {
@@ -81,9 +81,6 @@ pub struct Schedule<'q> {
     /// Called as a worker's panic unwinds, after `quit` is set: for a caller
     /// whose visitors also wait on something `quit` does not wake.
     pub on_panic: Option<&'q (dyn Fn() + Sync)>,
-    /// Called on the calling thread when the system refuses a worker, with
-    /// how many the walk then runs on.
-    pub on_refused: Option<&'q (dyn Fn(ferret_threads::Shortfall) + Sync)>,
 }
 
 /// Lends work only while fewer than this many tasks per worker are queued or
@@ -226,15 +223,8 @@ impl<S: Split, T: Send> Pool<'_, '_, S, T> {
                 move || pool.worker(&mut visitor)
             });
             let started = spawn_up_to(scope, "ferret-walk", workers);
-            if let (Some(refused), Some(on_refused)) = (started.refused, self.schedule.on_refused) {
-                on_refused(Shortfall {
-                    running: refused.running + 1,
-                    asked: refused.asked + 1,
-                    cause: refused.cause,
-                });
-            }
             let mut errors = pool.worker(caller);
-            for handle in started.handles {
+            for handle in started {
                 errors += handle
                     .join()
                     .unwrap_or_else(|panic| std::panic::resume_unwind(panic));

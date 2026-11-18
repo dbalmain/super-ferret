@@ -198,50 +198,53 @@ pub(in super::super) fn run<'a, W: Write>(
     let stopped = || cancelled.load(Ordering::Acquire);
     let search = Search::new(host, cancelled, threads);
     let mut current = None;
-    let shortfall = ferret_query::completion_groups_with_handoff(
-        if catalog.is_some() {
-            GroupSchedule::Indexed(threads)
-        } else {
-            GroupSchedule::Streaming(threads)
-        },
-        &stopped,
-        |stopped| {
-            let _descriptors = search.descriptors.acquire(stopped)?;
-            let _publication = search
-                .plan
-                .traversal
-                .live
-                .then(|| lock(&search.publication));
-            next(stopped)
-        },
-        || Worker::new(search.plan.clone(), cwd.to_owned(), fork()),
-        |worker, job, stopped, handoff, concurrent| {
-            // Cache eligibility is only a hint: every replay still stats its
-            // selected name. External links can overestimate reuse, stale
-            // nlink can underestimate it, and equal-content inodes share a
-            // document even without hard links.
-            let eligible = match (catalog, &job) {
-                (Some(catalog), Job::Checked(_, name, doc)) => {
-                    catalog
-                        .doc_references(ferret_catalog::DocId(*doc))
-                        .is_some_and(|count| count > 1)
-                        || matches!(catalog.name(*name).target(), ferret_catalog::Target::Inode(inode) if catalog.nlink(inode) > 1)
-                }
-                _ => false,
-            };
-            search.work(job, stopped, handoff, concurrent, |job, target| {
-                worker.prepare(
-                    job,
-                    search.filename,
-                    &search.cache,
-                    eligible,
-                    (stopped, target, Some(&search.capture)),
-                )
-            })
-        },
-        weight,
-        |group| search.publish(host, &mut current, group),
-    );
+    let ((), shortfall) = ferret_threads::noting(|| {
+        ferret_query::completion_groups_with_handoff(
+            if catalog.is_some() {
+                GroupSchedule::Indexed(threads)
+            } else {
+                GroupSchedule::Streaming(threads)
+            },
+            &stopped,
+            |stopped| {
+                let _descriptors = search.descriptors.acquire(stopped)?;
+                let _publication = search
+                    .plan
+                    .traversal
+                    .live
+                    .then(|| lock(&search.publication));
+                next(stopped)
+            },
+            || Worker::new(search.plan.clone(), cwd.to_owned(), fork()),
+            |worker, job, stopped, handoff, concurrent| {
+                // Cache eligibility is only a hint: every replay still stats
+                // its selected name. External links can
+                // overestimate reuse, stale
+                // nlink can underestimate it, and equal-content inodes share a
+                // document even without hard links.
+                let eligible = match (catalog, &job) {
+                    (Some(catalog), Job::Checked(_, name, doc)) => {
+                        catalog
+                            .doc_references(ferret_catalog::DocId(*doc))
+                            .is_some_and(|count| count > 1)
+                            || matches!(catalog.name(*name).target(), ferret_catalog::Target::Inode(inode) if catalog.nlink(inode) > 1)
+                    }
+                    _ => false,
+                };
+                search.work(job, stopped, handoff, concurrent, |job, target| {
+                    worker.prepare(
+                        job,
+                        search.filename,
+                        &search.cache,
+                        eligible,
+                        (stopped, target, Some(&search.capture)),
+                    )
+                })
+            },
+            weight,
+            |group| search.publish(host, &mut current, group),
+        )
+    });
     if let Some(shortfall) = shortfall {
         host.writer.flush()?;
         host.report_shortfall(&shortfall)?;
@@ -269,8 +272,6 @@ pub(super) struct Search<'s> {
     fatal: Mutex<Option<io::Error>>,
     pub(super) publication: Mutex<()>,
     pub(super) descriptors: Arc<line_grep::IoBudget>,
-    pub(super) tty: bool,
-    pub(super) runtime: Option<&'s Runtime<'s>>,
     pub(super) capture: Arc<capture::Budget>,
 }
 
@@ -293,8 +294,6 @@ impl<'s> Search<'s> {
                 .runtime
                 .and_then(|runtime| runtime.descriptors.as_ref())
                 .map_or_else(|| Arc::new(line_grep::IoBudget::new(threads)), Arc::clone),
-            tty: host.tty(),
-            runtime: host.runtime,
             capture: capture::Budget::new(threads),
         }
     }

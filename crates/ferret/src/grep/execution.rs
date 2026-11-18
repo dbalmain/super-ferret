@@ -340,17 +340,9 @@ impl<'a> Execution<'a> {
         let serial = match walked {
             None => Some(threads),
             Some(Ok(groups::Walk::Done)) => None,
-            // The calling thread searches the operands alone (D108).
-            Some(Ok(groups::Walk::Refused(cause))) => {
-                if let Err(error) = host.report_shortfall(&ferret_threads::Shortfall {
-                    running: 1,
-                    asked: threads,
-                    cause,
-                }) {
-                    return Err(runtime.output_failure(&error));
-                }
-                Some(1)
-            }
+            // The calling thread searches the operands alone (D108); the
+            // walk has reported the refusal.
+            Some(Ok(groups::Walk::Refused)) => Some(1),
             Some(Err(error)) => return Err(runtime.output_failure(&error)),
         };
         if let Some(threads) = serial {

@@ -1,19 +1,16 @@
 //! The parallel live walk (D105): workers lend subtrees and search the files
 //! they reach.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ferret_query::Lane;
 use ferret_query::find::schedule::{self, Schedule, Step, Visitor};
 use ferret_query::find::{EntrySource, LiveWalk};
-use ferret_threads::Shortfall;
 
 use super::job::{Job, Observed, Scratch};
 use super::publish::{Handoff, Search, weight};
 use super::source::{Filter, Source};
 use super::*;
-use crate::grep::host::report_shortfall;
 use crate::lock;
 
 /// Searches `source`'s operands with the walk itself spread over `threads`
@@ -40,99 +37,95 @@ pub(in super::super) fn walk<W: Write>(
     let inputs = &mut source.inputs;
     let filter = &source.filter;
     let live = source.live;
-    let refused = Mutex::new(None);
-    let on_refused = |shortfall: Shortfall| {
-        if buffered_path_output(search.plan, search.tty) {
-            *lock(&refused) = Some(shortfall);
-        } else {
-            // Keep live-policy warning order unchanged; only buffered path
-            // output defers this publisher-owned diagnostic.
-            let _publication = lock(&search.publication);
-            let _ = report_shortfall(search.runtime, &shortfall);
-        }
-    };
-    let started = ferret_query::lane_groups(
-        threads,
-        &stopped,
-        |lanes, stopped| {
-            let walker = |i: usize| Walker {
-                search: &search,
-                filter,
-                lane: &lanes[i],
-                stopped,
-                found: &found,
-                live: live.is_some(),
-                scratch: Scratch::new(search.plan.clone(), filter.cwd.clone()),
-            };
-            let mut first = walker(0);
-            // A walker's panic stops the lanes too: a sibling may be waiting
-            // for input bytes, or reading until the run stops.
-            let stop = || lanes[0].stop();
-            for input in inputs {
-                if stopped() {
-                    break;
-                }
-                let go = match input {
-                    Input::File(path, size) => first.search(size, Job::Direct(path.clone().into())),
-                    Input::Failed(path, error) => {
-                        first.search(0, Job::Failed(path, error.to_string()))
-                    }
-                    Input::Directory(path) => {
-                        let policy = {
-                            // The root's rules may warn, as in the serial
-                            // source.
-                            let _publication = live.is_some().then(|| lock(&search.publication));
-                            live.map(|anchors| anchors.start(&path, stopped))
-                                .transpose()
-                        };
-                        match policy {
-                            Ok(policy) => {
-                                let quit = AtomicBool::new(false);
-                                let schedule = Schedule {
-                                    workers: threads,
-                                    starts: false,
-                                    quit: &quit,
-                                    on_panic: Some(&stop),
-                                    on_refused: Some(&on_refused),
-                                };
-                                schedule::run(
-                                    &schedule,
-                                    sources::live(&path, &filter.cwd, policy.is_some())
-                                        .following_links(filter.traversal.follow)
-                                        .retaining_parents(),
-                                    Walked {
-                                        descend: true,
-                                        policy: policy.map(live::Policy::deferring),
-                                        selected: None,
-                                    },
-                                    &mut first,
-                                    |_| true,
-                                    walker,
-                                );
-                                !quit.load(Ordering::Acquire)
-                            }
-                            Err(error) => first.search(0, Job::Failed(path, error.to_string())),
-                        }
-                    }
-                    // The parent splits operands at stdin barriers.
-                    Input::Stream(_) => false,
+    // A refused thread, the walk's own or a worker, is reported once the
+    // walk ends, after its output.
+    let (started, shortfall) = ferret_threads::noting(|| {
+        ferret_query::lane_groups(
+            threads,
+            &stopped,
+            |lanes, stopped| {
+                let walker = |i: usize| Walker {
+                    search: &search,
+                    filter,
+                    lane: &lanes[i],
+                    stopped,
+                    found: &found,
+                    live: live.is_some(),
+                    scratch: Scratch::new(search.plan.clone(), filter.cwd.clone()),
                 };
-                if !go {
-                    break;
+                let mut first = walker(0);
+                // A walker's panic stops the lanes too: a sibling may be
+                // waiting for input bytes, or reading until the
+                // run stops.
+                let stop = || lanes[0].stop();
+                for input in inputs {
+                    if stopped() {
+                        break;
+                    }
+                    let go = match input {
+                        Input::File(path, size) => {
+                            first.search(size, Job::Direct(path.clone().into()))
+                        }
+                        Input::Failed(path, error) => {
+                            first.search(0, Job::Failed(path, error.to_string()))
+                        }
+                        Input::Directory(path) => {
+                            let policy = {
+                                // The root's rules may warn, as in the serial
+                                // source.
+                                let _publication =
+                                    live.is_some().then(|| lock(&search.publication));
+                                live.map(|anchors| anchors.start(&path, stopped))
+                                    .transpose()
+                            };
+                            match policy {
+                                Ok(policy) => {
+                                    let quit = AtomicBool::new(false);
+                                    let schedule = Schedule {
+                                        workers: threads,
+                                        starts: false,
+                                        quit: &quit,
+                                        on_panic: Some(&stop),
+                                    };
+                                    schedule::run(
+                                        &schedule,
+                                        sources::live(&path, &filter.cwd, policy.is_some())
+                                            .following_links(filter.traversal.follow)
+                                            .retaining_parents(),
+                                        Walked {
+                                            descend: true,
+                                            policy: policy.map(live::Policy::deferring),
+                                            selected: None,
+                                        },
+                                        &mut first,
+                                        |_| true,
+                                        walker,
+                                    );
+                                    !quit.load(Ordering::Acquire)
+                                }
+                                Err(error) => first.search(0, Job::Failed(path, error.to_string())),
+                            }
+                        }
+                        // The parent splits operands at stdin barriers.
+                        Input::Stream(_) => false,
+                    };
+                    if !go {
+                        break;
+                    }
                 }
-            }
-            for lane in &lanes {
-                lane.flush(stopped());
-            }
-        },
-        |group| search.publish(host, &mut current, group),
-    );
-    if let Some(shortfall) = lock(&refused).take() {
+                for lane in &lanes {
+                    lane.flush(stopped());
+                }
+            },
+            |group| search.publish(host, &mut current, group),
+        )
+    });
+    if let Some(shortfall) = shortfall {
         host.writer.flush()?;
         host.report_shortfall(&shortfall)?;
     }
-    if let Err(cause) = started {
-        return Ok(Walk::Refused(cause));
+    if started.is_err() {
+        return Ok(Walk::Refused);
     }
     *searched |= found.load(Ordering::Acquire);
     search.finish(host).map(|()| Walk::Done)
@@ -142,8 +135,9 @@ pub(in super::super) fn walk<W: Write>(
 pub(in super::super) enum Walk {
     /// The operands were searched.
     Done,
-    /// The system refused the walk's thread; nothing was searched.
-    Refused(io::Error),
+    /// The system refused the walk's thread, which [`walk()`] has reported;
+    /// nothing was searched.
+    Refused,
 }
 
 /// A walk task's own state: whether to enter the directory it last

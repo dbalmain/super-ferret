@@ -194,8 +194,7 @@ fn holding<'a, E>(
         let started = ferret_threads::spawn_up_to(scope, "ferret-extract", workers);
         drop(sender);
         // With no reader thread, nothing was claimed: this thread reads.
-        (!started.handles.is_empty())
-            .then(|| consume_in_order(&receiver, &claims, &moved, &mut consume))
+        (!started.is_empty()).then(|| consume_in_order(&receiver, &claims, &moved, &mut consume))
     });
     match consumed {
         Some(consumed) => consumed,

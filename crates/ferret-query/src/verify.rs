@@ -182,9 +182,8 @@ impl Query {
                     // the workers that were; the output does not depend on
                     // how many there are.
                     let work = || pool.work(&scan, fork, &stopped);
-                    let started = spawn_up_to(scope, "ferret-verify", (0..threads).map(|_| work))
-                        .handles
-                        .len();
+                    let started =
+                        spawn_up_to(scope, "ferret-verify", (0..threads).map(|_| work)).len();
                     let mut read = fork();
                     if started == 0 {
                         return scan.alone(&mut *read, emit);

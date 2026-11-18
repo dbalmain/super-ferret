@@ -114,7 +114,6 @@ impl Walk<'_> {
             starts: false,
             quit,
             on_panic: None,
-            on_refused: None,
         };
         let lister = |_| Lister {
             walk: self,

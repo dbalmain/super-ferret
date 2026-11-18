@@ -109,9 +109,8 @@ pub(super) fn open_pairs(
             let started = ferret_threads::spawn_up_to(scope, "ferret-open", opens);
             // The last chunk may be short, so the started chunks can end
             // before `handles * chunk`: 3 segments on 2 threads is 2 + 1.
-            let rest = &segments[(started.handles.len() * chunk).min(segments.len())..];
+            let rest = &segments[(started.len() * chunk).min(segments.len())..];
             started
-                .handles
                 .into_iter()
                 .flat_map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
                 .chain(rest.iter().map(one))

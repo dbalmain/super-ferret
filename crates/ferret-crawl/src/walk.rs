@@ -283,13 +283,12 @@ pub fn walk_parallel<V: EventVisitor + Send>(
             }
         });
         let started = spawn_up_to(scope, "ferret-crawl", workers);
-        if started.handles.is_empty()
+        if started.is_empty()
             && let Some(walker) = lock(first).take()
         {
             return vec![run_worker(walker, shared)];
         }
         started
-            .handles
             .into_iter()
             .map(|handle| match handle.join() {
                 Ok(visitor) => visitor,

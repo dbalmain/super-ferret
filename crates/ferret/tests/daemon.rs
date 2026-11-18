@@ -2559,7 +2559,10 @@ fn daemon_grep_reports_thread_shortfalls_once_per_request() {
         assert!(actual.status.success());
         assert_eq!(actual.stdout, expected.stdout);
         assert_eq!(actual.stderr, expected.stderr);
-        assert!(String::from_utf8_lossy(&actual.stderr).contains("searching with 1 of 4 threads"));
+        assert!(
+            String::from_utf8_lossy(&actual.stderr)
+                .contains("grep: the system refused a thread; the search continued on fewer")
+        );
     }
 }
 

@@ -97,24 +97,6 @@ fn nul_names(plan: &Plan) -> bool {
         && !plan.json
 }
 
-pub(super) fn report_shortfall(
-    runtime: Option<&Runtime<'_>>,
-    shortfall: &ferret_threads::Shortfall,
-) -> io::Result<()> {
-    if runtime.is_none_or(|runtime| !runtime.warned.swap(true, Ordering::AcqRel)) {
-        let message = format!(
-            "grep: searching with {} of {} threads: {}",
-            shortfall.running, shortfall.asked, shortfall.cause
-        );
-        if let Some(runtime) = runtime {
-            (runtime.stderr)(&message)?;
-        } else {
-            cli::error(&message);
-        }
-    }
-    Ok(())
-}
-
 impl<W: Write> Host<'_, W> {
     pub(super) fn tty(&self) -> bool {
         self.runtime
@@ -128,8 +110,18 @@ impl<W: Write> Host<'_, W> {
             Ok(())
         }
     }
+    /// Warns that the system refused a search thread, once per run.
     pub(super) fn report_shortfall(&self, shortfall: &ferret_threads::Shortfall) -> io::Result<()> {
-        report_shortfall(self.runtime, shortfall)
+        if self
+            .runtime
+            .is_none_or(|runtime| !runtime.warned.swap(true, Ordering::AcqRel))
+        {
+            self.diagnostic(&format!(
+                "grep: the system refused a thread; the search continued on fewer: {}",
+                shortfall.cause
+            ))?;
+        }
+        Ok(())
     }
 
     pub(super) fn error(&mut self, path: &Path, error: &dyn std::fmt::Display) -> io::Result<()> {
