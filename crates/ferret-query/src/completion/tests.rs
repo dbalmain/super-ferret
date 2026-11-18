@@ -744,7 +744,6 @@ fn walk_jobs(jobs: Vec<Job>) -> Vec<String> {
                     starts: false,
                     quit: &quit,
                     on_panic: Some(&stop),
-                    on_refused: None,
                 };
                 let jobber = |i: usize| Jobber {
                     lane: &lanes[i],

@@ -1178,9 +1178,11 @@ a thread limit under load) costs speed, not output. Feed workers search on the
 workers that started, or on the calling thread alone if none did or the
 producer was refused. Nested walk workers leave a walk to fewer. A refused
 live walk thread leaves every operand to the single-thread path. One stderr
-line per run, `ferret: grep: searching with N of M threads: <cause>`, names
-the first shortfall, N counting the threads that search; the exit status
-describes the search alone. Debug builds refuse on demand for the CLI tests:
+line per run,
+`ferret: grep: the system refused a thread; the search continued on fewer: <cause>`,
+names the first refusal when the operation that met it ends; the
+exit status describes the search alone. It gives no thread count (D156 A):
+how many threads started is not how many searched. Debug builds refuse on demand for the CLI tests:
 `FERRET_TEST_REFUSE_THREADS=ferret-walk=1` lets the first thread of that name
 start and refuses the rest.
 

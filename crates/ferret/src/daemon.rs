@@ -197,7 +197,7 @@ fn run(args: impl Iterator<Item = OsString>) -> io::Result<()> {
     spawn_accept(listener, server_send.clone(), endpoint_lock.try_clone()?);
     let (writer_send, writer_receive) = writer::Queue::new(32);
     // The rest of the host first: the scheduler takes its first sample when
-    // built, so it is built last, just before the service threads start.
+    // built, so it is built last, just before the writer and sampler start.
     let context = advertised_context()?;
     let query_limit = ferret_query::line_grep::IoBudget::request_limit(
         QUERIES.min(ferret_crawl::default_workers()),

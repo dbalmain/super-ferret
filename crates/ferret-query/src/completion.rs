@@ -12,7 +12,7 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::budget::Budget;
-use ferret_threads::{Shortfall, lock, on_drop, on_panic, spawn, spawn_up_to, wait};
+use ferret_threads::{lock, on_drop, on_panic, spawn, spawn_up_to, wait};
 
 /// What file groups share of a worker pool: the input-byte budget and a
 /// stop flag that wakes its waiters.
@@ -381,8 +381,8 @@ pub enum GroupSchedule {
 /// Prepares checked file groups on workers and emits them on the caller in
 /// completion order. One thread keeps source order. The producer runs on its
 /// own thread, a few tasks per worker ahead of them, and no worker ever calls
-/// it; if that thread cannot start, the caller works alone. Returns the
-/// [`Shortfall`] if the system refused a worker or the producer.
+/// it; if that thread cannot start, the caller works alone. A refused
+/// worker or producer is noted for [`ferret_threads::noting`].
 ///
 /// Workers hand groups over in batches through a bounded queue of `threads`
 /// handoffs: a group whose `weight` (its capture's allocation) reaches
@@ -411,7 +411,7 @@ pub fn completion_groups<Task: Send, State, Group: Send>(
     work: impl Fn(&mut State, Task, &dyn Fn() -> bool) -> Group + Sync,
     weight: impl Fn(&Group) -> u64 + Sync,
     emit: impl FnMut(Group) -> ControlFlow<()>,
-) -> Option<Shortfall> {
+) {
     completion_groups_with_handoff(
         schedule,
         stopped,
@@ -437,14 +437,14 @@ pub fn completion_groups_with_handoff<Task: Send, State, Group: Send>(
     work: impl Fn(&mut State, Task, &dyn Fn() -> bool, &dyn Fn(Group) -> bool, bool) -> Group + Sync,
     weight: impl Fn(&Group) -> u64 + Sync,
     mut emit: impl FnMut(Group) -> ControlFlow<()>,
-) -> Option<Shortfall> {
+) {
     let (threads, indexed) = match schedule {
         GroupSchedule::Streaming(threads) => (threads, false),
         GroupSchedule::Indexed(threads) => (threads, true),
     };
     if threads <= 1 {
         groups_alone_with_handoff(next, stopped, &make, &work, &mut emit);
-        return None;
+        return;
     }
     let gate = Gate::new();
     let source = Mutex::new(next);
@@ -504,33 +504,25 @@ pub fn completion_groups_with_handoff<Task: Send, State, Group: Send>(
                 }
             }),
         );
-        let (started, mut refused) = (started.handles.len(), started.refused.map(|s| s.cause));
         drop(sender);
         let source = &source;
-        let fed = started > 0
+        let fed = !started.is_empty()
             && spawn(scope, "ferret-producer", move || {
                 let _panic = on_panic(|| gate.halt());
                 let _close = on_drop(|| feed.close());
                 feed.produce(&mut *lock(source), &stopped);
             })
-            .map_err(|error| refused.get_or_insert(error))
             .is_ok();
-        let shortfall = refused.map(|cause| Shortfall {
-            running: if fed { started } else { 1 },
-            asked: threads,
-            cause,
-        });
         if !fed {
             // Any started workers find the feed closed and empty, and leave.
             feed.close();
             groups_alone_with_handoff(&mut *lock(source), requested, make, work, &mut emit);
-            return shortfall;
+            return;
         }
         collect(&receiver, held, &stopped, &mut emit);
         // Dropping the receiver unblocks senders before scope join. The stop
         // guard also wakes input-budget waiters.
         drop(receiver);
-        shortfall
     })
 }
 

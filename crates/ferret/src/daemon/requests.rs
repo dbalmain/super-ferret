@@ -1,6 +1,5 @@
 //! One client connection: reading requests, pinning a generation, and
 //! answering each request on the selected engine.
-#![allow(clippy::disallowed_methods)] // daemon-lifetime threads, not pass workers
 
 use std::ffi::OsStr;
 use std::io::BufReader;
@@ -37,6 +36,7 @@ pub(super) fn connection(stream: UnixStream, host: &Arc<Host>) -> io::Result<()>
     let input = stream.try_clone()?;
     let reader = {
         let (host, cancelled) = (host.clone(), cancelled.clone());
+        #[allow(clippy::disallowed_methods)] // a connection's request reader, not a pass worker
         std::thread::spawn(move || read_requests(&host, &cancelled, input, send, id))
     };
     let stopped = || cancelled.load(Ordering::Acquire);

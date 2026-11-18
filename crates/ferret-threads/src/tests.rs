@@ -52,7 +52,7 @@ fn a_refused_fork_runs_here_and_is_noted() {
     });
     assert_eq!(ran_on, here);
     let shortfall = shortfall.unwrap();
-    assert_eq!((shortfall.running, shortfall.asked), (0, 1));
+    assert_eq!((shortfall.started, shortfall.asked), (0, 1));
     let (on_thread, none) = noting(|| {
         std::thread::scope(|scope| fork(scope, "test-fork", || std::thread::current().id()).join())
     });
@@ -89,26 +89,21 @@ fn context_is_inherited_by_started_threads() {
                 "test-pool",
                 std::iter::once(|| {
                     std::thread::scope(|inner| {
-                        let pool = spawn_up_to(inner, "test-inner", (0..3).map(|i| move || i));
-                        (
-                            pool.handles.len(),
-                            pool.refused.map(|s| (s.running, s.asked)),
-                        )
+                        spawn_up_to(inner, "test-inner", (0..3).map(|i| move || i)).len()
                     })
                 }),
             );
-            assert!(started.refused.is_none());
+            assert_eq!(started.len(), 1);
             started
-                .handles
                 .into_iter()
                 .map(|h| h.join().unwrap())
                 .collect::<Vec<_>>()
         })
     });
-    assert_eq!(forked, [(1, Some((1, 3)))]);
+    assert_eq!(forked, [1]);
     assert_eq!(hooks.asked(), 1 + 2);
     let shortfall = shortfall.unwrap();
-    assert_eq!((shortfall.running, shortfall.asked), (1, 3));
+    assert_eq!((shortfall.started, shortfall.asked), (1, 3));
     // The hooks were this thread's only while set.
     std::thread::scope(|scope| assert!(spawn(scope, "test-inner", || ()).is_ok()));
 }

@@ -1,7 +1,6 @@
 //! The command lane: explicit root and policy commands run one at a time on
 //! their own thread, which keeps the process's starting nice, with the
 //! writer waiting on each as a serial barrier.
-#![allow(clippy::disallowed_methods)] // daemon-lifetime threads; each pass runs under `noting` inside them
 
 use ferret_crawl::{Refresh, RootChange};
 
@@ -37,6 +36,9 @@ impl CommandLane {
         let command_host = host.clone();
         let command_engine = engine.clone();
         let command_watch = watch.clone();
+        // The daemon-lifetime command lane; each job runs under its own
+        // `noting`.
+        #[allow(clippy::disallowed_methods)]
         let thread = std::thread::Builder::new()
             .name("ferret-command".into())
             .spawn(move || command_loop(command_host, command_engine, command_watch, job_recv))?;

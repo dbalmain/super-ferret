@@ -1311,13 +1311,9 @@ fn no_path_and_nothing_searched_exits_two() {
     assert_eq!(stderr.matches(NOTHING).count(), 1, "{stderr}");
 }
 
-/// The diagnostic when the system refuses search threads (D108).
-fn refused_line(running: usize, asked: usize) -> String {
-    format!(
-        "ferret: grep: searching with {running} of {asked} threads: Resource temporarily \
-         unavailable (os error 11)\n"
-    )
-}
+/// The diagnostic when the system refuses search threads (D108, D156).
+const REFUSED_LINE: &str = "ferret: grep: the system refused a thread; the search continued on \
+                            fewer: Resource temporarily unavailable (os error 11)\n";
 
 #[test]
 fn a_refused_search_thread_degrades_and_warns_once() {
@@ -1347,12 +1343,12 @@ fn a_refused_search_thread_degrades_and_warns_once() {
         lines.concat()
     };
     let files = ["red", "one.rs", "sub/three.rs", "last", "crlf"];
-    for (case, args, refuse, running) in [
-        ("feed workers", &files[..], "ferret-verify=2", 2),
-        ("feed producer", &files, "ferret-producer=0", 1),
-        ("walk thread", &["-uu", "red", "."], "ferret-walk=0", 1),
-        ("nested walkers", &["-uu", "red", "."], "ferret-walk=2", 2),
-        ("two walks", &["-uu", "red", ".", "sub"], "ferret-walk=1", 1),
+    for (case, args, refuse) in [
+        ("feed workers", &files[..], "ferret-verify=2"),
+        ("feed producer", &files, "ferret-producer=0"),
+        ("walk thread", &["-uu", "red", "."], "ferret-walk=0"),
+        ("nested walkers", &["-uu", "red", "."], "ferret-walk=2"),
+        ("two walks", &["-uu", "red", ".", "sub"], "ferret-walk=1"),
     ] {
         let expected = grep(args, "1", None);
         assert_eq!(expected.status.code(), Some(0), "{case}: {expected:?}");
@@ -1366,7 +1362,7 @@ fn a_refused_search_thread_degrades_and_warns_once() {
         );
         assert_eq!(
             String::from_utf8_lossy(&actual.stderr),
-            refused_line(running, 4),
+            REFUSED_LINE,
             "{case}"
         );
     }
@@ -1390,10 +1386,7 @@ fn a_thread_limit_degrades_the_walk_to_the_calling_thread() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(output.stdout, b"sub/three.rs:red delta\n", "{output:?}");
-    assert!(
-        stderr.is_empty() || stderr == refused_line(1, 2),
-        "{stderr}"
-    );
+    assert!(stderr.is_empty() || stderr == REFUSED_LINE, "{stderr}");
 }
 
 #[test]

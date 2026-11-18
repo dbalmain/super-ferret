@@ -1,14 +1,13 @@
 //! Content follow at writer idle boundaries and an independently paced merge.
 //! The writer owns the worker's lifetime: teardown cancels and joins it before
 //! Engine releases the catalog lock. Watch refreshes never cancel a merge.
-#![allow(clippy::disallowed_methods)] // daemon-lifetime threads; each pass runs under `noting` inside them
 
 use std::io;
 #[cfg(debug_assertions)]
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::JoinHandle;
+use std::thread::{Scope, ScopedJoinHandle};
 use std::time::{Duration, Instant};
 
 use ferret_catalog::bulk::{Control, Limiter};
@@ -17,12 +16,14 @@ use super::{Host, Operation};
 use crate::engine::{Engine, Pass};
 use crate::lock;
 
+/// The merge worker, started on the writer loop's scope so that a turn can
+/// keep its handle for the next.
 #[derive(Default)]
-pub(super) struct State {
-    merge: Option<JoinHandle<io::Result<()>>>,
+pub(super) struct State<'s> {
+    merge: Option<ScopedJoinHandle<'s, io::Result<()>>>,
     cancelled: Arc<AtomicBool>,
 }
-impl Drop for State {
+impl Drop for State<'_> {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
         if let Some(merge) = self.merge.take() {
@@ -38,10 +39,11 @@ fn urgent(host: &Host) -> bool {
         || lock(&host.lifecycle).draining
 }
 
-pub(super) fn turn(
+pub(super) fn turn<'s>(
     host: &Arc<Host>,
     engine: &Arc<Engine>,
-    state: &mut State,
+    state: &mut State<'s>,
+    scope: &'s Scope<'s, '_>,
 ) -> io::Result<Duration> {
     if let Some(merge) = state.merge.take_if(|merge| merge.is_finished()) {
         merge
@@ -54,7 +56,7 @@ pub(super) fn turn(
     if state.merge.is_some() {
         return Ok(Duration::from_millis(100));
     }
-    start_merge(host, engine, state)
+    start_merge(host, engine, state, scope)
 }
 
 /// Follows the catalog into the content index for one bounded slice. Returns
@@ -122,7 +124,17 @@ fn paced(limiter: &Limiter, bytes: usize, interrupted: &dyn Fn() -> bool) -> io:
 
 /// Starts a background merge when the scheduler admits one, returning how long
 /// to wait before the next turn.
-fn start_merge(host: &Arc<Host>, engine: &Arc<Engine>, state: &mut State) -> io::Result<Duration> {
+///
+/// A refused start is noted for the turn's `background_pass`, which warns
+/// once, and leaves the merge pending: the next turn after the delay selects
+/// it again. Running it on this thread instead would hold refreshes behind
+/// the whole merge (D114).
+fn start_merge<'s>(
+    host: &Arc<Host>,
+    engine: &Arc<Engine>,
+    state: &mut State<'s>,
+    scope: &'s Scope<'s, '_>,
+) -> io::Result<Duration> {
     let pin = engine.pin();
     let Some((memory, disk)) = pin.content().and_then(|v| v.merge_resources(pin.live())) else {
         return Ok(Duration::from_secs(3600));
@@ -137,18 +149,22 @@ fn start_merge(host: &Arc<Host>, engine: &Arc<Engine>, state: &mut State) -> io:
     let host = host.clone();
     let engine = engine.clone();
     let operation = MergeOperation::start(&host);
-    state.merge = Some(
-        std::thread::Builder::new()
-            .name("ferret-merge".into())
-            .spawn(move || {
-                let _operation = operation;
-                ferret_crawl::lower_index_priority(crate::environment::get().nice())?;
-                super::background_pass(|| {
-                    merge(&host, &engine, &pin, &|| cancelled.load(Ordering::Acquire))
-                })
-            })?,
-    );
-    Ok(Duration::from_millis(100))
+    let started = ferret_threads::spawn(scope, "ferret-merge", move || {
+        let _operation = operation;
+        ferret_crawl::lower_index_priority(crate::environment::get().nice())?;
+        super::background_pass(|| {
+            merge(&host, &engine, &pin, &|| cancelled.load(Ordering::Acquire))
+        })
+    });
+    match started {
+        Ok(merge) => {
+            state.merge = Some(merge);
+            Ok(Duration::from_millis(100))
+        }
+        // The refused closure took the operation with it, so the status no
+        // longer reports a merge running.
+        Err(_) => Ok(Duration::from_secs(1)),
+    }
 }
 
 struct MergeOperation(Arc<Host>);

@@ -4,8 +4,8 @@
 //! queue (docs/WORKERS.md).
 //!
 //! A refused thread is never a panic. [`spawn`] returns the refusal,
-//! [`spawn_up_to`] stops at the first and reports a [`Shortfall`], and
-//! [`fork`] runs its work on the calling thread instead. Each notes it, so a
+//! [`spawn_up_to`] stops at the first, and [`fork`] runs its work on the
+//! calling thread instead. Each notes it, so a
 //! pass that runs under [`noting`] gets back the first shortfall any of its
 //! threads met, to report once (D152 B). A pool stops at its first refused
 //! start: the next would most likely be refused too.
@@ -75,12 +75,12 @@ impl<F: FnOnce()> Drop for Guard<F> {
 
 // ── starting threads ──
 
-/// Threads the system refused to start: the work went on with `running` of
-/// the `asked` threads. From [`spawn_up_to`] these count only the threads
-/// started; a pool whose calling thread also works adds it.
+/// Threads the system refused to start: the start that met the refusal asked
+/// for `asked` threads and `started` of them started. Neither counts the
+/// calling thread, nor how many threads the work then ran on.
 #[derive(Debug)]
 pub struct Shortfall {
-    pub running: usize,
+    pub started: usize,
     pub asked: usize,
     /// The first refusal.
     pub cause: io::Error,
@@ -97,7 +97,7 @@ pub fn spawn<'s, R: Send + 's>(
 ) -> io::Result<ScopedJoinHandle<'s, R>> {
     start(scope, name, work).inspect_err(|cause| {
         note(Shortfall {
-            running: 0,
+            started: 0,
             asked: 1,
             cause: copy(cause),
         });
@@ -125,46 +125,30 @@ fn start<'s, R: Send + 's>(
         })
 }
 
-/// The threads [`spawn_up_to`] started, and the shortfall if it stopped.
-pub struct Started<'s, R> {
-    pub handles: Vec<ScopedJoinHandle<'s, R>>,
-    pub refused: Option<Shortfall>,
-}
-
-/// Starts each of `works` on a thread named `name`, in order, stopping at
-/// the first refusal, which it notes for [`noting`]. Works after it are never
-/// made.
+/// Starts each of `works` on a thread named `name`, in order, and returns
+/// their handles. It stops at the first refusal, which it notes for
+/// [`noting`]; works after it are never made.
 pub fn spawn_up_to<'s, R: Send + 's, F: FnOnce() -> R + Send + 's>(
     scope: &'s Scope<'s, '_>,
     name: &str,
     works: impl ExactSizeIterator<Item = F>,
-) -> Started<'s, R> {
+) -> Vec<ScopedJoinHandle<'s, R>> {
     let asked = works.len();
     let mut handles = Vec::with_capacity(asked);
     for work in works {
         match start(scope, name, work) {
             Ok(handle) => handles.push(handle),
             Err(cause) => {
-                let refused = Shortfall {
-                    running: handles.len(),
+                note(Shortfall {
+                    started: handles.len(),
                     asked,
                     cause,
-                };
-                note(Shortfall {
-                    cause: copy(&refused.cause),
-                    ..refused
                 });
-                return Started {
-                    handles,
-                    refused: Some(refused),
-                };
+                break;
             }
         }
     }
-    Started {
-        handles,
-        refused: None,
-    }
+    handles
 }
 
 /// `work` on a new thread of `scope`, or on this one, now, if the system
