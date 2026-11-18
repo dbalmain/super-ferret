@@ -352,7 +352,7 @@ impl<'a> Names<'a> {
 
     /// Row `row`'s name. Panics past the last row.
     #[inline]
-    pub fn name(&self, row: NameId) -> NameBytes<'a> {
+    pub(crate) fn name(&self, row: NameId) -> NameBytes<'a> {
         assert!(row.0 < self.rows, "name row {} out of range", row.0);
         let p = self.keys.get(row.0 as usize) as usize;
         self.name_at(p >> UNIT_SHIFT << UNIT_SHIFT, p)
@@ -400,9 +400,9 @@ impl<'a> Names<'a> {
         }
     }
 
-    /// The rows of each name in `block`, from its counts; a count past
-    /// `u32` reads as `u32::MAX`, and a malformed one ends the list.
-    /// Returns whether the block's counts were read to their end.
+    /// The rows of each name in `block`, from its counts; a malformed one,
+    /// or one past `u32`, ends the list. Returns whether the block's counts
+    /// were read to their end.
     fn block_counts(&self, block: usize, out: &mut Vec<u32>) -> bool {
         out.clear();
         let (mut at, end) = (
@@ -417,10 +417,12 @@ impl<'a> Names<'a> {
             return true;
         }
         while at < end {
-            let Some(count) = take_varint(&self.counts[..end], &mut at) else {
+            let Some(count) = take_varint(&self.counts[..end], &mut at)
+                .and_then(|count| u32::try_from(count).ok())
+            else {
                 return false;
             };
-            out.push(u32::try_from(count).unwrap_or(u32::MAX));
+            out.push(count);
         }
         true
     }
@@ -588,12 +590,16 @@ fn put_varint(out: &mut Vec<u8>, mut value: u64) {
 }
 
 /// Reads a LEB128 value at `*at`, advancing it; `None` if it runs off the
-/// end or past 64 bits.
+/// end or past 64 bits. The tenth byte holds bit 63 alone, so any more in
+/// it is a value past 64 bits, not one to truncate.
 fn take_varint(bytes: &[u8], at: &mut usize) -> Option<u64> {
     let mut value = 0u64;
     for shift in (0..64).step_by(7) {
         let byte = *bytes.get(*at)?;
         *at += 1;
+        if shift == 63 && byte > 1 {
+            return None;
+        }
         value |= u64::from(byte & 0x7f) << shift;
         if byte & 0x80 == 0 {
             return Some(value);

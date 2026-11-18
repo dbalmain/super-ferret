@@ -821,3 +821,36 @@ fn effective_find_delete_traverses_moved_directory_before_its_later_parent() {
         );
     }
 }
+
+/// A name the view suppressed more rows of than the checkpoint's table
+/// counts is a corrupt table, reported as one rather than a panic. The
+/// review's state: counts `[1, 2]` for rows `a`, `a`, `b`, framed and
+/// signed, and an overlay suppressing both `a`s. `uncount` stands in for
+/// the short count (see it for why).
+#[test]
+fn a_name_suppressed_past_its_count_is_a_corrupt_table() {
+    let (_s, mut state, mut w) = setup("overlay-overcount");
+    let old = state.clone();
+    let (&edge, _) = state
+        .edges
+        .iter()
+        .find(|(_, e)| e.name == b"old.rs")
+        .unwrap();
+    state.remove(edge);
+    let view = publish(&mut state, &old, &mut w);
+    let mut index = crate::NameIndex::new(&view);
+    let select = |index: &crate::NameIndex| {
+        index
+            .select(&view, None, &[], |name| name == b"old.rs")
+            .map(|selection| selection.estimate.hits)
+    };
+    // Control: suppressed to no rows, the name is no hit.
+    assert_eq!(select(&index).unwrap(), 0);
+    index.uncount(view.checkpoint_base().name_table().key(NameId(edge)));
+    assert!(matches!(
+        select(&index),
+        Err(crate::RunError::Open(ferret_catalog::OpenError::Decode(
+            ferret_catalog::DecodeError::Corrupt("names")
+        )))
+    ));
+}

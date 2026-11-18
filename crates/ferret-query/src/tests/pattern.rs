@@ -138,6 +138,16 @@ fn search_globs_follow_path_rules() {
         (b"**/b", b"/b", true),
         // No escapes: a backslash is a literal byte.
         (b"d/a\\*", b"/w/d/a\\x", true),
+        // Without `**`, a path glob is its parts against as many trailing
+        // components: a path with fewer has none to match, and an
+        // anchored glob takes every component.
+        (b"w/src/*.rs", b"src/a.rs", false),
+        (b"src/*.rs", b"src/a.rs", true),
+        (b"/w/*", b"/w/a/b", false),
+        (b"/w/*/b", b"/w/a/b", true),
+        (b"/*", b"/", true),
+        (b"a//b", b"/w/a//b", true),
+        (b"a//b", b"/w/a/b", false),
         // Bytes that are not UTF-8 are matched as bytes.
         (b"\xff*", b"\xffx", true),
     ];
@@ -150,4 +160,61 @@ fn search_globs_follow_path_rules() {
             subject.escape_ascii()
         );
     }
+}
+
+/// The direct comparison a path glob without `**` takes agrees with the
+/// stepped matcher every glob can take, over globs and paths built from the
+/// same few components, anchored or not, shorter and longer than each
+/// other.
+#[test]
+fn a_path_glob_without_globstar_matches_as_stepping_does() {
+    let parts: &[&[u8]] = &[b"", b"a", b"*", b"?", b"[ab]", b"a*"];
+    let segments: &[&[u8]] = &[b"", b"a", b"b", b"ab"];
+    let mut globs = Vec::new();
+    for count in 1..=3 {
+        for mut i in 0..parts.len().pow(count) {
+            let mut glob = Vec::new();
+            for k in 0..count {
+                if k > 0 {
+                    glob.push(b'/');
+                }
+                glob.extend_from_slice(parts[i % parts.len()]);
+                i /= parts.len();
+            }
+            if glob.contains(&b'/') {
+                globs.push(glob);
+            }
+        }
+    }
+    let mut paths = Vec::new();
+    for count in 1..=4u32 {
+        for mut i in 0..segments.len().pow(count) {
+            let mut path = Vec::new();
+            for k in 0..count {
+                if k > 0 {
+                    path.push(b'/');
+                }
+                path.extend_from_slice(segments[i % segments.len()]);
+                i /= segments.len();
+            }
+            paths.push(path);
+        }
+    }
+    let mut matched = 0;
+    for glob in &globs {
+        let compiled = PathGlob::new(glob, false).unwrap();
+        for path in &paths {
+            let stepped = compiled.stepped(path);
+            assert_eq!(
+                compiled.matches(path),
+                stepped,
+                "{} on {}",
+                glob.escape_ascii(),
+                path.escape_ascii()
+            );
+            matched += usize::from(stepped);
+        }
+    }
+    // Both answers occur often, so agreement is not agreement on `false`.
+    assert!(matched > 1000 && matched < globs.len() * paths.len() / 2);
 }

@@ -86,7 +86,7 @@ impl PackedNameLists {
         }
     }
 
-    pub fn count(&self, list: u32) -> u32 {
+    fn count(&self, list: u32) -> u32 {
         self.counts.get(list as usize) as u32
     }
 

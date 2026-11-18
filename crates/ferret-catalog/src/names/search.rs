@@ -18,6 +18,13 @@ impl Names<'_> {
     /// NUL-free needle. A name is joined whole, its shared prefix copied
     /// from its block's head, so a match that starts in the prefix is
     /// found too.
+    ///
+    /// `find` is a literal search, called with a run's joined names and an
+    /// index into them: it returns the start of the first match at or after
+    /// that index, inside the run, or `None`. Each call's index is past the
+    /// last match's name, so starts only move forward. A needle holding a
+    /// NUL could match across two names, and a `find` with other semantics
+    /// (a regex that matches a NUL, say) reports names it should not.
     pub fn containing(
         &self,
         mut find: impl FnMut(&[u8], usize) -> Option<usize>,

@@ -375,9 +375,9 @@ fn a_changed_byte_is_refused_or_reads_safely() {
     }
 }
 
-/// `image` with a byte appended to its counts part, the last block's
-/// `counts@` end moved past it, and the header's lengths to match.
-fn with_counts_byte(image: &[u8], byte: u8) -> Vec<u8> {
+/// `image`, of one block, with its counts part replaced by `counts`, the
+/// block's `counts@` end moved to match, and the header's lengths too.
+fn with_counts(image: &[u8], counts: &[u8]) -> Vec<u8> {
     let lens: Vec<usize> = (0..8).map(|i| u64_at(image, 16 + 8 * i) as usize).collect();
     let mut parts = Vec::new();
     let mut at = HEADER;
@@ -385,12 +385,10 @@ fn with_counts_byte(image: &[u8], byte: u8) -> Vec<u8> {
         parts.push(image[at..at + len].to_vec());
         at += len;
     }
-    let counts_at = Packed::open(&parts[3]).unwrap();
-    let mut values: Vec<u64> = (0..counts_at.len).map(|i| counts_at.get(i)).collect();
-    *values.last_mut().unwrap() += 1;
+    assert_eq!(Packed::open(&parts[3]).unwrap().len, 2, "one block");
     parts[3].clear();
-    Packed::write(values.into_iter(), &mut parts[3]);
-    parts[4].push(byte);
+    Packed::write([0, counts.len() as u64].into_iter(), &mut parts[3]);
+    parts[4] = counts.to_vec();
     let mut out = image[..HEADER].to_vec();
     for (i, part) in parts.iter().enumerate() {
         out[16 + 8 * i..24 + 8 * i].copy_from_slice(&(part.len() as u64).to_le_bytes());
@@ -399,24 +397,67 @@ fn with_counts_byte(image: &[u8], byte: u8) -> Vec<u8> {
     out
 }
 
+/// Rows `a`, `a`, `b`: one block, counts `[2, 1]`.
+fn two_names() -> Vec<u8> {
+    let image = image(&[b"a".to_vec(), b"a".to_vec(), b"b".to_vec()], 1);
+    assert_eq!(with_counts(&image, &[2, 1]), image);
+    image
+}
+
 #[test]
 fn verify_refuses_counts_that_end_inside_a_varint() {
-    let names: Vec<&[u8]> = vec![b"a", b"a", b"b"];
-    let mut rows = RowNames::default();
-    for name in &names {
-        assert!(rows.push((*name).into()));
-    }
-    let image = write_with(rows, 1).unwrap();
-    let good = Names::open(&image, 3).unwrap();
-    assert_eq!(good.verify(), Ok(()));
+    let image = two_names();
+    assert_eq!(Names::open(&image, 3).unwrap().verify(), Ok(()));
     // Control: a whole extra count is refused (one count too many).
-    let extra = with_counts_byte(&image, 0x01);
+    let extra = with_counts(&image, &[2, 1, 0x01]);
     assert!(Names::open(&extra, 3).unwrap().verify().is_err(), "control");
     // A count cut off mid-varint.
-    let cut = with_counts_byte(&image, 0x80);
+    let cut = with_counts(&image, &[2, 1, 0x80]);
     let names = Names::open(&cut, 3).expect("the frame is intact");
     assert!(
         names.verify().is_err(),
         "a truncated varint in counts was accepted"
     );
+}
+
+/// The count 2 written in ten bytes, the last `last`: bit 63 and above.
+fn ten_byte_two(last: u8) -> Vec<u8> {
+    [&[0x82][..], &[0x80; 8], &[last]].concat()
+}
+
+#[test]
+fn a_varint_tenth_byte_holds_only_bit_63() {
+    let read = |bytes: &[u8]| super::take_varint(bytes, &mut 0);
+    let mut max = Vec::new();
+    super::put_varint(&mut max, u64::MAX);
+    assert_eq!(max.len(), 10);
+    assert_eq!(read(&max), Some(u64::MAX));
+    assert_eq!(read(&ten_byte_two(0)), Some(2), "padded, still 64 bits");
+    assert_eq!(read(&ten_byte_two(1)), Some(2 | 1 << 63));
+    // 2^64 + 2, which a shift past bit 63 truncated to 2.
+    assert_eq!(read(&ten_byte_two(2)), None);
+    assert_eq!(read(&ten_byte_two(0x81)), None);
+}
+
+#[test]
+fn verify_refuses_a_count_past_64_bits() {
+    let image = two_names();
+    // Control: `a`'s 2 in ten bytes is still 2, and verifies.
+    let padded = with_counts(&image, &[ten_byte_two(0), vec![1]].concat());
+    assert_eq!(Names::open(&padded, 3).unwrap().verify(), Ok(()), "control");
+    // 2^64 + 2: read as 2 it agreed with the postings and keys.
+    let over = with_counts(&image, &[ten_byte_two(2), vec![1]].concat());
+    assert!(Names::open(&over, 3).unwrap().verify().is_err());
+}
+
+#[test]
+fn a_count_past_u32_ends_the_counts() {
+    // 2^32 for `a`. Verify refuses it as more than the rows either way;
+    // with `u32::MAX` rows a clamp to `u32::MAX` would have passed that.
+    let image = two_names();
+    let over = with_counts(&image, &[0x80, 0x80, 0x80, 0x80, 0x10, 1]);
+    let names = Names::open(&over, 3).unwrap();
+    let mut counts = Vec::new();
+    assert!(!names.block_counts(0, &mut counts), "read {counts:?}");
+    assert_eq!(counts, []);
 }
