@@ -670,7 +670,7 @@ them, in the host crate, and in three concerns that cut across every crate.
 Items 16 to 21 are ranked by value. They mostly narrow interfaces rather than
 remove lines, so judge each by the public functions and parameters it removes.
 
-### 16. Give the engine one writer interface
+### 16. Give the engine one writer interface (done)
 
 `crates/ferret/src/lib.rs` said the crate was "wiring only; behaviour lives in
 the library crates". It holds 22,000 non-test lines. `engine.rs` owns the rule
@@ -740,6 +740,16 @@ crate-private. Nine public entry points were removed. `lib.rs` now states that
 this crate owns the engine's consistency rule, daemon and CLI hosts.
 Each step's gates: 2,221 passed / 0 failed / 11 ignored, zero Rust warnings;
 extended after step 3b and at the end: 10 passed each.
+
+**Done (part 3, 2026-11-19, `d947dd91`).** The remaining duplication is
+gone. `complete_content` and `rebuild_content` share one follow-until-covered
+loop; follow and retry share one document-reader builder; the four content
+`try_lock` sequences (follow, retry, merge prepare, closing merge) share one
+private helper. `retry_content_with(wait)` became `retry_content` (explicit,
+waits) and `try_retry_content` (background, skips). `reset_content` is
+test-only. Lock order is unchanged. The product line count did not drop
+(+9 lines in `engine.rs` and `prepared.rs`): the two named retry functions
+cost what the shared loops saved. Gates: 2,262 / 0 / 11.
 
 Do not move the engine to a new crate: it would add a crate and a graph edge
 and remove nothing. Risk is medium: the lock order and the D60 A′ dormant
