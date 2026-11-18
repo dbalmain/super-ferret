@@ -33,10 +33,11 @@ impl Plan {
     /// Runs this plan over the catalog: over the entries a resident name
     /// `index` selects where its postings can answer, else as a catalog
     /// walk. A corrupt name table is reported as an error on the start that
-    /// read it, and find continues with the ordinary catalog walk and exits
-    /// 1. The walk does not read the table's counts or postings, but it does
-    /// read its names, so it does not recover from damaged name records. Hosts
-    /// send `-I` and information plans to [`Plan::live_source`].
+    /// read it, and find continues with the ordinary catalog walk, exiting
+    /// with status 1. The walk does not read the table's counts or postings,
+    /// but it does read its names, so it does not recover from damaged name
+    /// records. Hosts send `-I` and information plans to
+    /// [`Plan::live_source`].
     pub fn run_indexed<E: Effects + Clone + Send>(
         &self,
         catalog: ferret_catalog::Catalog,
