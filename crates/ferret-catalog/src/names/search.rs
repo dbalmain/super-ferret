@@ -11,6 +11,27 @@ use super::{NameKey, Names};
 pub(super) const CHUNK: usize = if cfg!(test) { 1 << 10 } else { 64 << 10 };
 
 impl Names<'_> {
+    /// Appends the rows of every name in which `find(haystack, from)` finds
+    /// a match, ascending by row, so results arrive grouped by parent as a
+    /// scan of the rows would give them.
+    ///
+    /// Names are joined a run of blocks at a time with a NUL after each, so
+    /// `find` must be a literal search: called with a run's joined names and
+    /// an index into them, it returns the start of the first match at or
+    /// after that index, inside the run, or `None`. A needle holding a NUL,
+    /// or a `find` that can match one, reports names it should not.
+    pub fn containing_rows(
+        &self,
+        find: impl FnMut(&[u8], usize) -> Option<usize>,
+        out: &mut Vec<u32>,
+    ) {
+        let mut keys = Vec::new();
+        self.containing(find, &mut keys);
+        let from = out.len();
+        self.rows_of(&keys, out);
+        out[from..].sort_unstable();
+    }
+
     /// Appends the keys of names in which `find(haystack, from)` finds a
     /// match, ascending. Names are joined a run of blocks at a time with a
     /// NUL after each, as the name heap held them before D149, so one
@@ -25,7 +46,7 @@ impl Names<'_> {
     /// last match's name, so starts only move forward. A needle holding a
     /// NUL could match across two names, and a `find` with other semantics
     /// (a regex that matches a NUL, say) reports names it should not.
-    pub fn containing(
+    pub(super) fn containing(
         &self,
         mut find: impl FnMut(&[u8], usize) -> Option<usize>,
         out: &mut Vec<NameKey>,

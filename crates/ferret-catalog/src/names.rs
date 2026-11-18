@@ -112,14 +112,14 @@ impl NameKey {
 /// An intpack [`column`](mod@column) behind a header: `u64` width, `u64`
 /// length, then the values and the column's 8 zero bytes of padding.
 #[derive(Clone, Copy)]
-pub(crate) struct Packed<'a> {
-    pub(crate) width: u32,
-    pub(crate) len: usize,
-    pub(crate) data: &'a [u8],
+struct Packed<'a> {
+    width: u32,
+    len: usize,
+    data: &'a [u8],
 }
 
 impl<'a> Packed<'a> {
-    pub(crate) fn write(values: impl ExactSizeIterator<Item = u64> + Clone, out: &mut Vec<u8>) {
+    fn write(values: impl ExactSizeIterator<Item = u64> + Clone, out: &mut Vec<u8>) {
         let width = column::width(values.clone().max().unwrap_or(0));
         out.extend_from_slice(&u64::from(width).to_le_bytes());
         out.extend_from_slice(&(values.len() as u64).to_le_bytes());
@@ -131,7 +131,7 @@ impl<'a> Packed<'a> {
         written.unwrap_or_else(|_| unreachable!("a Vec write cannot fail"));
     }
 
-    pub(crate) fn open(bytes: &'a [u8]) -> Result<Self, DecodeError> {
+    fn open(bytes: &'a [u8]) -> Result<Self, DecodeError> {
         let word = |at: usize| (at + 8 <= bytes.len()).then(|| u64_at(bytes, at));
         let (Some(width), Some(len)) = (word(0), word(8)) else {
             return Err(corrupt());
@@ -150,7 +150,7 @@ impl<'a> Packed<'a> {
     }
 
     #[inline]
-    pub(crate) fn get(&self, i: usize) -> u64 {
+    fn get(&self, i: usize) -> u64 {
         debug_assert!(i < self.len);
         Column::new(self.data, self.width).get(i)
     }

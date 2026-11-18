@@ -377,14 +377,9 @@ impl<'c> Run<'_, 'c> {
         let (names, mut kinds) = (catalog.name_reader(), catalog.kinds());
         let skip = matches!(query.names.get(driver.from), Some(NameTest::Substring(_)))
             .then_some(driver.from);
-        // The names holding the literal, then their rows in row order, so
-        // results arrive grouped by parent as a scan of the rows would.
         let table = catalog.name_table();
-        let mut keys = Vec::new();
-        table.containing(|hay, from| driver.finder.find_from(hay, from), &mut keys);
         let mut rows = Vec::new();
-        table.rows_of(&keys, &mut rows);
-        rows.sort_unstable();
+        table.containing_rows(|hay, from| driver.finder.find_from(hay, from), &mut rows);
         for id in rows.into_iter().map(NameId) {
             // One test per name however often it matches.
             if !catalog.base_name_live(id) {
