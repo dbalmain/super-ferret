@@ -392,7 +392,8 @@ The writer is built for 10M entries (D40). Workers fill columnar batches, about
 120 B per entry. The build first decides every id with a few `u32` index arrays
 per entry, deduplicating inodes and documents by sorting rather than through
 maps, so every build error comes before a byte is written. The name table is
-built in memory: the names sorted in eight parts per thread, each part
+built in memory: the names sorted in eight parts per thread (on fewer
+threads when one part holds most rows), each part
 writing its distinct names into its rows' span of one array and each row's
 name id in place, then the records laid out in order and written by chunk on
 every thread, then the postings and keys read back once the names are
