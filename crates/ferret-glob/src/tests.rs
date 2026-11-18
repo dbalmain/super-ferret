@@ -110,6 +110,14 @@ fn dialects_read_the_same_bytes_differently() {
         (b"[a\\---b]", &[SEARCH], b"-", Ok(false)),
         (b"[]--a]", &[SEARCH], b"]", Ok(true)),
         (b"[a--a]", &[SEARCH], b"a", Ok(false)),
+        // An operand between two operators may be empty, as in regex.
+        (b"[a----b]", &[SEARCH], b"a", Ok(true)),
+        (b"[a----b]", &[SEARCH], b"-", Ok(false)),
+        (b"[!a----b]", &[SEARCH], b"a", Ok(false)),
+        (b"[!a----b]", &[SEARCH], b"-", Ok(true)),
+        (b"[a-----b]", &[SEARCH], b"a", Ok(true)),
+        (b"[a-----b]", &[SEARCH], b"-", Ok(false)),
+        (b"[a-c--d]", &[SEARCH], b"b", Ok(true)),
         // Folding: literals and ranges fold, find's C-locale classes and
         // `[=x=]` do not.
         (b"*.RS", &[IFIND, ISEARCH], b"a.rs", Ok(true)),
