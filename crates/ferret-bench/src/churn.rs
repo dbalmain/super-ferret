@@ -37,6 +37,7 @@ pub(crate) fn compact_once(dir: &Path) -> Result<()> {
     let directory = dir.to_owned();
     let arrivals = Arc::new(std::sync::Mutex::new(Vec::new()));
     let queued = arrivals.clone();
+    #[allow(clippy::disallowed_methods)] // a measurement sampler, not a pass worker
     let sample = std::thread::spawn(move || {
         let mut next_arrival = Instant::now();
         while watch.load(Ordering::Relaxed) {

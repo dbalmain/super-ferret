@@ -3,7 +3,6 @@
 //! and worker permits in `permits`, and a connection's requests in
 //! `requests`; query events use query/find_json unchanged. No query holds the
 //! engine-selection mutex during evaluation or socket writes.
-#![allow(clippy::disallowed_methods)] // daemon-lifetime threads, not pass workers
 
 #[cfg(panic = "abort")]
 compile_error!("ferretd requires panic unwinding for query isolation");
@@ -318,6 +317,7 @@ fn spawn_accept(
     accept_send: mpsc::Sender<ServerEvent>,
     accept_lock: fs::File,
 ) {
+    #[allow(clippy::disallowed_methods)] // daemon-lifetime thread, not a pass worker
     std::thread::spawn(move || {
         let _lock = &accept_lock;
         // One line per streak. A persistent EMFILE would otherwise fill stderr.
@@ -398,6 +398,7 @@ fn serve(
             ServerEvent::Accepted(Ok(stream)) if !draining && clients < CLIENTS => {
                 host.clients.fetch_add(1, Ordering::AcqRel);
                 let host = host.clone();
+                #[allow(clippy::disallowed_methods)] // a connection's thread, not a pass worker
                 std::thread::spawn(move || {
                     let _client = ClientCount(&host);
                     let _ = connection(stream, &host);

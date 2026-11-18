@@ -2590,6 +2590,38 @@ fn daemon_index_reports_thread_shortfalls_once_per_command() {
     assert_eq!(number(&tree.connect().1, "pid"), Some(pid));
 }
 
+/// Review of T1 P2: the daemon's startup load opens the content index's
+/// segments on `ferret-open` threads. With them refused it still loads, and
+/// its log warns once, by the time it is ready: before the fix the load ran
+/// outside any collector and the refusal was dropped.
+#[test]
+#[cfg(debug_assertions)]
+fn daemon_load_warns_once_when_segment_open_threads_are_refused() {
+    let tree = Tree::new();
+    fs::write(tree.base.join("src/second.txt"), "second segment").unwrap();
+    assert!(tree.local(&["index", "src"]).status.success());
+    let segments = fs::read_dir(tree.base.join("index/index"))
+        .unwrap()
+        .filter(|entry| {
+            let name = entry.as_ref().unwrap().file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("seg-") && name.ends_with(".seg")
+        })
+        .count();
+    assert!(segments >= 2, "{segments} segments; {}", tree.evidence());
+    tree.start(&[
+        ("FERRET_TEST_REFUSE_THREADS", "ferret-open=0"),
+        ("FERRET_SEARCH_THREADS", "4"),
+    ]);
+    let log = fs::read_to_string(tree.base.join("daemon.log")).unwrap();
+    let warnings = log
+        .lines()
+        .filter(|l| l.contains("refused a thread"))
+        .count();
+    assert_eq!(warnings, 1, "{log}");
+    assert!(tree.run(&["search", "second.txt"]).status.success());
+}
+
 #[test]
 fn grep_falls_back_when_a_peer_closes_before_hello_or_refuses_it() {
     for args in [&["grep", "main", "src"][..], &["grep", "--files", "src"]] {

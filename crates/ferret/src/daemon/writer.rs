@@ -147,9 +147,10 @@ impl Drop for Operation<'_> {
         super::wake_listener(self.0);
     }
 }
-/// Runs a background pass, warning on the daemon's log the first time one
-/// starts fewer threads than it asked for (D152). Only the first: a follow
-/// slice is a pass, and would repeat the warning every tenth of a second.
+/// Runs a background pass, or the startup load, warning on the daemon's log
+/// the first time one starts fewer threads than it asked for (D152). Only the
+/// first: a follow slice is a pass, and would repeat the warning every tenth of
+/// a second.
 fn background_pass<R>(pass: impl FnOnce() -> R) -> R {
     static WARNED: AtomicBool = AtomicBool::new(false);
     let (result, shortfall) = ferret_threads::noting(pass);
@@ -270,12 +271,17 @@ fn load(host: &Arc<Host>) -> io::Result<(Arc<Engine>, Option<Arc<Watch>>)> {
     }
     // A daemon started before the first `ferret index` publishes an empty
     // catalog, holding the lock until its session owns it.
-    let session = ferret_crawl::open_or_create(&host.index, &IndexOptions::default())
-        .map_err(io::Error::other)?;
-    let engine = Arc::new(Engine::from_writer(session));
-    engine
-        .attach_content(&host.index)
-        .map_err(io::Error::other)?;
+    // Opening the content index starts threads (ferret-open), so it is a
+    // pass like any other: a refusal warns once, before clients are served.
+    let engine = background_pass(|| -> io::Result<_> {
+        let session = ferret_crawl::open_or_create(&host.index, &IndexOptions::default())
+            .map_err(io::Error::other)?;
+        let engine = Arc::new(Engine::from_writer(session));
+        engine
+            .attach_content(&host.index)
+            .map_err(io::Error::other)?;
+        Ok(engine)
+    })?;
     let watch = open_watch();
     host.scheduler.watch(watch.clone());
     lock(&host.writer_status).watch = watch.clone();
