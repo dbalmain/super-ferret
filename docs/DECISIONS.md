@@ -9164,3 +9164,34 @@ case. The fact that would change it: anything outside this repository parsing
 "N of T threads" (then B).
 
 > Dave (2026-11-18, on the decisions page): agrees. **Answer: A.**
+
+## D157 — Whether to win back the checkpoint commit time D149 added
+
+**Status: open (2026-11-18).** Recommendation A, which needs no work.
+
+**Question:** D149's name table made the checkpoint commit about 10% slower;
+should we build anything to win that back?
+
+Measured on the synthetic corpus (interleaved release runs, bench lock held,
+medians without fsync, which varied from 34 ms to 13.7 s on one binary): at
+10.166M distinct names, 3,995 ms before D149 (a4856310) against 4,419 ms on
+main (+424 ms, +10.6%); at 1.7M names, 629 against 692 ms (+63 ms, +10%).
+The names part is about +343 ms at 10.166M: copying the names out of the
+source (+157), sorting them (291, eight threads) and encoding the table
+(287, of which 117 rebuilds the postings), less the old heap writer it
+replaced. The other +87 ms is the inode sizing loop, unchanged code that
+got slower when `BlockSizer` moved into intpack (90c297ee); that is being
+checked separately as a cross-crate inlining loss, not a names cost.
+Tried and dropped: storing each name's length in the sort entry (no
+change), four parts per thread (no change, +18 MiB peak).
+
+| Option | Commit at 10.166M | Writer peak | Cost |
+| --- | --- | --- | --- |
+| A. Leave it | +343 ms stays | 1,675 MiB | None. Commit is a background step once per checkpoint; D149 bought a 64 MB smaller file, daemon start 2.1 to 0.7 s and one-shot queries 20-25% faster |
+| B. Sixteen sort threads | -119 ms (-2.7%), on 32-thread machines only | +26 MiB | One constant, against D154's peak goal; no gain at 8 threads or fewer |
+| C. Read names from the checkpoint `Source` instead of copying them first | -100 to -160 ms (estimate) | Lower (estimate) | Widens the internal `checkpoint::Source` trait and both its implementations |
+
+Recommendation: A. The fact that would change it: a user-visible wait on
+commit, or the writer's peak becoming the memory limit; either makes C worth
+building, since it is the only option that could win time and peak together.
+Full write-up: `.ai/commit-time.md` (local).
