@@ -71,8 +71,15 @@ fn dialects_read_the_same_bytes_differently() {
         (b"[a-[:alpha:]]", &[GITIGNORE], b"a]", Ok(true)),
         (b"[a-[:alpha:]]", &[GITIGNORE], b"b]", Ok(false)),
         (b"[a-[:alpha:]]", &[FIND], b"a]", Ok(false)),
-        // ... but not one with an escape, which git rejects as unknown.
-        (b"q[a-[:x\\y:]]", &[GITIGNORE], b"qa]", Err(Error::Class)),
+        (b"q[a-[:alpha:]]", &[GITIGNORE], b"ql]", Ok(true)),
+        (b"q[a-[:alpha:]]", &[GITIGNORE], b"q:]", Ok(true)),
+        (b"q[a-[:alpha:]]", &[GITIGNORE], b"qb]", Ok(false)),
+        (b"q[a-[:alpha:]]", &[FIND], b"ql]", Ok(false)),
+        // ... and one with an escape reads the same way, as git has no name
+        // to reject there.
+        (b"q[a-[:x\\y:]]", &[GITIGNORE], b"qy]", Ok(true)),
+        (b"q[-[:alpha:]]", &[GITIGNORE], b"qz", Ok(true)),
+        (b"q[a-c-[:alpha:]]", &[GITIGNORE], b"q-", Ok(true)),
         // Reversed ranges.
         (b"[z-a]", &[GITIGNORE], b"z", Ok(true)),
         (b"[z-a]", &[GITIGNORE], b"m", Ok(false)),

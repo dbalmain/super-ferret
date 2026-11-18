@@ -899,9 +899,6 @@ warnings.
 
 ### Noted, not listed
 
-- Gitignore `q[a-[:alpha:]]`: git also matches `ql]` and `q:]`, reading
-  `:alpha:` as members after the range, where ferret keeps only `{a}`. The
-  gap predates `ferret-glob`; worth a D16 oracle row.
 - Consider reusing `ferret-verify`'s `scan::Finder` for content verification;
   the earlier source comment proposed this, but it is not a scheduled change.
 - Consider a lazy document-to-name inverse for content following and search;
@@ -938,11 +935,6 @@ warnings.
   in-process find reports it against the entry it was printing,
   `ferret: find: .: …` (`ferret-query/src/find/parallel.rs`, printed in
   `find.rs`), and the `.` label for `find src` looks wrong on its own.
-- **Test helpers connect to the daemon socket by full path**
-  (`tests/daemon.rs`, `tests/watch.rs`). The product goes through
-  `/proc/self/fd/N/…` and is unaffected, but a long `TMPDIR` (an agent's
-  worktree plus `nix develop`'s `nix-shell.XXXXXX`) passes the 108-byte
-  `sun_path` limit; the default `/tmp` leaves about 45 bytes.
 
 ## Not surveyed in depth
 
