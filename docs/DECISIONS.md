@@ -9105,3 +9105,29 @@ query log on 2026-11-18 puts `--` inside a bracket.
 
 Recommendation: A. The fact that would change it: search queries that rely
 on subtraction (then B), or that use `--` in brackets at all (then C).
+
+## D156 — Whether a refused thread reaches the user by one route
+
+**Status: open (2026-11-18). Recommendation A.**
+
+**Question:** Should `ferret-threads` drop `Started`, so that every refused
+thread is reported through the `noting` collector, at the cost of D108's
+"searching with N of T threads" count?
+
+Today there are two routes. Crawl, index and the daemon collect refusals with
+`noting`. Grep and find's query diagnostics read `Started.refused` through
+callbacks (`find/schedule.rs` `on_refused`, `completion.rs`) and rebuild the
+D108 message. The routes count differently: `Shortfall` counts helper
+threads; the scheduler callbacks add the calling thread. A refused completion
+producer is reported as "1 of T" even when all T search workers started
+(codex round 2, `completion.rs` ~518).
+
+| Option | Buys | Costs |
+| --- | --- | --- |
+| A. Consolidate | `spawn_up_to` returns handles; `Started`, `on_refused` and the query APIs' refusal plumbing are deleted (about 15 files, mostly deletions); one count meaning | Grep's warning loses its effective-worker count; the unbuffered live walk's warning moves from worker start to the end of the operation |
+| B. Keep the split | D108's wording and timing unchanged | Two routes and two count meanings; `Started` stays the crate's weakest public item |
+| C. Consolidate but keep the count | Both | Collector subscriptions or a caller-participation flag: more machinery than it removes |
+
+Recommendation: A. The count it loses is already misleading in the producer
+case. The fact that would change it: anything outside this repository parsing
+"N of T threads" (then B).
