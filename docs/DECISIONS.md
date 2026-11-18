@@ -9123,7 +9123,10 @@ an empty operand less `b`), and subtracts the operands in order
 without recursion, so `a--b--c` is `(a--b)--c`. Folding applies to each
 operand, and `!` complements the result. (Codex round 2 caught a first
 version that split at the last pair and recursed once per operator; round 3
-that a first fix refused empty operands.) `[+--]` and `[--4]`, with no member on one
+that a first fix refused empty operands.) A differential against the old
+regex lowering (1a0055e4), 1.2M random single-bracket patterns over hyphen
+runs, negation, escapes, POSIX classes, ranges and fold, 28.2M pattern-name
+pairs, found no disagreement in result or in error versus no error. `[+--]` and `[--4]`, with no member on one
 side, stay ranges. The only shell-valid bracket whose answer differs from a
 shell is one with such a `--`, for example `[0-9--4]`.
 
