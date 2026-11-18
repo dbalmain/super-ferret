@@ -3,9 +3,10 @@
 //! through [`crate::Source::Pairs`] as a [`PairKeys`] probe.
 
 pub(crate) mod storage;
+use std::collections::BTreeSet;
 use std::fs::File;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 pub(crate) use storage::PairFile;
 
@@ -24,11 +25,13 @@ pub struct PairKeys {
     /// Documents a filter answered for, and those it ruled out.
     probed: AtomicU64,
     ruled_out: AtomicU64,
-    /// One past the highest document counted. A query asks in ascending
-    /// DocId order, first through the driver's cursor and then again, for
-    /// the documents it kept, through the probe table; an ask at or below
-    /// this mark is a repeat and is not counted again.
-    counted: AtomicU64,
+    /// The documents counted. A query asks in ascending DocId order within
+    /// a pass, but the probe table's pass can ask about a document below
+    /// one the driver's pass asked about, for the first time (an OR of a
+    /// conjunction the phrase is in), so only a document already here is a
+    /// repeat. It holds a few bytes per document a filter answered for,
+    /// beside the filter read each of those answers cost.
+    counted: Mutex<BTreeSet<u32>>,
 }
 
 impl PairKeys {
@@ -39,7 +42,7 @@ impl PairKeys {
             keys: keys.to_vec(),
             probed: AtomicU64::new(0),
             ruled_out: AtomicU64::new(0),
-            counted: AtomicU64::new(0),
+            counted: Mutex::new(BTreeSet::new()),
         }
     }
 
@@ -53,8 +56,9 @@ impl PairKeys {
         };
         let first = || {
             self.counted
-                .fetch_max(u64::from(doc) + 1, Ordering::Relaxed)
-                <= u64::from(doc)
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(doc)
         };
         if let Some(admits) = admits
             && first()

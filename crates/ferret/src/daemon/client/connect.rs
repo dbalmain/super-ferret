@@ -161,11 +161,12 @@ impl Handshake<'_> {
         ))?;
         let mut reader = BufReader::new(stream);
         let mut line = Vec::new();
-        // A close before any hello is an owner that is exiting, draining or
-        // full. A writer waits for its socket to go, as for a build-mismatch
-        // drain: the daemon releases its catalog lock before removing the
-        // socket (D110). Queries answer in-process at once instead.
-        let mut hello = match event(&mut reader, &mut line) {
+        // A close before a hello, or while loading, is an owner that is
+        // exiting, draining or full; a failed load also leaves. A writer
+        // waits for its socket to go, as for a build-mismatch drain: the
+        // daemon releases its catalog lock before removing the socket
+        // (D110). Queries answer in-process at once instead.
+        let mut next = |reader: &mut BufReader<UnixStream>| match event(reader, &mut line) {
             Err(error)
                 if writer
                     && matches!(
@@ -173,15 +174,21 @@ impl Handshake<'_> {
                         io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
                     ) =>
             {
-                return Ok(Greeting::Draining(Some(identity)));
+                Ok(None)
             }
-            hello => hello?,
+            hello => hello.map(Some),
+        };
+        let Some(mut hello) = next(&mut reader)? else {
+            return Ok(Greeting::Draining(Some(identity)));
         };
         // Writer commands wait out loading on this connection, within the
         // startup deadline: answering in-process would race the daemon's
         // writer ownership.
         while writer && field_text(&hello, "state") == Some("loading") {
-            hello = event(&mut reader, &mut line)?;
+            let Some(later) = next(&mut reader)? else {
+                return Ok(Greeting::Draining(Some(identity)));
+            };
+            hello = later;
         }
         if !self.same_context(&hello) {
             return Err(io::Error::other("incompatible daemon context or protocol"));
@@ -216,6 +223,14 @@ impl Handshake<'_> {
                     reader,
                     raw_output: has_capability(&hello, "raw-output-v1"),
                 }))
+            }
+            // An owner without an engine serves no writer command and is
+            // leaving (D110); asking it to drain also retires one from a
+            // build that stayed. The writer then runs in process, which is
+            // how `ferret index ROOT...` replaces an unreadable catalog.
+            _ if self.writer => {
+                let _ = reader.get_mut().write_all(b"{\"op\":\"drain\"}\n");
+                Ok(Greeting::Draining(Some(identity)))
             }
             _ => Err(io::Error::other("daemon could not open the catalog")),
         }

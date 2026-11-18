@@ -200,16 +200,20 @@ pub(super) fn start(
             host.engine_ready.notify_all();
             lock(&host.writer_status).error = Some(error.clone());
             host.writer_pending.store(0, Ordering::Release);
-            if loading {
-                super::wake_listener(&host);
-                return;
-            }
             // A ready engine would otherwise keep answering from a catalog
             // nothing refreshes, while holding the catalog lock a replacement
             // needs. A poisoned index writer is not retried: the host leaves
             // through drain, so the next client runs in process or starts a
-            // fresh daemon (D110).
-            super::fatal(&host, "writer stopped", &error);
+            // fresh daemon (D110). A failed load leaves too: a host holding
+            // the socket with no engine served nothing and refused every
+            // writer command, including the `ferret index ROOT...` that
+            // replaces a catalog from another format version.
+            let service = if loading {
+                "loading failed"
+            } else {
+                "writer stopped"
+            };
+            super::fatal(&host, service, &error);
         })
 }
 /// Why the writer thread ended, or None for a clean stop. A panic keeps its

@@ -835,7 +835,8 @@ refresh, each with `"v":1`. A `search` line records:
 - for a content query, `content.pairs` (D150): `phrases`, its text atoms
   with several units; `files` and `segments`, the view's segments with a
   pair file and all of them; `probed` and `ruled_out`, the documents a pair
-  file answered for and those it ruled out. Added under `"v":1`, so a
+  file answered for and those it ruled out, each document once whichever
+  pass asked first. Added under `"v":1`, so a
   content line without it predates D150.
 
 An index line records:
@@ -954,7 +955,13 @@ a content publication that fails: the daemon logs the cause, drains (queued
 writer commands get `WriterUnavailable`, idle connections close) and exits 3,
 rather than answer `ready` from a catalog nothing refreshes. A poisoned index
 writer is never retried; the next client runs in process or starts a fresh
-daemon. A writer that fails while loading still reports `failed` instead.
+daemon. A writer that fails while loading leaves the same way, after
+answering `failed` to, or closing, any client already waiting: a catalog from another
+format version, a corrupt one or a lock held elsewhere. A writer command
+that meets a failed or closing owner waits for its socket to go and runs in
+process, so `ferret index ROOT...` replaces an unreadable catalog and starts
+a fresh daemon. Each auto-starting command against a catalog that stays
+unreadable starts a daemon that leaves at once.
 Watch intake leaves the same way: a panic on its thread, or any inotify read
 error but EINTR, is logged and drains the host. A blocking inotify read fails
 only with EINVAL, EFAULT or EBADF, each of which would repeat on retry; queue
