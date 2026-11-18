@@ -21,6 +21,13 @@
 //! endpoints, as GNU does, so `[Z-a]` is empty; search takes the range as
 //! written plus the other case of each letter in it, as the regex it
 //! replaced did, so `[A-z]` also matches `_`.
+//!
+//! `--` is never an operator: in every dialect `[0-9--4]` is the range `0-9`
+//! plus the range `-`..`4`. Search classes used to reach the regex crate's
+//! `--` class subtraction by accident through the regex lowering this crate
+//! replaced; nothing documented or tested it, and none of 3,425 logged
+//! queries used it (2026-11-18, decisions page G1 A). Revisit if queries
+//! that rely on it turn up: G1 B restores it for Search, G1 C refuses it.
 
 use crate::{Class, Dialect, Error};
 
