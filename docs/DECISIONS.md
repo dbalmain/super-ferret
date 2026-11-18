@@ -7,9 +7,9 @@ their answer, so the record survives the conversation that produced it.
 
 Predecessors, carried forward where still open:
 
-- [`research/claude/architecture.html`](research/claude/architecture.html) §
+- [`research/claude/architecture.html`](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/research/claude/architecture.html) §
   Open questions (Q1–Q7, 2026-09-05)
-- [`research/grok/decisions.html`](research/grok/decisions.html) (survey
+- [`research/grok/decisions.html`](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/research/grok/decisions.html) (survey
   scoping, 2026-09-04)
 
 ## Status
@@ -2852,7 +2852,7 @@ Starts now also sequence when the expression contains `-quit`.
 ## D51 — Compaction while the watcher is busy (answered 2026-10-05)
 
 **Status: answered, A (Dave, 2026-10-05).** S1+ M0, 2026-10-03;
-[design](S1PLUS.md).
+[design](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S1PLUS.md).
 
 **Question:** May an incremental checkpoint pause the writer for seconds, or
 must S1b keep applying bursts while it compacts? Queries keep their pinned
@@ -2891,7 +2891,7 @@ and the permitted lag, rather than snapshot size alone, decide it.
 ## D52 — D27 C: ids across compaction
 
 **Status: answered, B (Dave, 2026-10-05).** S1+ M0 round 2, 2026-10-03;
-[design and consumer check](S1PLUS.md#epoch-scoped-ids).
+[design and consumer check](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S1PLUS.md#epoch-scoped-ids).
 
 **Question:** Does D27 C's “stable, never reused; holes until compaction”
 require InoId/NameId to survive compaction, or only remain stable within its
@@ -2909,7 +2909,7 @@ separate external metadata index with a durable inode-id key is specified.
 
 Numbers below are **estimates at exactly 10M names**, normalised from the
 **measured** 594,837,226 B / 10,448,739-name v3 artifact in
-[S1PLUS's sourced cost model](S1PLUS.md#cost-model-at-10m). They include
+[S1PLUS's sourced cost model](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S1PLUS.md#cost-model-at-10m). They include
 document reference counts and the all-none RetainedAt column; incremental
 timings are not measured. Both options retain identical 360 B metadata / 456 B
 unique content-replacement commits and independent stable DocIds.
@@ -2941,7 +2941,7 @@ the S1b/S2 plans. D51 remains open about the permitted writer pause.
 ## D53 — Cold-open overlay validation (answered 2026-10-05)
 
 **Status: answered, A (Dave, 2026-10-05).** S1+ M5 Part A, 2026-10-04;
-[design](S1PLUS.md).
+[design](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S1PLUS.md).
 
 **Question:** Should a cold name reader replay and semantically validate the
 published overlay, trust the writer's validated transactions, or load a
@@ -3221,7 +3221,7 @@ check catches a non-strict `-newer`, an ignored overlay and wrong tie order.
 ## D56 — Where an indexed find with actions executes
 
 **Status: answered, A (Dave, 2026-10-05).** S1b M0, 2026-10-05;
-[design](S1B.md#cli-and-find-effects).
+[design](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S1B.md#cli-and-find-effects).
 
 **Question:** Should an indexed `find` with commands, deletion, prompts or file
 outputs execute in the client's instance of the shared engine, or keep its
@@ -3269,7 +3269,7 @@ cost while deletion cannot.
 ## D57 — Share JSON lines with the socket, or add binary framing
 
 **Status: answered, A (Dave, 2026-10-05).** S1b M0, 2026-10-05;
-[design](S1B.md#endpoint-and-request-context).
+[design](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S1B.md#endpoint-and-request-context).
 
 **Question:** Should the daemon use batch's tagged JSON-lines codec, or a second
 binary socket codec for query/output blocks? Binary is faster for large byte
@@ -3415,7 +3415,7 @@ The `path = "../intpack"` dependency M3 started with switches to
 ## D60 — Reactivate a dead DocId when its content returns
 
 **Status: answered, B now, A′ as the upgrade (Dave, 2026-10-11).** S2 M0,
-2026-10-06; [design](S2.md#segments-are-disjoint-docid-ranges). D36 B left this
+2026-10-06; [design](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md#segments-are-disjoint-docid-ranges). D36 B left this
 to S2: "Whether a revert reactivates its old `DocId` is an S2 decision, where
 postings make it worth something."
 
@@ -3426,7 +3426,7 @@ unmerged segment, or a new one?
 Today the catalog drops a dead document's row and keeps only the counter (D36
 B), so returning content gets the next DocId. In S2 the index follows the
 catalog and tokenizes every new DocId
-([S2 § Writer and daemon seam](S2.md#writer-and-daemon-seam)). The crawl reads
+([S2 § Writer and daemon seam](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md#writer-and-daemon-seam)). The crawl reads
 and hashes the returning file either way, so reactivation saves only the
 tokenizing and the new postings, never the read. All figures below are
 **estimates**: a branch switch of 5,000 files at the research's 21.6 KB mean is
@@ -3594,7 +3594,7 @@ The round-table transcripts are in `.ai/d60/` (local).
 ## D61 — Term frequencies in S2's postings
 
 **Status: answered, B (Dave).** S2 M0, 2026-10-06;
-[design](S2.md#what-a-posting-holds).
+[design](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md#what-a-posting-holds).
 
 **Question:** Should S2's postings store a term frequency per (term, document),
 or doc ids only?
@@ -3602,7 +3602,7 @@ or doc ids only?
 D6 made the index a candidate filter: it decides which documents to verify, not
 how to order them. Frequencies are ranking's input (BM25 and relatives), and
 nothing in S2 ranks. Sizes are from
-[S2 § Bytes per content byte](S2.md#bytes-per-content-byte-estimate): doc ids
+[S2 § Bytes per content byte](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md#bytes-per-content-byte-estimate): doc ids
 **9.69 bits/posting, measured** (intpack `pfor128skip`, `words.docs`) and
 frequencies **4.33 bits/posting, measured** (intpack `pfor128`, `words.freqs`);
 the per-content-byte totals are **estimates**.
@@ -3610,7 +3610,7 @@ the per-content-byte totals are **estimates**.
 | Option               | Costs                                                                                                                                                                                                                                                                         | Buys                                                                                                                                                                                                                                   |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A. Store frequencies | A parallel unsorted stream per list: +45% on doc-id bytes, +33% on the whole index (6.8% → 9.0% of text). At 30 GB of text, about +0.68 GB. One more stream to write, merge and check.                                                                                        | BM25-style ranking later without reindexing. A "most occurrences first" order for agents.                                                                                                                                              |
-| B. Doc ids only      | Ranking later needs a format version and a full re-follow: one pass over all text, about 16 min per 30 GB under the background pacer plus about 400 core-s (estimate, [S2 § Cost model](S2.md#cost-model-at-10m)). Until then, results come in DocId order (near path order). | The densest index, matching the goals' "index size takes priority". One stream per list. A verifier can still count matches in the documents it reads, which gives exact frequencies for phrase and regex candidates at no index cost. |
+| B. Doc ids only      | Ranking later needs a format version and a full re-follow: one pass over all text, about 16 min per 30 GB under the background pacer plus about 400 core-s (estimate, [S2 § Cost model](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md#cost-model-at-10m)). Until then, results come in DocId order (near path order). | The densest index, matching the goals' "index size takes priority". One stream per list. A verifier can still count matches in the documents it reads, which gives exact frequencies for phrase and regex candidates at no index cost. |
 
 **Recommendation: B.** Fastest (fewer bytes to read) and simplest (one stream)
 agree; this is a product-scope question rather than an engineering one, which is
@@ -3627,7 +3627,7 @@ now.
 ## D62 — `ferret search` syntax for content atoms and booleans
 
 **Status: answered, A (Dave).** S2 M0, 2026-10-06;
-[design](S2.md#syntax-open-d62).
+[design](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md#syntax-open-d62).
 
 **Question:** How does `ferret search` spell a content atom, and how does it
 spell OR, NOT and grouping?
@@ -3668,7 +3668,7 @@ words used mostly with content intent, which would argue for B's default with
 ## D63 — Tokenize in a follow pass, or in the crawl's hashing read
 
 **Status: answered, A (Dave).** S2 M0, 2026-10-06;
-[design](S2.md#the-content-flow-d63).
+[design](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md#the-content-flow-d63).
 
 **Question:** Should the index tokenize new content in its own pass after the
 catalog commits (reading each new file a second time), or during the crawl's
@@ -3679,7 +3679,7 @@ decides which hashes are new and assigns their DocIds (DESIGN § The catalog, by
 sorting). Tokens therefore cannot be keyed by DocId on the worker. All sizes and
 times below are **estimates**: 30 GB of text, the S1b M6 background pacer of 32
 MiB/s, 1 GB/s unpaced sequential reads (S1PLUS's modelling input), and postings
-per content byte from [S2](S2.md#bytes-per-content-byte-estimate).
+per content byte from [S2](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md#bytes-per-content-byte-estimate).
 
 | Option                                                                                                                                    | Costs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Buys                                                                                                                                                                                                                                                                                               |
 | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -3702,7 +3702,7 @@ problem.
 ## D64 — How segment bytes reach a query: positional reads or `mmap`
 
 **Status: answered, A (Dave).** S2 M0, 2026-10-06;
-[design](S2.md#cost-model-at-10m).
+[design](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md#cost-model-at-10m).
 
 **Question:** Should queries read postings from segment files with positional
 reads into owned buffers, or map the segments?
@@ -3710,7 +3710,7 @@ reads into owned buffers, or map the segments?
 The catalog reads checked sections into owned buffers (D38 B), and its resident
 view is about 574 MiB at 10M (S1PLUS, estimate). The content index is
 **estimated** at 0.68–6.8 GB at 10M depending on text volume
-([S2](S2.md#bytes-per-content-byte-estimate)), so it cannot be resident under
+([S2](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md#bytes-per-content-byte-estimate)), so it cannot be resident under
 D48's 1 GB line in either option. Syscall and copy costs below are
 **estimates**: about 1–2 µs per warm `pread`, copies at about 10 GB/s.
 
@@ -3738,7 +3738,7 @@ resident block-prefix FST (Dave, 2026-10-11; see the last update below). H's
 codec question: **C** (Dave, 2026-10-11), measured as three arms, C1–C3, below.
 Slice C: codec 1 stays the only term codec; token policy: T1, blob `text:` terms
 through trigrams, no date index (Dave, 2026-10-12). S2 M2b, 2026-10-07;
-[measurements](S2.md#m2--segment-writer-and-reader).
+[measurements](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md#m2--segment-writer-and-reader).
 
 **Question:** The first real build is 12.7% of text, not the 6.8% S2 M0
 estimated, and the term dictionary is 86.8% of it. What should S2 do about the
@@ -3760,7 +3760,7 @@ marked **derived** are arithmetic over measured sums.
 - **`jsonl` (agent transcripts):** 29% of text. Terms seen only in `jsonl`
   account for 99.6 MB of the dictionary.
 
-What each lever leaves, in absolute bytes. M2b's S2.md block divides option (b)
+What each lever leaves, in absolute bytes. M2b's [S2.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md) block divides option (b)
 by the reduced text, which makes dropping `jsonl` look worse than doing nothing,
 so these figures use absolute bytes instead:
 
@@ -3828,7 +3828,7 @@ go through a verify scan until S3 lands.
 ### D65 amendment — H replaces C as the singleton experiment
 
 **For the existing D65 brief, to append.** S3 M0, revision 5, 2026-10-08;
-[design](S3.md#experiment-d65-rare-terms-without-dictionary-strings).
+[design](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S3.md#experiment-d65-rare-terms-without-dictionary-strings).
 
 **C as written is unsound, and so is C′.** Three problems, the first two from
 Astra and confirmed against the code:
@@ -4014,9 +4014,9 @@ drops the entry's df must store it somewhere else.
 
 **Status: answered, A (Dave, 2026-10-12).** Codec 1 stays the only term codec.
 Hapaxes get no special treatment, and codecs 2–7 stay on branch `wt/d65c`; this
-record and [D65C.md](D65C.md) come to main without the code.
+record and [D65C.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/D65C.md) come to main without the code.
 
-2026-10-12, refreshed catalog; [measurements and soundness](D65C.md). 112,382
+2026-10-12, refreshed catalog; [measurements and soundness](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/D65C.md). 112,382
 live documents, 112,376 readable frozen representatives (3.98 GB), six
 changed/unreadable representatives. The codec-1 control's steady rare-term warm
 p90 is **0.12 ms**, so the stale-catalog floor is gone. All arms are real
@@ -4063,7 +4063,7 @@ warnings.
 as part of the slice C answer.
 
 2026-10-12, same refreshed catalog and frozen corpus as slice C;
-[measurements](D65C.md#offsets-without-graduation-c4). Astra's review found
+[measurements](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/D65C.md#offsets-without-graduation-c4). Astra's review found
 graduation cannot soundly avoid document reads and proposed C3's offsets with
 every merge-time verification turned off. Two arms test that, both C3's on-disk
 format: **C4a** (codec 6) keeps C3's full read when a dictionary term is demoted
@@ -4140,13 +4140,13 @@ Routed through trigrams, a blob query returns the same rows as before T1. On 300
 sampled blobs it took 2.4–15.6 s median and read about 1.4 GB, against about 0.1
 ms as a dictionary lookup. Base64 trigrams are close to random, so blob-heavy
 documents hold all of them
-([TOKENS.md](TOKENS.md#screening-routed-blob-text-queries)). The rejected
+([TOKENS.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/TOKENS.md#screening-routed-blob-text-queries)). The rejected
 options were indexing each whole blob run as one hashed term (about 1.95M
 one-off terms back) and dropping T1. What would reopen it: query logs showing
 blob lookups are a habit.
 
 2026-10-12, same catalog and corpus as slice C;
-[method, results and semantics](TOKENS.md). Two opt-in tokenizer policies were
+[method, results and semantics](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/TOKENS.md). Two opt-in tokenizer policies were
 tried, over codec 1 and over C4b.
 
 - **T1** drops base64-like runs from the term index.
@@ -4237,7 +4237,7 @@ scan nears 10 ms and selective "changed today" queries dominate. Then C.
 
 **Status: answered, D: a per-document Bloom 8 pair filter (Dave, 2026-10-11).**
 S2 M4c, 2026-10-07;
-[measurements](S2.md#m4--cursors-planner-and-ferret-search-text).
+[measurements](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md#m4--cursors-planner-and-ferret-search-text).
 
 **Question:** Two-word phrase queries on your `$HOME` take 0.7 s at the median
 and 1.7 s at p90. Should S2 store word positions to answer them from the index,
@@ -4297,9 +4297,9 @@ covering verification time above about 100 ms. Measured with
 
 ### D66 update — the chunk-map census (S3 M6, 2026-10-08)
 
-**Heuristic estimate, not a bound** (S3.md § Experiment: D66 C). M4c's 50 phrase
+**Heuristic estimate, not a bound** ([S3.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S3.md) § Experiment: D66 C). M4c's 50 phrase
 queries were regenerated with the same seed, against a fresh index of the S2
-bench catalog. Map bytes assume **1 B per (term, document, chunk)**, S3.md's
+bench catalog. Map bytes assume **1 B per (term, document, chunk)**, [S3.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S3.md)'s
 cheapest guess; its own table expects 1.5–4 B at 256 KiB.
 
 | Chunk   | Estimated p90 read | Actual p90 read | p90 cut | Map bytes (1 B/triple) | vs index |
@@ -4404,7 +4404,7 @@ default, so `grep:` gives the same answers as `ferret grep`. The grep-usage
 survey found `-i` on 4.1% of 21,815 agent searches, and `grep:` as the only
 content-regex prefix in real `ferret search` commands (2 uses; `re:` and `/…/`
 0). (b) i as built. S3 M0, revision 3, 2026-10-08;
-[design](S3.md#query-surface-d67).
+[design](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S3.md#query-surface-d67).
 
 **Question (a):** What prefix makes an argument a regex over file content, and
 with what line and case semantics?
@@ -4476,7 +4476,7 @@ hit it on broad positive queries, raise the fraction.
 **Status: answered, B (Dave, 2026-10-11).** Neither filter is built: no layout
 passed M1b's screen. Term filters could return only as a density opt-in, under a
 new brief. S3 M0, revision 3, 2026-10-08;
-[design](S3.md#per-document-trigram-filters).
+[design](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S3.md#per-document-trigram-filters).
 
 **Question:** ROADMAP says S3 builds per-document trigram filters beside trigram
 postings, and benches per-document term filters against postings (D6, D8).
@@ -4542,7 +4542,7 @@ is built. Term filters could return only as a density opt-in, under a new brief.
 **Status: answered, A (Dave, 2026-10-11).** Every document's trigrams are
 indexed. Trigram indexes are optional, so B's saving is not worth taxing every
 regex. S3 M0, revision 3, 2026-10-08;
-[design](S3.md#bytes-per-content-byte-estimate).
+[design](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S3.md#bytes-per-content-byte-estimate).
 
 **Question:** Large documents hold most of the bytes and many of the common
 trigrams. Should every document's trigrams be indexed? Or should a document
@@ -4588,7 +4588,7 @@ would rather judge D69 in bytes, that is the case for B at 64k.
 configurable, so a user who wants A's segment sizes can raise it. Fully merged,
 A and B are the same size (688.1 MB), so B's extra 1–2% at steady state comes
 only from having more segments. S3 M0, revision 5, 2026-10-08;
-[design](S3.md#memory-live-structures-not-serialized-bytes).
+[design](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S3.md#memory-live-structures-not-serialized-bytes).
 
 **Question:** During a follow pass, should trigram pairs count against S2's 64
 MiB flush budget, ending segments sooner? Or should they get their own bound, so
@@ -4681,7 +4681,7 @@ embedded-operator error fires only when the argument also holds another atom
 prefix, as in `"text:foo OR text:bar"`.
 
 **Raised 2026-10-08** by the D62 side investigation:
-[query languages](research/grok/query-languages.html), a survey by grok. It
+[query languages](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/research/grok/query-languages.html), a survey by grok. It
 upholds D62 A and D67 A. It also finds three spellings agents use that
 `ferret search` accepts and quietly answers wrongly, with exit status 0:
 
@@ -4851,7 +4851,7 @@ never freshness or binary as a substitute cause.
 ## D76 — Rare-literal regex screens: word 4+5, the term screen, or nothing
 
 **Status: C chosen and built (2026-10-13, branch `wt/par-verify`); a follow-up
-question is open below.** Measured in [SCREENS.md](SCREENS.md) on the D65C
+question is open below.** Measured in [SCREENS.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCREENS.md) on the D65C
 corpus (3.98 GB, 112,376 readable documents, 250 case-insensitive regexes).
 Times are median ms, cold / warm; `rg` is the full scan on 32 threads.
 
@@ -4900,10 +4900,10 @@ that changes is that a document can be read up to 64 rows per thread (since the
 scan work, up to 16 batches of up to 256 positions per thread) before its
 predecessors are emitted, so a result callback that changes a later file may not
 change that file's row
-([SCREENS.md § Parallel verification](SCREENS.md#parallel-verification)).
+([SCREENS.md § Parallel verification](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCREENS.md#parallel-verification)).
 
 Measured through the product path in
-[SCREENS.md § Parallel verification](SCREENS.md#parallel-verification):
+[SCREENS.md § Parallel verification](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCREENS.md#parallel-verification):
 
 | Class        | rg cold / warm | trigrams, 1 thread | trigrams, 32 threads | best warm (threads) |
 | ------------ | -------------: | -----------------: | -------------------: | ------------------: |
@@ -4956,7 +4956,7 @@ be worth it.
 > adding word 4+5. I don't think we want to build that just yet until we have
 > more real-life data saying it would be worth it.
 
-Measured in [FMINDEX.md](FMINDEX.md) on the same population. Verification ran on
+Measured in [FMINDEX.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/FMINDEX.md) on the same population. Verification ran on
 16 threads, the count used for threaded trigrams from `wt/par-verify` (D76 C,
 cited, not re-run). Times are median ms, cold / warm. The SA is per 1 GB
 segment, ASCII-folded, with lines verified around each hit.
@@ -5030,7 +5030,7 @@ it. Each search takes the smaller of that count and `available_parallelism`, so
 affinity and cgroup limits still apply, and `FERRET_SEARCH_THREADS` still
 overrides it. If the count can't be read, the default is
 `min(16, available_parallelism)`. Measured in
-[SCAN.md § Threads](SCAN.md#threads) on the D65C corpus (3.98 GB, 112,376
+[SCAN.md § Threads](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCAN.md#threads) on the D65C corpus (3.98 GB, 112,376
 readable documents), a pure scan through the product path, 5 queries per class
 and case, after the scan work (steps 1–3). Median ms over the five classes, as
 the range of class medians; 16 cores, 32 threads.
@@ -5063,7 +5063,7 @@ a machine with more than 16 physical cores is a target, C.
 ## D78 — Should a one-shot `ferret search` build resident names?
 
 **Status: answered 2026-10-15, A. Dave took the recommendation; nothing to
-build.** Measured in [SCAN.md § Remaining gap](SCAN.md#remaining-gap): a
+build.** Measured in [SCAN.md § Remaining gap](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCAN.md#remaining-gap): a
 no-daemon `ferret search --scan` over the D65C catalog (112,377 name rows) spent
 26 ms in `Engine::open` building the resident names (D54 B's interned table and
 postings) before it read a document. The build now runs on up to 8 threads, with
@@ -6182,7 +6182,7 @@ per call** (the report's "~210 ms" at 10M is that figure weighted by the 28% of
 invocations that search a directory, not a per-call cost). **Measured** here,
 same tree and 64k index, 15 runs each: content grep 11.0 ms; `grep --files` 2.9
 ms; `-u` 2.6 ms; `--live` 5.0 ms. `--files` walks the same catalog subtree, so
-the catalog walk itself is not the cost. Earlier measurements: SCAN.md §
+the catalog walk itself is not the cost. Earlier measurements: [SCAN.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCAN.md) §
 Remaining gap puts "catalog residency, in `Engine::open`" at 9 ms and "document
 names, live set and pin" at 4 ms on a 112k-name catalog; D78 measured the
 resident-name build alone at 300 ms on a synthetic 10M catalog, with an 841 MB
@@ -8758,8 +8758,8 @@ runs with isolated XDG homes. Each query has one warmup and seven samples
 from a checksummed file, preserves lazy unrelated sections, and uses the
 existing resident find planner. Regex falls back to walking. Sorted output
 counts and digests agree across all three modes. Full samples and commands
-are in [the item 13 report](research/i13/report.md) and
-[the reproduction kit](research/i13/README.md).
+are in [the item 13 report](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/research/i13/report.md) and
+[the reproduction kit](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/research/i13/README.md).
 
 - **Copied repo and worktrees:** 7,486 rows, 496 distinct names. Literal
   median 2.362 to 1.433 ms; glob 2.344 to 1.326 ms. No query regression

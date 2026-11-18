@@ -211,7 +211,7 @@ Two boundaries carry the design, and both are where D1 said the thought goes:
   crate: a new structure must not require reading `ferret-query`.
 
 As built in S2 M4a (`ferret-index`'s `candidate` and `cursor` modules; the
-reasoning is [S2.md § The candidate seam](S2.md#the-candidate-seam)), the seam
+reasoning is [S2.md § The candidate seam](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md#the-candidate-seam)), the seam
 is two enums rather than a trait, and a certainty on every candidate rather
 than one exact flag per source:
 
@@ -308,7 +308,7 @@ durably before follow or revival.
 
 **Storage.** S1+ now publishes a checked v7 snapshot plus a bounded transaction
 log under a manifest, with epoch-scoped inode/name ids and stable DocIds.
-[S1PLUS.md](S1PLUS.md) defines the implemented publication, recovery and
+[S1PLUS.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S1PLUS.md) defines the implemented publication, recovery and
 effective-reader contract. The column-layout description below records the
 S1a/find baseline; its per-run snapshot replacement is superseded by S1+.
 Version 5 (D127) adds the revealed section, the ids of hidden names that a
@@ -317,7 +317,7 @@ NamePut flag. Version 6 (D60 A′) adds dormant identities and checked log
 transitions, migrating v5 without changing incarnation, live ids or the
 allocation counter. Its distinct manifest magic makes old writers refuse
 mutation. Version 7 (D149) replaces the name heap, the offset column and the
-resident name build with the name table below; older versions re-index. [S1PLUS.md](S1PLUS.md) has the current section count.
+resident name build with the name table below; older versions re-index. [S1PLUS.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S1PLUS.md) has the current section count.
 The snapshot contains a versioned header (magic, format version, sniffer version, next
 `DocId`, the directory, inode, name and document counts), a table of 23 sections by
 offset and length, a descriptor per packed column, and the sections themselves.
@@ -631,7 +631,7 @@ base64 or base64url alphabet that looks random rather than written: at least
 20 characters once written edge segments (`sha512-`, `forms/d/`) are trimmed,
 not all hex, with digits, mixed case changing often, short lowercase runs and
 few vowels. On `$HOME` that halves codec 1's steady term index (450 → 221 MB)
-for 2.6% more follow CPU ([TOKENS.md](TOKENS.md)). Trigrams still see every
+for 2.6% more follow CPU ([TOKENS.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/TOKENS.md)). Trigrams still see every
 byte. What the term index holds is `TERM_VERSION` (2: the tokenizer less
 blobs), which term segments and the manifest record in place of the bare
 tokenizer version; an index recording anything else, such as 1 from before T1,
@@ -666,7 +666,7 @@ experiments:
 Phrase without positions: intersect the terms' postings, verify the survivors.
 Regex: derive a trigram query from the regex (Cox), take candidates from a
 trigram structure, verify. The research's size arithmetic for these on `~/w` is
-in [architecture.html § The size budget](research/claude/architecture.html); the
+in [architecture.html § The size budget](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/research/claude/architecture.html); the
 experiments replace it with measurements.
 
 **Segments.** Immutable files per structure over a doc-id range, committed by a
@@ -779,7 +779,7 @@ differences from GNU — is specified in [FIND.md](FIND.md).
    again while they stay held (D135); one closed and reopened is checked
    again. A moved directory keeps serving its old path while held. Changed files use their own current bytes; vanished paths are
    dropped. Exact answers remain snapshots of the last follow
-   (S2.md § Coverage).
+   ([S2.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md) § Coverage).
 5. **Emit** one row per path (D15): path, doc id, and match offsets. Human
    output by default; JSON lines behind a flag.
 
@@ -866,7 +866,7 @@ The CLI's JSON lines write a path that is not UTF-8 as `path` (lossy text) plus
 
 ## Resident engine and daemon (S1b — D46, D49, D54)
 
-[S1B.md](S1B.md) defines one library engine in `ferret`, with a `ferretd`
+[S1B.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S1B.md) defines one library engine in `ferret`, with a `ferretd`
 binary in that package as its resident host. The current dependency graph
 already permits that coordination. There is no separate daemon crate. D57 A and D58 B select the shared bounded
 JSON-lines reader and event writer; no external parser dependency is needed.

@@ -12,7 +12,7 @@ later.
 ## Done before this roadmap
 
 - **Research** (2026-09-04/05): landscape, index structures, architecture, and
-  the M1 baseline on `~/w` — [docs/research/](research/).
+  the M1 baseline on `~/w` — [docs/research/](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/research/).
 - **intpack** (2026-09): the posting-list codec crate, at or ahead of Lucene's
   numbers on the corpora —
   [github.com/dbalmain/intpack](https://github.com/dbalmain/intpack), bench
@@ -346,7 +346,7 @@ the real run path checks.
 
 ## S1+ — Incremental catalog
 
-Design and build slices: [S1PLUS.md](S1PLUS.md) (M0, 2026-10-03).
+Design and build slices: [S1PLUS.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S1PLUS.md) (M0, 2026-10-03).
 
 After S1a, ahead of the daemon (D40): a re-run writes what changed rather than
 the whole snapshot (D26 B's change log over A's snapshot), so publication costs
@@ -1401,7 +1401,7 @@ met and was not held as a requirement.
 The deleted batch host and example code is at tag `batch-host-2026-11`.
 The closed `content-daemon.py` measurement is also at that tag.
 
-Design and build slices: [S1B.md](S1B.md) (M0, 2026-10-05).
+Design and build slices: [S1B.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S1B.md) (M0, 2026-10-05).
 
 M0 specifies the shared library engine in `ferret`, batch JSON lines first,
 D54's interned BFS names/postings/terms, then socket clients, watches/backstops
@@ -1808,7 +1808,7 @@ Astra review of the whole stretch follows, before `wt/find` merges to main.
 
 ## S2 — Content index (done 2026-10-07)
 
-Design: [S2.md](S2.md) (M0, 2026-10-06). `ferret-text`, `ferret-index`,
+Design: [S2.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md) (M0, 2026-10-06). `ferret-text`, `ferret-index`,
 `ferret-verify`, `ferret-query`, and the daemon writer/socket host built the
 candidate seam and the first content index:
 
@@ -1898,7 +1898,7 @@ Gates: **856 passed / 12 ignored**, zero Rust warnings. Merged to main with
 ## S3 — Regex
 
 - Cox regex → trigram query derivation (the
-  [cox-trigrams course](research/grok/cox-trigrams/index.html) covers it).
+  [cox-trigrams course](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/research/grok/cox-trigrams/index.html) covers it).
 - Per-doc trigram filters and trigram postings, both as `CandidateSource`s.
 - `ferret-bench` with the first experiment: filters versus postings, and per-doc
   term filters versus postings (D6, D8).
@@ -1933,10 +1933,10 @@ Follow-ups the review left open, none blocking:
   small catalogs. Never a missed match.
 
 **D65 slice C and token policy (2026-10-12).** Codec 1 stays the only term
-codec; the hapax codecs 2–7 stay on `wt/d65c` ([D65C.md](D65C.md)). T1 ships on
+codec; the hapax codecs 2–7 stay on `wt/d65c` ([D65C.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/D65C.md)). T1 ships on
 by default: base64-like runs leave the term index (50.9% steady saving on
 codec 1 at 1.026× CPU), and `text:` terms that look like blobs are answered
-through trigrams and verification ([TOKENS.md](TOKENS.md)). The date index
+through trigrams and verification ([TOKENS.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/TOKENS.md)). The date index
 (T2) is held; its code stays on `wt/tokens`.
 
 ## `ferret grep` — a ripgrep-compatible drop-in (Dave, 2026-10-08)
@@ -2135,7 +2135,7 @@ change events, hot index files resident (D14).
 **Status (read from the code, 2026-10-26): the core has landed.** The
 daemon follows content after each refresh under a 256 KiB, 100 ms budget,
 merges on its own thread (D114), adopts each publication without a reload,
-and serves directory grep from a resident pin (D111); S2.md § "What S5
+and serves directory grep from a resident pin (D111); [S2.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S2.md) § "What S5
 needs" is met, status block included. D111 B removed grep's whole-catalog
 `DocNames` build: at 300,300 names, cold daemon first/warm grep measured
 13.39/3.44 ms before and 5.05/4.32 ms after; controlled cross-epoch resident

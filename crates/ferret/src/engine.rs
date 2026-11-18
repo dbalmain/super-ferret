@@ -883,7 +883,7 @@ impl std::error::Error for Error {
 /// (for example when its cores could not be counted). Measured on 16
 /// cores with 32 threads, a warm scan is fastest at 16 threads on every
 /// class, and 32 uses 60% more CPU for 10–20 ms more wall; a cold scan is
-/// 2–12% faster at 32 (docs/SCAN.md § Threads, D77).
+/// 2–12% faster at 32 (<https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCAN.md> § Threads, D77).
 const SEARCH_THREADS: usize = 16;
 
 /// Threads that verify a content query's Maybe documents. `env` is

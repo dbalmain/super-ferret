@@ -11,7 +11,7 @@ its code.
 - [Design](docs/DESIGN.md)
 - [Decisions](docs/DECISIONS.md) — every question asked, with options, tradeoffs
   and the answer
-- [Research](docs/research/) — the 2026-09 survey and measured baseline
+- [Research](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/research/) — the 2026-09 survey and measured baseline
 
 `ferret index DIR` adds an indexed root. It exits 0 on success and 3 when it
 published nothing; 4 means some new roots could not be fully read and were not

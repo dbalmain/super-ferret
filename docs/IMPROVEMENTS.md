@@ -64,7 +64,7 @@ deletions that make every later item smaller.
 
 **Why.** `ferret-bench` holds the code of experiments whose answers are recorded
 and closed. D68 B built neither per-document filter; D76 chose "build neither"
-for rare-literal screens; SPARSE.md, SCREENS.md and FMINDEX.md are the records.
+for rare-literal screens; [SPARSE.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SPARSE.md), [SCREENS.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCREENS.md) and [FMINDEX.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/FMINDEX.md) are the records.
 Only eight commits touched the crate in the last month. Every format change
 still has to keep this code compiling.
 
@@ -87,7 +87,7 @@ before deleting more: a command a living doc tells the reader to run stays.
 2. Delete the files, their `mod` lines, their arms in `main.rs`'s dispatch and
    usage text, and any helper left with no caller (`cargo clippy` will name
    them).
-3. In SPARSE.md, SCREENS.md and any doc that names a deleted command, add one
+3. In [SPARSE.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SPARSE.md), [SCREENS.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/SCREENS.md) and any doc that names a deleted command, add one
    line under the title: "The code this page describes is at tag
    `bench-experiments-2026-11`, not on main." Splice it in; do not reflow.
 4. Drop `memchr` from `ferret-bench/Cargo.toml` if nothing left uses it, and
@@ -124,7 +124,7 @@ builds codec 2.
 **Steps.** Delete from the reader inward: remove the constant, then follow
 compiler errors. A segment head naming any dictionary codec but 1 becomes the
 existing "unsupported codec" error. Tag before deleting, as in item 1, and note
-the tag in D65C.md and S3.md where codec 2 is described.
+the tag in [D65C.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/D65C.md) and [S3.md](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/S3.md) where codec 2 is described.
 
 **Proof.** Gates green; the extended gate (index slice). If a stored index on a
 host was ever built with codec 2 it will now refuse to open, which is
@@ -546,7 +546,7 @@ Even dictionary walking without postings rose to 282 ms and 342 MiB.
 This exceeds the query's own spread and the large-scale memory bar. No
 product change or format bump was made. Options and the next measurement
 are [D149](DECISIONS.md); commands, samples and size accounting are in
-[the report](research/i13/report.md) and [kit](research/i13/README.md).
+[the report](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/research/i13/report.md) and [kit](https://github.com/dbalmain/super-ferret-archive/blob/main/docs/research/i13/README.md).
 
 **Done (2026-11-18, D149's `fc4-512`, format v7).** Commits `7fff4105` to
 `fd9ba6fa` on branch `d149` (a streaming-writer attempt and its revert
