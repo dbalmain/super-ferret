@@ -935,6 +935,16 @@ warnings.
   `ferret: find: writing stdout: …`, and in-process names a failed
   `-fprint`-style file as `ferret: find: <file>: …`.
 
+- **A name selection could stream its own candidates** (codex depth review,
+  2026-11-18). `Query::s1_indexed` bypasses `NameSelection::rows` for an
+  unscoped scope walk so it can stream `NameReader::runs_from` rather than
+  allocate every name id. A `NameSelection::names` iterator returning
+  `(NameId, Name)` would move that choice into the selection. It touches
+  the common-name query path, so it needs a before/after measurement;
+  per-id `catalog.name()` calls or boxed dispatch per row would regress it.
+  The other two cuts from that review (unused `generation`, crate-private
+  `select`, and find's one-call `find_rows`) were taken.
+
 ## Not surveyed in depth
 
 Say so in the done-note if you find something larger than the items above:
