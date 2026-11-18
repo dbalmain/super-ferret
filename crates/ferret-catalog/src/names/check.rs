@@ -7,8 +7,9 @@
 use std::ops::{ControlFlow, Range};
 
 use ferret_threads::cores;
+use intpack::pfor128;
 
-use super::{Names, PAD, Postings, Record, UNIT_SHIFT, corrupt};
+use super::{Names, PAD, Postings, Record, UNIT_SHIFT, VALUES, corrupt};
 use crate::fan_out;
 use crate::format::DecodeError;
 
@@ -104,6 +105,15 @@ impl Names<'_> {
     /// name's record as their key. With the counts summing to the rows,
     /// every row is then posted exactly once.
     fn check_postings(&self) -> Result<(), DecodeError> {
+        // intpack's own check first, so the walk below never reaches a
+        // block its decoder would panic on or wrap.
+        for block in 0..self.offsets.len - 1 {
+            let span = self.offsets.get(block) as usize..self.offsets.get(block + 1) as usize;
+            ok(self
+                .payload
+                .get(span)
+                .is_some_and(|payload| pfor128::check(VALUES, payload)))?;
+        }
         let rows = self.rows as usize;
         let mut seen = vec![0u64; rows.div_ceil(64)];
         let mut postings = Postings::new(self);
