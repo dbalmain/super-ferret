@@ -424,11 +424,7 @@ fn serve_report(
     session: &QuerySession,
     destination: &Destination,
 ) -> io::Result<()> {
-    let report = if request.op == Op::Status {
-        stats_report(host, request, session)
-    } else {
-        None
-    };
+    let report = stats_report(host, request, session);
     emit_to(destination, &request.id, request.op.name(), |o| {
         generation(o, Some(session.generation()));
         o.int("engine_opens", Engine::open_count())

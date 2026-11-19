@@ -9264,4 +9264,12 @@ the second in id order.
 **Recommendation: A.** Would change it: a measurement of `grep --live` paying
 for the load; then C.
 
+**Consequence found in review (Sol, 2026-11-19).** The names-free reader also
+skips the root-graph check (each root a live directory with no incoming edge,
+at a distinct path), which needs `DirNames`. A log whose transaction puts a
+root on a file inode would now be accepted by `grep --live`, which would
+anchor its ignore rules there. The writer refuses that transaction at commit
+(the "root is a file" damage case), so only a hand-made log produces it: the
+same class as the order difference above, and accepted with it.
+
 > Dave: Name damage being reported later seems a small price to pay for fewer lines of code and better performance.
