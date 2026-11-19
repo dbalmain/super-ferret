@@ -291,7 +291,7 @@ fn execute(host: &Host, request: &Request, destination: &Destination) -> io::Res
         Op::Search => serve_search(host, request, session, destination),
         Op::Grep => serve_grep(host, request, session, destination),
         Op::Find => serve_find(host, request, session, destination),
-        Op::Status | Op::Reload => serve_report(host, request, &session, destination),
+        Op::Status => serve_report(host, request, &session, destination),
     }
 }
 
@@ -417,18 +417,14 @@ fn serve_find(
     result
 }
 
-/// Answers `status` and `reload` with the engine, writer and worker fields.
+/// Answers `status` with the engine, writer and worker fields.
 fn serve_report(
     host: &Host,
     request: &Request,
     session: &QuerySession,
     destination: &Destination,
 ) -> io::Result<()> {
-    let report = if request.op == Op::Status {
-        stats_report(host, request, session)
-    } else {
-        None
-    };
+    let report = stats_report(host, request, session);
     emit_to(destination, &request.id, request.op.name(), |o| {
         generation(o, Some(session.generation()));
         o.int("engine_opens", Engine::open_count())

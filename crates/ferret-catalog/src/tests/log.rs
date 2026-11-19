@@ -618,6 +618,7 @@ fn signed_bad_framing_and_payload_invariants_are_not_hidden_by_checksums() {
     let d = tx + 64;
     for (at, value) in [
         (tx + 8, 99u32.to_le_bytes().to_vec()),
+        (tx + 8, 5u32.to_le_bytes().to_vec()),
         (tx + 12, 5u32.to_le_bytes().to_vec()),
         (tx + 16, u64::MAX.to_le_bytes().to_vec()),
         (tx + 24, 3u64.to_le_bytes().to_vec()),

@@ -37,12 +37,38 @@ fn signed(s: &Scratch, c: &ChangeSet) {
     fs::write(s.path.join("changes.0"), file).unwrap();
     fs::write(s.path.join("current"), m.encode()).unwrap();
 }
+/// The label of a corruption error, `None` for any other result.
+fn corrupt(result: Result<(), crate::OpenError>) -> Option<&'static str> {
+    match result {
+        Err(crate::OpenError::Decode(crate::DecodeError::Corrupt(label))) => Some(label),
+        _ => None,
+    }
+}
+fn commit_label(w: &mut Writer, c: &ChangeSet) -> Option<&'static str> {
+    match w.commit(w.generation(), c) {
+        Err(crate::log::Error::Previous(e)) => corrupt(Err(e)),
+        Err(crate::log::Error::Invalid(e)) => corrupt(Err(crate::OpenError::Decode(e))),
+        Ok(_) => corrupt(Ok(())),
+        Err(_) => None,
+    }
+}
+/// Each case names the label of the check that must report it, so deleting
+/// that check fails the case even when a later check also rejects the
+/// damage. Each is committed over the checkpoint alone, over a checked
+/// predecessor (which validates only the new transaction), and read from
+/// disk.
 #[test]
 fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
-    let cases: Vec<(&str, Vec<Record>, bool)> = vec![
-        ("missing root", vec![Record::RootDelete { id: 0 }], false),
+    let cases: Vec<(&str, &str, Vec<Record>, bool)> = vec![
+        (
+            "missing root",
+            "directory has no root",
+            vec![Record::RootDelete { id: 0 }],
+            false,
+        ),
         (
             "wrong incoming edge",
+            "root liveness/incoming edge/duplicate path",
             vec![Record::DirPut {
                 id: 0,
                 name: Some(0),
@@ -54,6 +80,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
         ),
         (
             "wrong name references",
+            "namespace inode reference count",
             vec![Record::LifePut {
                 id: 1,
                 kind: Kind::File,
@@ -64,6 +91,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
         ),
         (
             "dead parent",
+            "name references dead/non-directory inode",
             vec![Record::NamePut {
                 revealed: false,
                 id: 0,
@@ -75,6 +103,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
         ),
         (
             "root is a file",
+            "root liveness/incoming edge/duplicate path",
             vec![Record::RootPut {
                 id: 1,
                 path: b"/file".to_vec(),
@@ -82,6 +111,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
             false,
         ),
         (
+            "document hash changed",
             "document hash changed",
             vec![Record::DocPut {
                 id: 0,
@@ -92,6 +122,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
         ),
         (
             "wrong document references",
+            "document reference count",
             vec![Record::DocPut {
                 id: 0,
                 references: 2,
@@ -101,6 +132,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
         ),
         (
             "link target on file",
+            "link target on non-symlink",
             vec![Record::LinkPut {
                 id: 1,
                 target: b"target".to_vec(),
@@ -109,6 +141,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
         ),
         (
             "worktree on file",
+            "work tree on non-directory inode",
             vec![Record::WorkTreePut {
                 id: 1,
                 kind: crate::WorkTreeKind::Main,
@@ -117,24 +150,76 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
             }],
             true,
         ),
+        (
+            "live document count",
+            "live document count",
+            vec![Record::DocDelete { id: 0 }],
+            true,
+        ),
+        (
+            "file inode stored as a symlink",
+            "inode/life kind mismatch",
+            vec![Record::InodePut {
+                id: 1,
+                kind: Kind::Symlink,
+                state: ContentState::Unindexed,
+                doc: None,
+                stat: crate::Stat {
+                    mode: 0o120777,
+                    ..file_stat(2)
+                },
+            }],
+            true,
+        ),
     ];
-    for (label, records, full) in cases {
-        let s = fixture(&format!("overlay-invalid-{label}"));
-        let c = changes(&s, records);
+    let mut wrong = Vec::new();
+    let expect = |wrong: &mut Vec<_>, case: &str, path: &str, got: Option<&str>, label: &str| {
+        if got != Some(label) {
+            wrong.push(format!("{case}, {path}: {got:?}"));
+        }
+    };
+    for (case, label, records, full) in cases {
+        let s = fixture(&format!("overlay-invalid-{case}"));
+        let c = changes(&s, records.clone());
         let before = fs::read(s.path.join("current")).unwrap();
         let mut w = Writer::open(&s.path).unwrap();
-        assert!(w.commit(w.generation(), &c).is_err(), "writer {label}");
+        expect(&mut wrong, case, "writer", commit_label(&mut w, &c), label);
+        if fs::read(s.path.join("current")).unwrap() != before {
+            wrong.push(format!("{case}: the writer published it"));
+        }
+        // Over a checked predecessor: a rename that touches nothing the
+        // damage does.
+        let first = changes(
+            &s,
+            vec![Record::NamePut {
+                revealed: false,
+                id: 0,
+                parent: 0,
+                child: 1,
+                name: b"first".to_vec(),
+            }],
+        );
+        w.commit(w.generation(), &first).unwrap();
+        let after = changes(&s, records);
+        expect(
+            &mut wrong,
+            case,
+            "after predecessor",
+            commit_label(&mut w, &after),
+            label,
+        );
         drop(w);
-        assert_eq!(fs::read(s.path.join("current")).unwrap(), before, "{label}");
+        let s = fixture(&format!("overlay-invalid-read-{case}"));
         signed(&s, &c);
         let view = crate::LazyCatalog::open(&s.path).unwrap().unwrap();
         let result = if full {
-            view.load_all()
+            view.load_all().map(drop)
         } else {
-            view.project(&[Section::Roots])
+            view.project(&[Section::Roots]).map(drop)
         };
-        assert!(result.is_err(), "reader {label}");
+        expect(&mut wrong, case, "reader", corrupt(result), label);
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 #[test]
 fn birth_fields_and_declared_live_counts_are_checked_before_access() {
@@ -507,7 +592,7 @@ fn document_reference_dependencies_load_effective_fields_and_check_bindings() {
 }
 
 #[test]
-fn configured_paths_apply_committed_root_changes_without_loading_names() {
+fn root_paths_apply_committed_root_changes_without_loading_names() {
     let s = fixture("routing-root-delta");
     let c = changes(
         &s,
@@ -519,7 +604,7 @@ fn configured_paths_apply_committed_root_changes_without_loading_names() {
     let mut writer = Writer::open(&s.path).unwrap();
     writer.commit(writer.generation(), &c).unwrap();
     let view = crate::LazyCatalog::open(&s.path).unwrap().unwrap();
-    assert_eq!(view.configured_paths().unwrap(), [b"/moved".to_vec()]);
+    assert_eq!(view.root_paths().unwrap(), [b"/moved".to_vec()]);
     assert!(!view.is_loaded(Section::Names));
     let loaded = view.project(&[Section::Roots]).unwrap();
     assert_eq!(
@@ -527,6 +612,6 @@ fn configured_paths_apply_committed_root_changes_without_loading_names() {
             .roots()
             .map(|(_, path)| path.to_vec())
             .collect::<Vec<_>>(),
-        view.configured_paths().unwrap()
+        view.root_paths().unwrap()
     );
 }

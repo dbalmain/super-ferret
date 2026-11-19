@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, TryLockError, Weak};
 
 use ferret_catalog::{Catalog, Generation, OpenError, WriterSession};
 use ferret_crawl::{IndexOptions, RefreshReport, RefreshRequest};
@@ -448,14 +448,38 @@ impl Engine {
     ) -> Result<Option<Followed>, Error> {
         let writer = self.writer.lock().map_err(|_| Error::WriterPanicked)?;
         let view = writer.as_ref().ok_or(Error::ReadOnly)?.view();
-        let mut content = match self.content.try_lock() {
-            Ok(content) => content,
-            Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
-            Err(std::sync::TryLockError::Poisoned(_)) => return Err(Error::WriterPanicked),
+        let Some(mut content) = self.try_lock_content()? else {
+            return Ok(None);
         };
         let index = content.as_mut().ok_or(Error::NoContentIndex)?;
         self.follow_locked(&view, index, budget, Some(limiter), true)
             .map(Some)
+    }
+
+    /// The content index's lock, or `None` while a merge holds it. Take it
+    /// only while holding `writer`: the order is writer, then content.
+    fn try_lock_content(&self) -> Result<Option<MutexGuard<'_, Option<IndexWriter>>>, Error> {
+        match self.content.try_lock() {
+            Ok(content) => Ok(Some(content)),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Poisoned(_)) => Err(Error::WriterPanicked),
+        }
+    }
+
+    /// The pin's document names, and a reader of documents by name paced by
+    /// `limiter` when there is one.
+    fn document_reader(
+        pin: &QuerySession,
+        limiter: Option<Arc<ferret_catalog::bulk::Limiter>>,
+    ) -> Result<(&DocNames, ferret_crawl::Documents), Error> {
+        let Some(names) = pin.doc_names(&|| false).map_err(Error::Catalog)? else {
+            unreachable!("a build that is never cancelled completes");
+        };
+        let mut documents = ferret_crawl::Documents::by_name().holding_directories();
+        if let Some(limiter) = limiter {
+            documents = documents.with_limiter(limiter);
+        }
+        Ok((names, documents))
     }
 
     fn follow_locked(
@@ -466,24 +490,17 @@ impl Engine {
         limiter: Option<Arc<ferret_catalog::bulk::Limiter>>,
         publish: bool,
     ) -> Result<Followed, Error> {
-        let pin = self.pin();
-        let live = pin.live();
-        let Some(names) = pin.doc_names(&|| false).map_err(Error::Catalog)? else {
-            unreachable!("a build that is never cancelled completes");
-        };
-        let mut documents = ferret_crawl::Documents::by_name().holding_directories();
         // Paced background work reads one document at a time. An explicit
         // `ferret index` reads and tokenizes with a reader per walk worker.
         let readers = match limiter {
-            Some(limiter) => {
-                documents = documents.with_limiter(limiter);
-                1
-            }
+            Some(_) => 1,
             None => ferret_crawl::default_workers(),
         };
+        let pin = self.pin();
+        let (names, documents) = Self::document_reader(&pin, limiter)?;
         let followed = follow_reading(
             index,
-            &catalog_view(view, live),
+            &catalog_view(view, pin.live()),
             budget,
             &documents,
             readers,
@@ -517,18 +534,23 @@ impl Engine {
             Pass::Rebuild => return self.rebuild_content(budget),
             // The retry is one bounded step over a short list, so it is not
             // cancellable and takes no pacing from `budget`.
-            Pass::Full => self.retry_content_with(&Budget::unbounded(), None, true)?,
+            Pass::Full => self.retry_content()?,
             Pass::Follow => {}
         }
-        loop {
-            let followed = self.follow_content(budget)?;
-            if followed.remaining == 0 {
-                return Ok(());
-            }
-            if followed.stopped == ferret_index::Stopped::Asked {
-                return Err(Error::Content(ferret_index::Error::Cancelled));
-            }
+        until_covered(|| self.follow_content(budget))
+    }
+
+    /// Explicit retry of unreadable documents: waits for a merge that owns
+    /// the index, reads unpaced, and is not cancellable.
+    fn retry_content(&self) -> Result<(), Error> {
+        if self.nothing_to_retry() {
+            return Ok(());
         }
+        let writer = self.writer.lock().map_err(|_| Error::WriterPanicked)?;
+        let view = writer.as_ref().ok_or(Error::ReadOnly)?.view();
+        let mut content = self.content.lock().map_err(|_| Error::WriterPanicked)?;
+        let index = content.as_mut().ok_or(Error::NoContentIndex)?;
+        self.retry_locked(&view, index, &Budget::unbounded(), None)
     }
 
     /// Background full-pass retry: skips a busy merge until the next full pass.
@@ -538,54 +560,47 @@ impl Engine {
         budget: &Budget,
         limiter: Arc<ferret_catalog::bulk::Limiter>,
     ) -> Result<(), Error> {
-        self.retry_content_with(budget, Some(limiter), false)
-    }
-
-    fn retry_content_with(
-        &self,
-        budget: &Budget,
-        limiter: Option<Arc<ferret_catalog::bulk::Limiter>>,
-        wait: bool,
-    ) -> Result<(), Error> {
-        if self
-            .pin()
-            .content()
-            .is_some_and(|view| view.manifest().unreadable.is_empty())
-        {
+        if self.nothing_to_retry() {
             return Ok(());
         }
         let writer = self.writer.lock().map_err(|_| Error::WriterPanicked)?;
         let view = writer.as_ref().ok_or(Error::ReadOnly)?.view();
-        let mut content = if wait {
-            self.content.lock().map_err(|_| Error::WriterPanicked)?
-        } else {
-            match self.content.try_lock() {
-                Ok(content) => content,
-                Err(std::sync::TryLockError::WouldBlock) => return Ok(()),
-                Err(std::sync::TryLockError::Poisoned(_)) => return Err(Error::WriterPanicked),
-            }
+        let Some(mut content) = self.try_lock_content()? else {
+            return Ok(());
         };
         let index = content.as_mut().ok_or(Error::NoContentIndex)?;
+        self.retry_locked(&view, index, budget, Some(limiter))
+    }
+
+    /// Whether the selected content view has no unreadable documents, so a
+    /// retry need take neither writer nor content ownership.
+    fn nothing_to_retry(&self) -> bool {
+        self.pin()
+            .content()
+            .is_some_and(|view| view.manifest().unreadable.is_empty())
+    }
+
+    fn retry_locked(
+        &self,
+        view: &Catalog,
+        index: &mut IndexWriter,
+        budget: &Budget,
+        limiter: Option<Arc<ferret_catalog::bulk::Limiter>>,
+    ) -> Result<(), Error> {
         if index.view().manifest().unreadable.is_empty() {
             return Ok(());
         }
         let pin = self.pin();
-        let Some(names) = pin.doc_names(&|| false).map_err(Error::Catalog)? else {
-            unreachable!("a build that is never cancelled completes");
-        };
-        let mut documents = ferret_crawl::Documents::by_name().holding_directories();
-        if let Some(limiter) = limiter {
-            documents = documents.with_limiter(limiter);
-        }
+        let (names, mut documents) = Self::document_reader(&pin, limiter)?;
         let result = index.retry_unreadable(
-            &catalog_view(&view, pin.live()),
+            &catalog_view(view, pin.live()),
             budget,
             &mut |doc, bytes| {
                 let Some(&name) = names.names(doc).first() else {
                     return Err(Fault::Unreadable);
                 };
                 documents
-                    .read_name(&view, name, bytes)
+                    .read_name(view, name, bytes)
                     .map_err(|_| Fault::Unreadable)
             },
         );
@@ -614,11 +629,16 @@ impl Engine {
 
     /// Clears dormant permissions durably before resetting the content index.
     /// Writer→content ownership waits for any streaming merge to finish.
-    pub fn reset_content(&self) -> Result<(), Error> {
+    #[cfg(test)]
+    fn reset_content(&self) -> Result<(), Error> {
         let mut writer = self.writer.lock().map_err(|_| Error::WriterPanicked)?;
         let writer = writer.as_mut().ok_or(Error::ReadOnly)?;
         let mut content = self.content.lock().map_err(|_| Error::WriterPanicked)?;
-        self.reset_locked(writer, &mut content, true).map(|_| ())
+        self.reset_locked(writer, &mut content)?;
+        if let Some(index) = content.as_ref() {
+            self.select_content(index.view());
+        }
+        Ok(())
     }
 
     /// Builds replacement postings while queries retain the old immutable
@@ -629,19 +649,9 @@ impl Engine {
         let mut writer = self.writer.lock().map_err(|_| Error::WriterPanicked)?;
         let writer = writer.as_mut().ok_or(Error::ReadOnly)?;
         let mut content = self.content.lock().map_err(|_| Error::WriterPanicked)?;
-        let view = self.reset_locked(writer, &mut content, false)?;
+        let view = self.reset_locked(writer, &mut content)?;
         let index = content.as_mut().ok_or(Error::NoContentIndex)?;
-        let result = (|| {
-            loop {
-                let followed = self.follow_locked(&view, index, budget, None, false)?;
-                if followed.remaining == 0 {
-                    return Ok(());
-                }
-                if followed.stopped == ferret_index::Stopped::Asked {
-                    return Err(Error::Content(ferret_index::Error::Cancelled));
-                }
-            }
-        })();
+        let result = until_covered(|| self.follow_locked(&view, index, budget, None, false));
         // A failed build still selects its last committed coverage, so the
         // next command can resume safely and old coverage cannot grant revival.
         self.select_content(index.view());
@@ -652,7 +662,6 @@ impl Engine {
         &self,
         writer: &mut WriterSession,
         content: &mut Option<IndexWriter>,
-        publish: bool,
     ) -> Result<Catalog, Error> {
         let index = content.as_mut().ok_or(Error::NoContentIndex)?;
         let view = writer.clear_dormant().map_err(Error::CatalogWrite)?;
@@ -660,12 +669,7 @@ impl Engine {
         writer.set_coverage(None);
         let live = live_documents(&view);
         match index.reset(&catalog_view(&view, &live)) {
-            Ok(()) => {
-                if publish {
-                    self.select_content(index.view());
-                }
-                Ok(view)
-            }
+            Ok(()) => Ok(view),
             Err(error) => {
                 // The empty manifest may already be visible. Disable the old
                 // writer and coverage until a checked reattach completes.
@@ -692,7 +696,10 @@ impl Engine {
         admitted: Option<&QuerySession>,
         budget: &Budget,
     ) -> Result<Option<Merged>, Error> {
-        self.merge_content_inner(admitted, budget, false)
+        let Some(prepared) = PreparedMerge::prepare(self, admitted, budget, false)? else {
+            return Ok(None);
+        };
+        prepared.run(budget)
     }
 
     /// The tail of an explicit one-shot build: closing merges, in bounded
@@ -706,16 +713,7 @@ impl Engine {
     /// Forced full merge under the same permission protocol as policy merges.
     #[cfg(test)]
     fn merge_all_content(&self, budget: &Budget) -> Result<Option<Merged>, Error> {
-        self.merge_content_inner(None, budget, true)
-    }
-
-    fn merge_content_inner(
-        &self,
-        admitted: Option<&QuerySession>,
-        budget: &Budget,
-        all: bool,
-    ) -> Result<Option<Merged>, Error> {
-        let Some(prepared) = PreparedMerge::prepare(self, admitted, budget, all)? else {
+        let Some(prepared) = PreparedMerge::prepare(self, None, budget, true)? else {
             return Ok(None);
         };
         prepared.run(budget)
@@ -776,6 +774,21 @@ impl Engine {
             derived: Arc::new(derived),
             threads: previous.threads,
         };
+    }
+}
+
+/// Runs follow passes until every document is covered. A pass its budget's
+/// `stopped` ended with documents remaining is
+/// [`ferret_index::Error::Cancelled`].
+fn until_covered(mut pass: impl FnMut() -> Result<Followed, Error>) -> Result<(), Error> {
+    loop {
+        let followed = pass()?;
+        if followed.remaining == 0 {
+            return Ok(());
+        }
+        if followed.stopped == ferret_index::Stopped::Asked {
+            return Err(Error::Content(ferret_index::Error::Cancelled));
+        }
     }
 }
 

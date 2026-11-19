@@ -19,11 +19,11 @@ fn stale_handles_fail_before_even_an_out_of_range_id_is_interpreted() {
     let first = Catalog::open(&scratch.path).unwrap().unwrap();
     let current = first.generation();
     assert_eq!(
-        first.checked_name(Handle {
+        first.checked_inode(Handle {
             generation: current,
-            id: NameId(0)
+            id: InoId(0)
         }),
-        Ok(NameId(0))
+        Ok(InoId(0))
     );
     for stale in [
         Generation {
@@ -47,14 +47,6 @@ fn stale_handles_fail_before_even_an_out_of_range_id_is_interpreted() {
                 })
                 .is_err()
         );
-        assert!(
-            first
-                .checked_name(Handle {
-                    generation: stale,
-                    id: NameId(u32::MAX)
-                })
-                .is_err()
-        );
     }
     let mut next = Transaction::begin(&scratch.path, 1).unwrap();
     next.keep(b"/root").unwrap();
@@ -63,9 +55,9 @@ fn stale_handles_fail_before_even_an_out_of_range_id_is_interpreted() {
     assert!(second.generation().checkpoint > current.checkpoint);
     assert!(
         second
-            .checked_name(Handle {
+            .checked_inode(Handle {
                 generation: current,
-                id: NameId(0)
+                id: InoId(0)
             })
             .is_err()
     );

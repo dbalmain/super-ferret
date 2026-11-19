@@ -361,7 +361,6 @@ impl OpFacts {
                 status_event: true,
                 ..base
             },
-            Op::Reload => base,
             Op::Index | Op::IndexRebuild | Op::RootsRemove => Self {
                 writer: true,
                 ..base

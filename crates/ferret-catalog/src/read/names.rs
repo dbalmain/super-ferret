@@ -40,7 +40,7 @@ impl Catalog {
     }
 
     /// Whether an epoch name remains live, including sparse births/deaths.
-    /// Requires Names. Check the generation before interpreting an external id.
+    /// Check the generation before interpreting an external id.
     pub fn is_live_name(&self, id: NameId) -> bool {
         match self.ns_record(overlay::NAME, id.0) {
             Some(Record::NamePut { .. }) => true,
@@ -272,7 +272,6 @@ impl Catalog {
     }
 
     /// Search suppression is independent of traversal and retained coverage.
-    /// Requires Traversed (which loads namespace flags).
     pub fn is_search_suppressed(&self, dir: InoId) -> bool {
         if let Some(Record::DirPut { flags, .. }) = self.ns_record(overlay::DIR, dir.0) {
             return flags & 2 != 0;

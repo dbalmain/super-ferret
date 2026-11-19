@@ -96,13 +96,6 @@ impl LazyCatalog {
             fields,
         })
     }
-
-    /// The configured roots' paths, as [`Tree::roots`] gives them, loading
-    /// only the sections they need.
-    pub fn root_paths(&self) -> Result<Vec<Vec<u8>>, OpenError> {
-        let catalog = self.project(&[Section::Roots])?;
-        Ok(catalog.roots().map(|(_, path)| path.to_vec()).collect())
-    }
 }
 
 impl Catalog {

@@ -853,19 +853,19 @@ fn unchanged_queries_do_not_reopen_and_real_index_publication_is_adopted() {
     );
     reader
         .get_mut()
-        .write_all(b"{\"id\":\"same\",\"op\":\"reload\"}\n")
+        .write_all(b"{\"id\":\"same\",\"op\":\"status\"}\n")
         .unwrap();
     let reloaded = line(&mut reader);
-    assert!(reloaded.contains("\"event\":\"reload\""), "{reloaded}");
+    assert!(reloaded.contains("\"event\":\"status\""), "{reloaded}");
     assert_eq!(number(&reloaded, "engine_opens"), Some(1));
     fs::write(tree.base.join("src/new.rs"), "new").unwrap();
     assert!(tree.run(&["index", "src"]).status.success());
     reader
         .get_mut()
-        .write_all(b"{\"id\":\"changed\",\"op\":\"reload\",\"args\":[]}\n")
+        .write_all(b"{\"id\":\"changed\",\"op\":\"status\",\"args\":[]}\n")
         .unwrap();
     let reloaded = line(&mut reader);
-    assert!(reloaded.contains("\"event\":\"reload\""), "{reloaded}");
+    assert!(reloaded.contains("\"event\":\"status\""), "{reloaded}");
     assert_eq!(number(&reloaded, "engine_opens"), Some(1));
     assert!(tree.run(&["search", "new.rs"]).status.success());
     assert_eq!(

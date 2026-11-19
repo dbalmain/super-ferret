@@ -136,7 +136,7 @@ impl Pending {
         let (o, view) = self.view(base(&[Section::DocRefs])?);
         let doc_delta = Self::base_reference_deltas(&o, &view)?;
         let mut affected: BTreeSet<_> = doc_delta.keys().copied().collect();
-        Self::check_doc_records(&o, &mut affected)?;
+        affected.extend(o.projection(Family::Docs).records(DOC).filter_map(doc_id));
         for id in affected {
             let actual = i64::from(o.base.doc_references(crate::DocId(id)).unwrap_or(0))
                 + doc_delta.get(&id).copied().unwrap_or(0);
@@ -181,39 +181,6 @@ impl Pending {
         }
         Ok(doc_delta)
     }
-    /// Checks the document records against the base: no hash changes, no
-    /// retired id reused, and the live document count. Adds each document a
-    /// record names to `affected`.
-    fn check_doc_records(o: &Overlay, affected: &mut BTreeSet<u32>) -> Result<(), OpenError> {
-        let mut live_docs = i64::from(o.base.doc_count());
-        for r in o.projection(Family::Docs).records(DOC) {
-            match r {
-                Record::DocPut { id, hash, .. } => {
-                    if let Some(old) = o.base.doc_hash(crate::DocId(*id)) {
-                        if old != *hash {
-                            return Err(bad("document hash changed"));
-                        }
-                    } else {
-                        live_docs += 1;
-                    }
-                    affected.insert(*id);
-                }
-                Record::DocDelete { id }
-                | Record::DocDormant { id, .. }
-                | Record::DocForget { id } => {
-                    if o.base.doc_hash(crate::DocId(*id)).is_some() {
-                        live_docs -= 1;
-                    }
-                    affected.insert(*id);
-                }
-                _ => {}
-            }
-        }
-        if live_docs != i64::from(o.manifest.counts[3]) {
-            return Err(bad("live document count"));
-        }
-        Ok(())
-    }
     /// Checks what no single family's load could: name and document
     /// references across the whole overlay, or a checked parent's delta.
     /// Every family is loaded.
@@ -224,13 +191,12 @@ impl Pending {
         self.check_fields(base)?;
         // Dormant hash uniqueness and the cap were checked per transaction
         // as the Docs family loaded (`dormant::State::advance`).
-        let (o, view) = self.view(base(&[])?);
-        if let Some(parent) = &self.parent {
-            self.validate_delta(&o, &view, parent)?;
-            let _ = self.docs_checked.set(());
+        if self.parent.is_some() {
+            self.check_documents(base)?;
             let _ = self.checked.set(());
             return Ok(());
         }
+        let (o, view) = self.view(base(&[])?);
         let ns = o.namespace();
         let needs_refs = ns.references.values().any(|&d| d != 0)
             || o.projection(Family::Namespace)
@@ -264,22 +230,6 @@ impl Pending {
             }
         }
         self.check_documents(base)?;
-        for r in o.projection(Family::Aux).records(LINK) {
-            if let Record::LinkPut { id, .. } = r
-                && o.live_inode(*id)
-                && view.kind(InoId(*id)) != Kind::Symlink
-            {
-                return Err(bad("link target on non-symlink"));
-            }
-        }
-        for r in o.projection(Family::Aux).records(WORKTREE) {
-            if let Record::WorkTreePut { id, .. } = r
-                && o.live_inode(*id)
-                && !view.is_directory(InoId(*id))
-            {
-                return Err(bad("work tree on absent/non-directory inode"));
-            }
-        }
         let _ = self.checked.set(());
         Ok(())
     }
@@ -289,45 +239,23 @@ impl Pending {
         view: &Catalog,
         parent: &Overlay,
     ) -> Result<(), OpenError> {
-        let (mut docs, changed) = self.delta_touches(o, view)?;
-        Self::count_references(o, view, parent, changed, &mut docs)?;
+        let (mut docs, changed) = self.delta_touches();
+        Self::count_references(o, view, parent, changed, &mut docs);
         Self::check_documents_moved(o, view, parent, docs)
     }
     /// The documents this delta's records name, each with a zero reference
-    /// delta, and the inodes it changes; rejects a link or work tree on an
-    /// inode of the wrong kind.
-    fn delta_touches(
-        &self,
-        o: &Overlay,
-        view: &Catalog,
-    ) -> Result<(BTreeMap<u32, i64>, BTreeSet<u32>), OpenError> {
+    /// delta, and the inodes it changes.
+    fn delta_touches(&self) -> (BTreeMap<u32, i64>, BTreeSet<u32>) {
         let mut docs = BTreeMap::<u32, i64>::new();
         let mut changed = BTreeSet::new();
         for r in &self.delta {
-            match r.as_ref() {
-                Record::InodePut { id, .. } | Record::InodeDelete { id } => {
-                    changed.insert(*id);
-                }
-                Record::DocPut { id, .. }
-                | Record::DocDelete { id }
-                | Record::DocDormant { id, .. }
-                | Record::DocForget { id } => {
-                    docs.entry(*id).or_default();
-                }
-                Record::LinkPut { id, .. }
-                    if o.live_inode(*id) && view.kind(InoId(*id)) != Kind::Symlink =>
-                {
-                    return Err(bad("link target on non-symlink"));
-                }
-                Record::WorkTreePut { id, .. }
-                    if o.live_inode(*id) && !view.is_directory(InoId(*id)) =>
-                {
-                    return Err(bad("work tree on absent/non-directory inode"));
-                }
-                _ => {}
+            if let Record::InodePut { id, .. } | Record::InodeDelete { id } = r.as_ref() {
+                changed.insert(*id);
+            } else if let Some(id) = doc_id(r) {
+                docs.entry(id).or_default();
             }
         }
-        Ok((docs, changed))
+        (docs, changed)
     }
     /// Adds to `docs` the reference each `changed` inode moved from its
     /// parent document to its document in `view`.
@@ -337,7 +265,7 @@ impl Pending {
         parent: &Overlay,
         changed: BTreeSet<u32>,
         docs: &mut BTreeMap<u32, i64>,
-    ) -> Result<(), OpenError> {
+    ) {
         for id in changed {
             let old = parent
                 .inode(id)
@@ -355,29 +283,21 @@ impl Pending {
             {
                 *docs.entry(doc).or_default() -= 1;
             }
-            if o.live_inode(id) {
-                if let Some(Record::InodePut { kind, .. }) = o.inode(id)
-                    && *kind != view.kind(InoId(id))
-                {
-                    return Err(bad("inode/life kind mismatch"));
-                }
-                if let Some(doc) = view.doc(InoId(id)) {
-                    *docs.entry(doc.0).or_default() += 1;
-                }
+            if o.live_inode(id)
+                && let Some(doc) = view.doc(InoId(id))
+            {
+                *docs.entry(doc.0).or_default() += 1;
             }
         }
-        Ok(())
     }
     /// Checks each document's references in `view` against its parent's plus
-    /// `docs`, that no retired document returns or changes hash, and the live
-    /// document count.
+    /// `docs`.
     fn check_documents_moved(
         o: &Overlay,
         view: &Catalog,
         parent: &Overlay,
         docs: BTreeMap<u32, i64>,
     ) -> Result<(), OpenError> {
-        let mut count = i64::from(parent.manifest.counts[3]);
         for (id, delta) in docs {
             let prior = match parent.projection(Family::Docs).get(DOC, id) {
                 Some(Record::DocPut { references, .. }) => Some(*references),
@@ -390,27 +310,6 @@ impl Pending {
             if i64::from(prior.unwrap_or(0)) + delta != i64::from(now.unwrap_or(0)) {
                 return Err(bad("document reference count"));
             }
-            if prior.is_none() && now.is_some() {
-                count += 1;
-            }
-            if prior.is_some() && now.is_none() {
-                count -= 1;
-            }
-            let old_hash = match parent.projection(Family::Docs).get(DOC, id) {
-                Some(Record::DocPut { hash, .. }) => Some(*hash),
-                Some(
-                    Record::DocDelete { .. } | Record::DocDormant { .. } | Record::DocForget { .. },
-                ) => None,
-                _ => o.base.doc_hash(crate::DocId(id)),
-            };
-            if let (Some(a), Some(b)) = (old_hash, view.doc_hash(crate::DocId(id)))
-                && a != b
-            {
-                return Err(bad("document hash changed"));
-            }
-        }
-        if count != i64::from(o.manifest.counts[3]) {
-            return Err(bad("live document count"));
         }
         Ok(())
     }

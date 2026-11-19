@@ -61,6 +61,16 @@ fn check_births(
     }
     Ok(())
 }
+/// The document a document record names.
+fn doc_id(r: &Record) -> Option<u32> {
+    match r {
+        Record::DocPut { id, .. }
+        | Record::DocDelete { id }
+        | Record::DocDormant { id, .. }
+        | Record::DocForget { id } => Some(*id),
+        _ => None,
+    }
+}
 fn bad(label: &'static str) -> OpenError {
     OpenError::Decode(DecodeError::Corrupt(label))
 }
@@ -468,12 +478,8 @@ fn check_docs(
     }
     let mut births = BTreeSet::new();
     for r in final_rows.values() {
-        let id = match r {
-            Record::DocPut { id, .. }
-            | Record::DocDelete { id }
-            | Record::DocDormant { id, .. }
-            | Record::DocForget { id } => *id,
-            _ => continue,
+        let Some(id) = doc_id(r) else {
+            continue;
         };
         let (live, dormant) = match p.get(DOC, id) {
             Some(Record::DocPut { hash, .. }) => (Some(*hash), None),
@@ -530,14 +536,9 @@ fn advance_dormant(
 ) -> Result<(), OpenError> {
     let mut final_rows = BTreeMap::new();
     for record in records {
-        let id = match record.as_ref() {
-            Record::DocPut { id, .. }
-            | Record::DocDelete { id }
-            | Record::DocDormant { id, .. }
-            | Record::DocForget { id } => *id,
-            _ => continue,
-        };
-        final_rows.insert(id, record.as_ref());
+        if let Some(id) = doc_id(record) {
+            final_rows.insert(id, record.as_ref());
+        }
     }
     let mut removed = Vec::new();
     let mut added = Vec::new();

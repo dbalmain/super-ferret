@@ -29,10 +29,8 @@ impl<'a> PreparedMerge<'a> {
         let writer = writer_guard.as_mut().ok_or(Error::ReadOnly)?;
         // Routine background work must never wait behind content while
         // holding writer: refresh needs writer during the streaming phase.
-        let mut content = match engine.content.try_lock() {
-            Ok(content) => content,
-            Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
-            Err(std::sync::TryLockError::Poisoned(_)) => return Err(Error::WriterPanicked),
+        let Some(mut content) = engine.try_lock_content()? else {
+            return Ok(None);
         };
         let index = content.as_mut().ok_or(Error::NoContentIndex)?;
         let current = index.view();
@@ -100,10 +98,8 @@ impl<'a> PreparedMerge<'a> {
 pub(super) fn closing(engine: &Engine, budget: &Budget) -> Result<usize, Error> {
     let mut writer_guard = engine.writer.lock().map_err(|_| Error::WriterPanicked)?;
     let writer = writer_guard.as_mut().ok_or(Error::ReadOnly)?;
-    let mut content = match engine.content.try_lock() {
-        Ok(content) => content,
-        Err(std::sync::TryLockError::WouldBlock) => return Ok(0),
-        Err(std::sync::TryLockError::Poisoned(_)) => return Err(Error::WriterPanicked),
+    let Some(mut content) = engine.try_lock_content()? else {
+        return Ok(0);
     };
     let index = content.as_mut().ok_or(Error::NoContentIndex)?;
     let pin = engine.pin();

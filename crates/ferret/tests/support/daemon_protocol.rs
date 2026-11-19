@@ -25,7 +25,7 @@ impl Protocol {
             peer.get_mut().write_all(request).unwrap();
             loop {
                 let next = line(&mut peer);
-                let done = ["end", "error", "status", "reload"]
+                let done = ["end", "error", "status"]
                     .iter()
                     .any(|event| field(&next, "event") == Some(event));
                 output.extend_from_slice(next.as_bytes());

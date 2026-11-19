@@ -9233,3 +9233,43 @@ daemon that fails and exits, or should one daemon stay and retry?
 a window that one `ferret index` ends. **Would change it:** a caller that runs
 searches at a high rate against a catalog that stays unreadable (an editor or
 prompt integration); then C.
+
+## D159 — One reader for the configured roots
+
+**Status: decided B (2026-11-19); built.** Found by the 2026-11-19 code
+survey. Two catalog functions returned the configured roots.
+`LazyCatalog::root_paths` (in `read/tree.rs`) projected the Roots section,
+which through its dependencies loads and validates the name table.
+`LazyCatalog::configured_paths` read the Roots bytes and strings directly,
+checked their checksum and ids, and applied the overlay's root records
+without touching names. `ferret roots list`, a bare `ferret index` and
+`grep --live` startup used the first; `grep --live` routing used the second.
+
+They differ in two ways. The first reports a damaged name table; the second,
+by a pinned test, does not. And when an overlay re-adds a root under an old
+id (only hand-made logs do this), the first lists roots in overlay order and
+the second in id order.
+
+**Question:** Should every caller use the reader that skips the names?
+
+- **A. Leave both.** No change; damage is reported where it is today.
+- **B. Every caller uses the names-free reader, renamed `root_paths`.** One
+  function fewer (net 6 lines) and no name-table load to list roots (not
+  measured; about 160 MB at 10M names, guessed from section sizes). Those
+  three commands report name damage later, when something loads names, or
+  not at all (`ferret roots list`). Roots are listed in id order.
+- **C. Only `grep --live` switches.** The hot path skips the load; the
+  diagnostic commands keep the check.
+
+**Recommendation: A.** Would change it: a measurement of `grep --live` paying
+for the load; then C.
+
+**Consequence found in review (Sol, 2026-11-19).** The names-free reader also
+skips the root-graph check (each root a live directory with no incoming edge,
+at a distinct path), which needs `DirNames`. A log whose transaction puts a
+root on a file inode would now be accepted by `grep --live`, which would
+anchor its ignore rules there. The writer refuses that transaction at commit
+(the "root is a file" damage case), so only a hand-made log produces it: the
+same class as the order difference above, and accepted with it.
+
+> Dave: Name damage being reported later seems a small price to pay for fewer lines of code and better performance.

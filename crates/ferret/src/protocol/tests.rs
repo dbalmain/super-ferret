@@ -311,12 +311,11 @@ impl Rng {
     }
 
     fn op(&mut self) -> Op {
-        match self.below(5) {
+        match self.below(4) {
             0 => Op::Search,
             1 => Op::Find,
             2 => Op::Status,
-            3 => Op::Grep,
-            _ => Op::Reload,
+            _ => Op::Grep,
         }
     }
 
@@ -369,7 +368,6 @@ fn encode(req: &Request) -> Vec<u8> {
             Op::Find => "find",
             Op::Grep => "grep",
             Op::Status => "status",
-            Op::Reload => "reload",
             Op::Index => "index",
             Op::IndexRebuild => "index-rebuild",
             Op::RootsRemove => "roots-remove",
