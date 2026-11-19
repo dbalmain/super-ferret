@@ -592,7 +592,7 @@ fn document_reference_dependencies_load_effective_fields_and_check_bindings() {
 }
 
 #[test]
-fn configured_paths_apply_committed_root_changes_without_loading_names() {
+fn root_paths_apply_committed_root_changes_without_loading_names() {
     let s = fixture("routing-root-delta");
     let c = changes(
         &s,
@@ -604,7 +604,7 @@ fn configured_paths_apply_committed_root_changes_without_loading_names() {
     let mut writer = Writer::open(&s.path).unwrap();
     writer.commit(writer.generation(), &c).unwrap();
     let view = crate::LazyCatalog::open(&s.path).unwrap().unwrap();
-    assert_eq!(view.configured_paths().unwrap(), [b"/moved".to_vec()]);
+    assert_eq!(view.root_paths().unwrap(), [b"/moved".to_vec()]);
     assert!(!view.is_loaded(Section::Names));
     let loaded = view.project(&[Section::Roots]).unwrap();
     assert_eq!(
@@ -612,6 +612,6 @@ fn configured_paths_apply_committed_root_changes_without_loading_names() {
             .roots()
             .map(|(_, path)| path.to_vec())
             .collect::<Vec<_>>(),
-        view.configured_paths().unwrap()
+        view.root_paths().unwrap()
     );
 }

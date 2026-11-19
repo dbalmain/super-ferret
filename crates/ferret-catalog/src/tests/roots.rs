@@ -332,7 +332,7 @@ fn a_kept_inner_root_allows_the_outer_to_change() {
 
 // Grep coverage must not require a whole-catalog scan at startup.
 #[test]
-fn configured_paths_do_not_load_or_validate_unrelated_names() {
+fn root_paths_do_not_load_or_validate_unrelated_names() {
     use crate::Section;
     use std::os::unix::fs::FileExt;
     let scratch = Scratch::new("routing-paths");
@@ -349,7 +349,7 @@ fn configured_paths_do_not_load_or_validate_unrelated_names() {
         .unwrap();
     let catalog = crate::LazyCatalog::open(&scratch.path).unwrap().unwrap();
     assert_eq!(
-        catalog.configured_paths().unwrap(),
+        catalog.root_paths().unwrap(),
         [b"/a".to_vec(), b"/b".to_vec(), b"/c".to_vec()]
     );
     assert!(!catalog.is_loaded(Section::Names));
@@ -358,7 +358,7 @@ fn configured_paths_do_not_load_or_validate_unrelated_names() {
 }
 
 #[test]
-fn configured_paths_reject_a_damaged_root_checksum() {
+fn root_paths_reject_a_damaged_root_checksum() {
     use crate::Section;
     use std::os::unix::fs::FileExt;
     let scratch = Scratch::new("routing-root-checksum");
@@ -377,7 +377,7 @@ fn configured_paths_reject_a_damaged_root_checksum() {
         crate::LazyCatalog::open(&scratch.path)
             .unwrap()
             .unwrap()
-            .configured_paths()
+            .root_paths()
             .is_err()
     );
 }

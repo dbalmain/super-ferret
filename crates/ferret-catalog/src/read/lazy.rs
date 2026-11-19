@@ -122,11 +122,12 @@ impl LazyCatalog {
             && self.overlay.as_ref().is_none_or(|o| o.loaded(section))
     }
 
-    /// Configured root paths for routing, without loading name tables or
-    /// building the namespace graph. Checks the root/string checksums and
-    /// path bounds and applies committed root changes. This does not prove
-    /// inode liveness: a [`crate::Tree`]'s roots do.
-    pub fn configured_paths(&self) -> Result<Vec<Vec<u8>>, OpenError> {
+    /// The configured roots' paths, in id order, without loading name
+    /// tables or building the namespace graph. Checks the root/string
+    /// checksums and path bounds and applies committed root changes. It
+    /// neither validates the names nor proves inode liveness: a
+    /// [`crate::Tree`]'s roots do both (D159).
+    pub fn root_paths(&self) -> Result<Vec<Vec<u8>>, OpenError> {
         self.load_one(Section::Strings)?;
         let (start, end) = self.layout.range(Section::Roots);
         let roots = match self.sections[Section::Roots as usize].get() {

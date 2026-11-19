@@ -97,7 +97,7 @@ impl Anchors {
         let catalog = LazyCatalog::open(&index).map_err(|e| e.to_string())?;
         let paths = catalog
             .as_ref()
-            .map(LazyCatalog::configured_paths)
+            .map(LazyCatalog::root_paths)
             .transpose()
             .map_err(|e| e.to_string())?
             .unwrap_or_default();
