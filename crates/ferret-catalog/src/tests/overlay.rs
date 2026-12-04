@@ -102,8 +102,6 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
                 flags: 0,
                 names: 2,
             }],
-            // `load_all`, so the reader reaches `validate_all` when the
-            // per-transaction reference check does not report first.
             true,
         ),
         // The file's document and the live counts move with the deletion,
