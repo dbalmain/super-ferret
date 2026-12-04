@@ -1,6 +1,6 @@
 //! Base64-like runs leave the content term index. [`tokenize_terms`] is what
-//! the term index holds; [`base64_runs`] is the detector it and the query
-//! planner share, so the two cannot disagree about what a blob is. Trigrams
+//! the term index holds; [`has_base64_run`] is the detector the query planner
+//! shares with it, so the two cannot disagree about what a blob is. Trigrams
 //! never consult it, so `grep:` and regex still see every byte.
 //!
 //! Measurements in <https://github.com/dbalmain/super-ferret-archive/blob/main/docs/TOKENS.md> show that the detector halves codec 1's term
@@ -13,10 +13,10 @@ use std::ops::Range;
 
 use crate::{Scratch, Token, tokenize};
 
-/// The shortest run, excluding padding, that [`base64_runs`] reports.
+/// The shortest run, excluding padding, that the blob detector reports.
 pub const BASE64_MIN: usize = 20;
 
-/// [`tokenize`], less every token whose run overlaps a [`base64_runs`] span:
+/// [`tokenize`], less every token whose run overlaps a base64-like span:
 /// the tokens the content term index holds. Order and spellings are
 /// otherwise unchanged. A whole run that reaches into a blob is dropped
 /// while its parts outside the blob are kept (`key_<blob>` keeps `key`).
@@ -60,7 +60,7 @@ pub(crate) fn tokenize_marking_terms(
 }
 
 /// Whether [`tokenize_terms`] drops any of `bytes`' tokens: whether `bytes`
-/// holds a [`base64_runs`] span. Every span holds a letter or digit, so it
+/// holds a base64-like span. Every span holds a letter or digit, so it
 /// always overlaps a token. The query planner asks this of a `text:`
 /// argument to decide whether the term index can answer it.
 pub fn has_base64_run(bytes: &[u8]) -> bool {
@@ -92,7 +92,7 @@ fn base64_byte(b: u8) -> bool {
 /// - of the lowercase runs two or more long, fewer than 60% hold a vowel
 ///   (random text: about 45%; `MapViewOfFile3FromApp`: 80%). Not applied to
 ///   fewer than two such runs.
-pub fn base64_runs(bytes: &[u8], mut emit: impl FnMut(Range<usize>)) {
+fn base64_runs(bytes: &[u8], mut emit: impl FnMut(Range<usize>)) {
     let mut at = 0;
     while at < bytes.len() {
         if !base64_byte(bytes[at]) {

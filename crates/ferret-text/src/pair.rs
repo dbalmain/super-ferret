@@ -12,7 +12,8 @@ pub const PAIR_VERSION: u32 = 1;
 /// Ordered key of two lowercase unit tokens. Both sides use [`crate::cap`].
 /// FNV-1a hashes the capped bytes; SplitMix64 avalanches each hash and the
 /// ordered combination. All arithmetic is explicitly wrapping and endian free.
-pub fn pair_key(a: &[u8], b: &[u8]) -> u64 {
+#[cfg(test)]
+fn pair_key(a: &[u8], b: &[u8]) -> u64 {
     combine(unit_hash(a), unit_hash(b))
 }
 
