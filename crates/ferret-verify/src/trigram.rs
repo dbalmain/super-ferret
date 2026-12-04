@@ -11,9 +11,7 @@
 //! the keys mean exactly what the index's keys mean.
 //!
 //! Seams: `ferret-query` receives the finished [`Trigrams`] and knows nothing
-//! about regex syntax; `ferret-text` owns the key function. `ferret-bench`
-//! uses [`GrepFlags::required_literals`] to measure longer grams through
-//! the same fold, while shipped trigrams retain their original limits.
+//! about regex syntax; `ferret-text` owns the key function.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -26,10 +24,10 @@ mod fold;
 mod prefilter;
 mod profile;
 mod tree;
-use fold::{Info, LIMITS, Limits, Trims, cap_keys, derive, finish, fold_node};
+use fold::{LIMITS, Limits, Trims, cap_keys, derive};
 use prefilter::{Filter, filter, lf_excluded, line_local};
 pub use profile::LineFlags;
-pub use tree::{RequiredLiterals, Trigrams};
+pub use tree::Trigrams;
 
 #[cfg(test)]
 mod tests;
@@ -190,44 +188,6 @@ impl GrepFlags {
             return Err(GrepError::LineFeed);
         }
         Ok(grep)
-    }
-
-    /// Compile a line profile's OR patterns after resolving fixed-string mode.
-    /// Pattern arguments remain intact; only the eventual pattern-file caller
-    /// splits its input into lines. Scoped alternatives keep inline flags
-    /// local.
-    pub fn compile_line_patterns(
-        &self,
-        patterns: &[String],
-        fixed: bool,
-    ) -> Result<Grep, GrepError> {
-        self.compile_line_profile(
-            patterns,
-            LineFlags {
-                fixed,
-                ..LineFlags::default()
-            },
-        )
-    }
-
-    /// Experimental required literals, using the same Cox fold and flags as
-    /// the shipped trigram derivation. Byte strings are ASCII-folded; the
-    /// AND/OR tree is necessary, never sufficient. Longer edge facts allow
-    /// bench callers to extract grams without a second regex parser.
-    pub fn required_literals(&self, pattern: &str) -> Result<RequiredLiterals, GrepError> {
-        self.compile(pattern)?;
-        let hir = self
-            .parser()
-            .build()
-            .parse(pattern)
-            .map_err(|e| GrepError::Derivation(e.to_string()))?;
-        let limits = Limits {
-            exact_len: 32,
-            edge_len: 31,
-            ..LIMITS
-        };
-        let info: Info<RequiredLiterals> = fold_node(&hir, &limits, &mut Trims::default());
-        Ok(finish(info))
     }
 
     fn derive(
