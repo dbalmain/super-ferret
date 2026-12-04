@@ -254,25 +254,15 @@ impl Listing<'_> {
             if let Input::Directory(path) = input
                 && let Some(anchors) = live.filter(|anchors| anchors.walks(path))
             {
-                anchors
-                    .validate(path)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                sources::refuse_live(path, anchors)?;
             }
         }
         if let Some(catalog) = catalog {
             for input in inputs {
                 if let Input::Directory(path) = input
                     && !live.is_some_and(|anchors| anchors.walks(path))
-                    && let Some(Err(error)) =
-                        sources::Directory::new(path, Some(catalog), cwd, false, false)
-                            .map_err(|e| e.to_string())?
-                            .next(true)
                 {
-                    return Err(format!(
-                        "{}: {}; refresh the index with ferret index DIR, or use -u to search current files",
-                        error.path.display(),
-                        error.error
-                    ));
+                    sources::refuse_catalog(path, catalog, cwd)?;
                 }
             }
         }
