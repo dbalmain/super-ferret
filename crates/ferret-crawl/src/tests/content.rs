@@ -155,7 +155,8 @@ fn current_reads_check_cancellation_between_chunks() {
     };
     let mut reader = Documents::by_name();
     let mut bytes = Vec::new();
-    let result = reader.read_current_name(&catalog, name, &mut bytes, &cancelled);
+    let result =
+        reader.read_current_name_with_growth(&catalog, name, &mut bytes, &cancelled, false);
     assert!(
         result.is_err(),
         "completed {} bytes despite cancellation",
@@ -194,7 +195,7 @@ fn a_held_directory_is_checked_only_when_opened() {
                 let mut out = Vec::new();
                 let name = name_of(&tmp, &catalog, rel);
                 documents
-                    .read_current_name(&catalog, name, &mut out, &|| false)
+                    .read_current_name_with_growth(&catalog, name, &mut out, &|| false, false)
                     .map(|_| out)
             };
             assert_eq!(read(&mut documents, "a/b/one.txt").unwrap(), FILES[0].1);
@@ -246,7 +247,7 @@ fn a_directory_replaced_before_its_first_open_is_refused() {
         let name = name_of(&tmp, &catalog, "a/b/two.txt");
         let mut out = Vec::new();
         assert!(matches!(
-            documents.read_current_name(&catalog, name, &mut out, &|| false),
+            documents.read_current_name_with_growth(&catalog, name, &mut out, &|| false, false),
             Err(ContentFault::Changed)
         ));
         assert!(out.is_empty());
@@ -271,7 +272,7 @@ fn stream_with(
 ) -> Streamed {
     let mut calls = Vec::new();
     let name = name_of(tmp, catalog, rel);
-    let stat = documents.stream_current_name(
+    let stat = documents.stream_current_name_with_growth(
         catalog,
         name,
         &mut |source, size| {
@@ -287,6 +288,7 @@ fn stream_with(
             Ok(())
         },
         &|| false,
+        false,
     );
     (stat, calls)
 }
@@ -389,7 +391,7 @@ fn held_directories_stay_within_their_budget() {
         let mut out = Vec::new();
         let name = name_of(&tmp, &catalog, rel);
         documents
-            .read_current_name(&catalog, name, &mut out, &|| false)
+            .read_current_name_with_growth(&catalog, name, &mut out, &|| false, false)
             .map(|_| out)
     };
     for budget in [0, 1, 3, 7, 20] {
@@ -493,7 +495,8 @@ fn pressure_child(mode: &str, base: &std::path::Path) {
         .collect();
     let read = |reader: &mut Documents, (rel, name, bytes): &(String, _, Vec<u8>)| {
         let mut out = Vec::new();
-        let read = reader.read_current_name(&catalog, *name, &mut out, &|| false);
+        let read =
+            reader.read_current_name_with_growth(&catalog, *name, &mut out, &|| false, false);
         assert!(read.is_ok(), "{rel}: {read:?}");
         assert_eq!(out, *bytes, "{rel}");
     };
@@ -574,7 +577,7 @@ fn pressure_child(mode: &str, base: &std::path::Path) {
                     let mut out = Vec::new();
                     let stopped = || stop.load(Ordering::Acquire);
                     let mut third = reader.fork();
-                    third.read_current_name(&catalog, *name, &mut out, &stopped)
+                    third.read_current_name_with_growth(&catalog, *name, &mut out, &stopped, false)
                 });
                 std::thread::sleep(std::time::Duration::from_millis(100));
                 stop.store(true, Ordering::Release);
