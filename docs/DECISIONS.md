@@ -9274,3 +9274,58 @@ anchor its ignore rules there. The writer refuses that transaction at commit
 same class as the order difference above, and accepted with it.
 
 > Dave: Name damage being reported later seems a small price to pay for fewer lines of code and better performance.
+
+## D160 — Whether a content query keeps one name select per name atom
+
+**Status: open.** Found by the 2026-12-05 survey of ferret-query. A content
+query with a top-level name atom (`readme text:foo`) now selects the
+combined name conjunction once (built 2026-12-05). It still runs one more
+name-index `select` per top-level name atom, so the plan's node lines in the
+query log can show each atom's own hit count. For a `name:` or `name-term:`
+atom that select scans every distinct name, on every content query
+including refusals.
+
+Options:
+
+- **A. Keep the per-atom selects; pass the term token for `name-term:`.**
+  The log text stays. A `name-term:` node uses the term postings the
+  conjunction already trusts instead of scanning every distinct name. Cost:
+  a few lines. The node bound would move if the term index and
+  `ferret_text::has_token` ever disagreed, and the conjunction already
+  depends on that agreement.
+- **B. Drop the per-atom selects; copy the conjunction's count into each
+  name node.** Smaller, but each node line is wrong as soon as two name
+  atoms match different sets, because the conjunction count is their AND.
+- **C. Drop the per-atom selects and stop printing per-name node bounds.**
+  One less name scan per top-level name atom on every content run. The
+  success and refusal query logs lose those bounds.
+
+Recommendation: A. The log contract stays and the full-table scan goes for
+atoms with a term key. The fact that would change it: nothing reads
+per-node name bounds from the query log, in which case C.
+
+## D161 — Whether the find regex matrix runs once or twice in the extended gate
+
+**Status: open.** Found by the 2026-12-05 survey of the tests. The extended
+gate runs the generated `-regex` dialect matrix (about 1,350 expressions over
+13 dialects, counted from the generator) twice against pinned GNU find: once
+in-process through `Plan::parse` and `plan.run`
+(`differential_against_pinned_gnu`), and once through the `ferret` binary
+with `-I` and `-print0` (`regex_dialects_against_pinned_gnu`). Each pays a
+GNU find process per expression.
+
+Options:
+
+- **A. Keep both.** No coverage change. The extended gate keeps paying one
+  full GNU pass over the matrix twice.
+- **B. Keep the in-process matrix; cut the CLI test to two cases**, one GNU
+  accepts and one that makes GNU exit 1, still checking `-I`, `-print0`
+  framing, exit status and stderr. About 40 lines removed and one GNU pass
+  saved. Loses: a CLI-only failure that shows up for one dialect but not
+  the two smoke cases. Dialect selection is a flag, so that seems unlikely,
+  but it is a guess.
+
+Recommendation: B. The per-expression match bytes are already compared to
+GNU in-process; the CLI test's own value is the process boundary, which two
+cases cover. The fact that would change it: a past bug that only the CLI
+matrix caught.
