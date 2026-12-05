@@ -1258,23 +1258,26 @@ fn trigram_sources_estimate_read_and_share_coverage() {
             Err(ReadError::Cancelled)
         ));
     }
-    // A stopper that is already true is refused before any segment. One
-    // that flips on the next call has to cancel between dictionary reads.
+    // Call 0 is the outer check before the loop, call 1 precedes segment 0's
+    // dictionary read, and call 2 precedes segment 1's; flipping at `seen >= 2`
+    // cancels between dictionary reads.
     let calls = std::cell::Cell::new(0u32);
     let between = || {
         let seen = calls.replace(calls.get() + 1);
-        seen > 0
+        seen >= 2
     };
     calls.set(0);
     assert!(matches!(
         Source::Postings(&view).estimate(&Atom::Term(b"amber"), &between),
         Err(ReadError::Cancelled)
     ));
+    assert_eq!(calls.get(), 3);
     calls.set(0);
     assert!(matches!(
         source.estimate(&Atom::Trigram(*b"amb"), &between),
         Err(ReadError::Cancelled)
     ));
+    assert_eq!(calls.get(), 3);
 }
 
 #[test]

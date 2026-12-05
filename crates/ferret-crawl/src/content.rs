@@ -457,7 +457,7 @@ impl Documents {
     }
 
     /// [`Documents::read_search_name`] when `accept_growth` is true. Strict
-    /// reads (`false`) reject a shrink or a replaced inode as
+    /// reads (`false`) reject a file that changes during the read as
     /// [`ContentFault::Changed`] and return the opening stat.
     pub(crate) fn read_current_name_with_growth(
         &mut self,

@@ -24,16 +24,6 @@ fn changes(s: &Scratch, records: Vec<Record>) -> ChangeSet {
         counts: p.counts(),
     }
 }
-/// Births and deaths the damage rows already contain. Applied to the
-/// published counts so a live-count check does not report instead of the
-/// row's label. Inodes, names, directories, documents.
-fn count_delta(case: &str) -> [i32; 4] {
-    match case {
-        "deleted inode still named" | "name points at deleted inode" => [-1, 0, 0, -1],
-        "live file with zero names" => [0, -1, 0, 0],
-        _ => [0, 0, 0, 0],
-    }
-}
 fn shift_counts(c: &mut ChangeSet, delta: [i32; 4]) {
     for (count, delta) in c.counts.iter_mut().zip(delta) {
         *count = count.checked_add_signed(delta).unwrap();
@@ -74,11 +64,16 @@ fn commit_label(w: &mut Writer, c: &ChangeSet) -> Option<&'static str> {
 /// disk.
 #[test]
 fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
-    let cases: Vec<(&str, &str, Vec<Record>, bool)> = vec![
+    // Each row carries the births and deaths its records already contain
+    // (inodes, names, directories, documents), applied to the published
+    // counts so a live-count check does not report instead of the row's label.
+    const ZERO: [i32; 4] = [0; 4];
+    let cases = [
         (
             "missing root",
             "directory has no root",
             vec![Record::RootDelete { id: 0 }],
+            ZERO,
             false,
         ),
         (
@@ -91,6 +86,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
                 flags: 4,
                 retained_at: None,
             }],
+            ZERO,
             false,
         ),
         (
@@ -102,6 +98,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
                 flags: 0,
                 names: 2,
             }],
+            ZERO,
             true,
         ),
         // The file's document and the live counts move with the deletion,
@@ -112,6 +109,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
             "deleted inode still named",
             "namespace inode reference count",
             vec![Record::InodeDelete { id: 1 }, Record::DocDelete { id: 0 }],
+            [-1, 0, 0, -1],
             true,
         ),
         // A non-directory cannot declare `names: 0` on the wire. Deleting
@@ -120,6 +118,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
             "live file with zero names",
             "namespace inode reference count",
             vec![Record::NameDelete { id: 0 }],
+            [0, -1, 0, 0],
             true,
         ),
         (
@@ -136,6 +135,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
                 Record::InodeDelete { id: 1 },
                 Record::DocDelete { id: 0 },
             ],
+            [-1, 0, 0, -1],
             true,
         ),
         (
@@ -148,6 +148,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
                 child: 1,
                 name: b"bad".to_vec(),
             }],
+            ZERO,
             false,
         ),
         (
@@ -157,6 +158,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
                 id: 1,
                 path: b"/file".to_vec(),
             }],
+            ZERO,
             false,
         ),
         (
@@ -167,6 +169,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
                 references: 1,
                 hash: hash(2),
             }],
+            ZERO,
             true,
         ),
         (
@@ -177,6 +180,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
                 references: 2,
                 hash: hash(1),
             }],
+            ZERO,
             true,
         ),
         (
@@ -186,6 +190,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
                 id: 1,
                 target: b"target".to_vec(),
             }],
+            ZERO,
             true,
         ),
         (
@@ -197,12 +202,14 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
                 common_id: (1, 2),
                 path: b"/git".to_vec(),
             }],
+            ZERO,
             true,
         ),
         (
             "live document count",
             "live document count",
             vec![Record::DocDelete { id: 0 }],
+            ZERO,
             true,
         ),
         (
@@ -218,6 +225,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
                     ..file_stat(2)
                 },
             }],
+            ZERO,
             true,
         ),
     ];
@@ -227,10 +235,10 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
             wrong.push(format!("{case}, {path}: {got:?}"));
         }
     };
-    for (case, label, records, full) in cases {
+    for (case, label, records, delta, full) in cases {
         let s = fixture(&format!("overlay-invalid-{case}"));
         let mut c = changes(&s, records.clone());
-        shift_counts(&mut c, count_delta(case));
+        shift_counts(&mut c, delta);
         let before = fs::read(s.path.join("current")).unwrap();
         let mut w = Writer::open(&s.path).unwrap();
         expect(&mut wrong, case, "writer", commit_label(&mut w, &c), label);
@@ -251,7 +259,7 @@ fn signed_semantic_damage_drives_real_effective_reader_and_writer() {
         );
         w.commit(w.generation(), &first).unwrap();
         let mut after = changes(&s, records);
-        shift_counts(&mut after, count_delta(case));
+        shift_counts(&mut after, delta);
         expect(
             &mut wrong,
             case,
