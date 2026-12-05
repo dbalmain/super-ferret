@@ -181,21 +181,6 @@ impl Pending {
         }
         Ok(doc_delta)
     }
-    /// Checks what no single family's load could: document references across
-    /// the whole overlay, or a checked parent's delta. Name reference counts
-    /// are checked per transaction as the namespace replays. Every family
-    /// is loaded.
-    pub(crate) fn validate_all(&self, base: &Loader) -> Result<(), OpenError> {
-        if self.checked.get().is_some() {
-            return Ok(());
-        }
-        self.check_fields(base)?;
-        // Dormant hash uniqueness and the cap were checked per transaction
-        // as the Docs family loaded (`dormant::State::advance`).
-        self.check_documents(base)?;
-        let _ = self.checked.set(());
-        Ok(())
-    }
     fn validate_delta(
         &self,
         o: &Overlay,

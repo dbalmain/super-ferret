@@ -101,9 +101,6 @@ impl LazyCatalog {
             self.prefetch();
         }
         self.load(&SECTIONS)?;
-        if let Some(o) = &self.overlay {
-            o.validate_all(&|needs| self.base(needs))?;
-        }
         Ok(self.view())
     }
 

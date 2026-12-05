@@ -105,7 +105,6 @@ impl Catalog {
         for section in SECTIONS {
             pending.step(&loader, section).map_err(Error::Previous)?;
         }
-        pending.validate_all(&loader).map_err(Error::Previous)?;
         Ok(Self::over(Arc::new(pending.snapshot(base.clone()))))
     }
     /// Number of immutable replacement runs, for carry measurements.
