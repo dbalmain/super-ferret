@@ -181,9 +181,10 @@ impl Pending {
         }
         Ok(doc_delta)
     }
-    /// Checks what no single family's load could: name and document
-    /// references across the whole overlay, or a checked parent's delta.
-    /// Every family is loaded.
+    /// Checks what no single family's load could: document references across
+    /// the whole overlay, or a checked parent's delta. Name reference counts
+    /// are checked per transaction as the namespace replays. Every family
+    /// is loaded.
     pub(crate) fn validate_all(&self, base: &Loader) -> Result<(), OpenError> {
         if self.checked.get().is_some() {
             return Ok(());
@@ -191,44 +192,6 @@ impl Pending {
         self.check_fields(base)?;
         // Dormant hash uniqueness and the cap were checked per transaction
         // as the Docs family loaded (`dormant::State::advance`).
-        if self.parent.is_some() {
-            self.check_documents(base)?;
-            let _ = self.checked.set(());
-            return Ok(());
-        }
-        let (o, view) = self.view(base(&[])?);
-        let ns = o.namespace();
-        let needs_refs = ns.references.values().any(|&d| d != 0)
-            || o.projection(Family::Namespace)
-                .records(LIFE)
-                .next()
-                .is_some();
-        let refs = if needs_refs {
-            o.base.name_references()
-        } else {
-            &[]
-        };
-        for r in o.projection(Family::Namespace).records(LIFE) {
-            let (id, expected) = match r {
-                Record::LifePut { id, names, .. } => (*id, i64::from(*names)),
-                Record::InodeDelete { id } => (*id, 0),
-                _ => continue,
-            };
-            let actual = i64::from(refs.get(id as usize).copied().unwrap_or(0))
-                + ns.references.get(&id).copied().unwrap_or(0);
-            if actual != expected {
-                return Err(bad("inode name reference count"));
-            }
-        }
-        for (&id, &delta) in &ns.references {
-            let actual = i64::from(refs.get(id as usize).copied().unwrap_or(0)) + delta;
-            if actual < 0
-                || (!o.live_inode(id) && actual != 0)
-                || (o.live_inode(id) && !view.is_directory(InoId(id)) && actual == 0)
-            {
-                return Err(bad("dangling name/inode reference"));
-            }
-        }
         self.check_documents(base)?;
         let _ = self.checked.set(());
         Ok(())
