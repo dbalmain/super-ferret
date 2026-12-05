@@ -18,7 +18,7 @@ pub struct Bounds {
 struct Estimate<'a> {
     catalog: &'a Catalog,
     index: &'a NameIndex,
-    atoms: &'a [(u64, Certainty, u64)],
+    atoms: &'a [AtomEstimate],
     live: u64,
     reports: Vec<NodeReport>,
 }
@@ -49,10 +49,10 @@ impl Estimate<'_> {
         let live = self.live;
         let bounds = match tree {
             Node::Leaf(Test::Content(i)) => {
-                let possible = self.atoms[*i].0.min(live);
+                let possible = self.atoms[*i].possible.min(live);
                 Bounds {
                     possible,
-                    maybe: self.atoms[*i].2.min(possible),
+                    maybe: self.atoms[*i].maybe.min(possible),
                 }
             }
             Node::Leaf(Test::Name(test)) => self.name(test)?,
@@ -119,24 +119,17 @@ impl Query {
         index: &NameIndex,
         pinned: &Pinned<'_>,
     ) -> Result<ContentPlan, RunError> {
-        let atoms = self
-            .atoms
-            .iter()
-            .map(|atom| atom.estimate(pinned, &|| false))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(RunError::Index)?;
-        self.plan_from_estimates(catalog, index, pinned, &atoms, &|| false)
+        let atoms = self.estimate_atoms(pinned, &|| false)?;
+        self.plan_from_estimates(catalog, index, u64::from(pinned.live().len()), &atoms)
     }
 
     pub(super) fn plan_from_estimates(
         &self,
         catalog: &Catalog,
         index: &NameIndex,
-        pinned: &Pinned<'_>,
-        atoms: &[(u64, Certainty, u64)],
-        stopped: &dyn Fn() -> bool,
+        live: u64,
+        atoms: &[AtomEstimate],
     ) -> Result<ContentPlan, RunError> {
-        let live = u64::from(pinned.live().len());
         let mut estimate = Estimate {
             catalog,
             index,
@@ -161,12 +154,16 @@ impl Query {
         for tree in &self.residual {
             bounds = bounds.and(estimate.node(tree)?);
         }
-        let mut greps = Vec::new();
-        for atom in &self.atoms {
-            if let crate::ContentAtom::Grep(grep) = atom {
-                greps.push(crate::grep::explain(grep, pinned, stopped).map_err(RunError::Index)?);
-            }
-        }
+        let greps = self
+            .atoms
+            .iter()
+            .zip(atoms)
+            .filter_map(|(atom, est)| {
+                matches!(atom, crate::ContentAtom::Grep(_))
+                    .then(|| est.plan.clone())
+                    .flatten()
+            })
+            .collect();
         let reports = estimate.reports;
         Ok(ContentPlan {
             root: bounds,

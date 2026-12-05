@@ -37,12 +37,22 @@
 //! Reading and building are two steps because cursors borrow what was read:
 //! [`TextAtom::read`] does the I/O, [`TextAtom::cursor`] none.
 
-use crate::GrepAtom;
+use crate::grep::plan_trigrams;
+use crate::{GrepAtom, GrepReport};
 use ferret_index::pair::PairKeys;
 use ferret_index::{Atom, Candidates, Certainty, Cursor, Pinned, Probe, ReadError};
 use ferret_text::{cap, exact_under_cap, has_base64_run, phrase_keys};
 
-use ferret_verify::{Grep, Text, TextMatcher};
+use ferret_verify::{Grep, Text, TextMatcher, Trigrams};
+
+/// Dictionary-only estimate for one content atom, carrying any trigram plan
+/// already ranked so planning and reading do not rank a second time.
+pub(crate) struct AtomEstimate {
+    pub(crate) possible: u64,
+    pub(crate) certainty: Certainty,
+    pub(crate) maybe: u64,
+    pub(crate) plan: Option<GrepReport>,
+}
 
 /// A `text:ARG` atom with every term it needs read from the index.
 #[derive(Debug)]
@@ -70,18 +80,25 @@ pub(crate) fn answered_by_trigrams(text: &Text) -> bool {
 
 impl TextAtom {
     /// Reads the atom's terms from the first of `pinned`'s sources that
-    /// answers terms. Checks cancellation at every term and
-    /// segment.
-    pub fn read(
+    /// answers terms, reusing `selected` for a trigram-screened atom when
+    /// already ranked. Checks cancellation at every term and segment.
+    pub(crate) fn read(
         text: Text,
         pinned: &Pinned<'_>,
         stopped: &dyn Fn() -> bool,
+        selected: Option<&Trigrams>,
     ) -> Result<Self, ReadError> {
         if stopped() {
             return Err(ReadError::Cancelled);
         }
         if answered_by_trigrams(&text) {
-            let screen = GrepAtom::read_trigrams(&text.trigrams(), pinned, stopped)?;
+            let screen = match selected {
+                Some(tree) => GrepAtom::read_selected(tree, pinned, stopped)?,
+                None => {
+                    let (_, report) = plan_trigrams(&text.trigrams(), pinned, stopped)?;
+                    GrepAtom::read_selected(&report.selected, pinned, stopped)?
+                }
+            };
             return Ok(Self {
                 text,
                 whole: None,
@@ -140,13 +157,18 @@ impl TextAtom {
         text: &Text,
         pinned: &Pinned<'_>,
         stopped: &dyn Fn() -> bool,
-    ) -> Result<(u64, Certainty, u64), ReadError> {
+    ) -> Result<AtomEstimate, ReadError> {
         if stopped() {
             return Err(ReadError::Cancelled);
         }
         if answered_by_trigrams(text) {
-            let possible = GrepAtom::estimate_trigrams(&text.trigrams(), pinned, stopped)?;
-            return Ok((possible, Certainty::Maybe, possible));
+            let (possible, report) = plan_trigrams(&text.trigrams(), pinned, stopped)?;
+            return Ok(AtomEstimate {
+                possible,
+                certainty: Certainty::Maybe,
+                maybe: possible,
+                plan: Some(report),
+            });
         }
         let mut sources_exact = true;
         let mut missing = 0;
@@ -197,7 +219,12 @@ impl TextAtom {
         } else {
             possible
         };
-        Ok((possible, certainty, maybe))
+        Ok(AtomEstimate {
+            possible,
+            certainty,
+            maybe,
+            plan: None,
+        })
     }
 
     /// The atom's cursor tree over `pinned`, uncovered documents included
@@ -273,12 +300,17 @@ impl ContentAtom {
         &self,
         pinned: &Pinned<'_>,
         stopped: &dyn Fn() -> bool,
-    ) -> Result<(u64, Certainty, u64), ReadError> {
+    ) -> Result<AtomEstimate, ReadError> {
         match self {
             Self::Text(text) => TextAtom::bounds(text, pinned, stopped),
             Self::Grep(grep) => {
-                let possible = GrepAtom::estimate(grep, pinned, stopped)?;
-                Ok((possible, Certainty::Maybe, possible))
+                let (possible, report) = plan_trigrams(grep.planning_trigrams(), pinned, stopped)?;
+                Ok(AtomEstimate {
+                    possible,
+                    certainty: Certainty::Maybe,
+                    maybe: possible,
+                    plan: Some(report),
+                })
             }
         }
     }
@@ -287,15 +319,13 @@ impl ContentAtom {
         &self,
         pinned: &Pinned<'_>,
         stopped: &dyn Fn() -> bool,
-        grep_plan: Option<&crate::GrepReport>,
+        selected: Option<&Trigrams>,
     ) -> Result<ReadAtom, ReadError> {
         match self {
-            Self::Text(text) => TextAtom::read(text.clone(), pinned, stopped)
+            Self::Text(text) => TextAtom::read(text.clone(), pinned, stopped, selected)
                 .map(|atom| ReadAtom::Text(Box::new(atom))),
-            Self::Grep(grep) => match grep_plan {
-                Some(plan) => {
-                    GrepAtom::read_selected(&plan.selected, pinned, stopped).map(ReadAtom::Grep)
-                }
+            Self::Grep(grep) => match selected {
+                Some(tree) => GrepAtom::read_selected(tree, pinned, stopped).map(ReadAtom::Grep),
                 None => GrepAtom::read(grep.clone(), pinned, stopped).map(ReadAtom::Grep),
             },
         }

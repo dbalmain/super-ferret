@@ -108,8 +108,13 @@ impl Fixture {
     /// The atom's candidates over live documents.
     fn candidates(&self, arg: &str, case: bool) -> Vec<(u32, Certainty)> {
         let pinned = self.pinned();
-        let atom =
-            TextAtom::read(Text::new(arg.as_bytes(), case).unwrap(), &pinned, &|| false).unwrap();
+        let atom = TextAtom::read(
+            Text::new(arg.as_bytes(), case).unwrap(),
+            &pinned,
+            &|| false,
+            None,
+        )
+        .unwrap();
         walk(pinned.top(atom.cursor(&pinned, &|| false).unwrap()))
     }
 
@@ -244,9 +249,12 @@ fn not_of_a_term_only_an_uncovered_document_holds_is_maybe() {
         ("absent", vec![38], vec![]),
         ("größe", vec![38], vec![6, 19, 32]),
     ] {
-        let atom = TextAtom::read(Text::new(arg.as_bytes(), false).unwrap(), &pinned, &|| {
-            false
-        })
+        let atom = TextAtom::read(
+            Text::new(arg.as_bytes(), false).unwrap(),
+            &pinned,
+            &|| false,
+            None,
+        )
         .unwrap();
         let found = walk(pinned.top(pinned.not(atom.cursor(&pinned, &|| false).unwrap())));
         for d in 0..39 {
@@ -325,9 +333,12 @@ fn a_blob_argument_is_screened_by_trigrams_and_verified() {
 fn a_blob_argument_without_an_index_is_maybe_everywhere() {
     let live = DocSet::new(2, 0..2);
     let pinned = Pinned::new(None, &live);
-    let atom = TextAtom::read(Text::new(BLOB.as_bytes(), false).unwrap(), &pinned, &|| {
-        false
-    })
+    let atom = TextAtom::read(
+        Text::new(BLOB.as_bytes(), false).unwrap(),
+        &pinned,
+        &|| false,
+        None,
+    )
     .unwrap();
     let found = walk(pinned.top(atom.cursor(&pinned, &|| false).unwrap()));
     assert_eq!(found, [(0, Certainty::Maybe), (1, Certainty::Maybe)]);

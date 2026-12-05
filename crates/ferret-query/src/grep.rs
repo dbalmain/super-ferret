@@ -79,6 +79,31 @@ fn ranked(
     Ok((planning.fit_by_frequency(&frequencies), frequencies))
 }
 
+/// Ranks `planning` by dictionary frequency, selects the children to read,
+/// and returns `(bound, report)` in one dictionary pass.
+pub(crate) fn plan_trigrams(
+    planning: &Trigrams,
+    pinned: &Pinned<'_>,
+    stopped: &dyn Fn() -> bool,
+) -> Result<(u64, GrepReport), ReadError> {
+    let (tree, frequencies) = ranked(planning, pinned, stopped)?;
+    let live = u64::from(pinned.live().len());
+    let (selected, bound) = select(&tree, &frequencies, live, stopped)?;
+    let bound = bound
+        .saturating_add(u64::from(pinned.uncovered().len()))
+        .min(live);
+    let read_keys = selected.keys().into_iter().collect();
+    Ok((
+        bound,
+        GrepReport {
+            derived: planning.clone(),
+            selected,
+            frequencies: frequencies.into_iter().collect(),
+            read_keys,
+        },
+    ))
+}
+
 impl GrepAtom {
     /// Dictionary-only upper bound, including uncovered documents.
     pub fn estimate(
@@ -86,23 +111,7 @@ impl GrepAtom {
         pinned: &Pinned<'_>,
         stopped: &dyn Fn() -> bool,
     ) -> Result<u64, ReadError> {
-        Self::estimate_trigrams(grep.planning_trigrams(), pinned, stopped)
-    }
-
-    /// [`GrepAtom::estimate`] for any uncapped trigram query, such as
-    /// a blob `text:` atom's ([`ferret_verify::Text::trigrams`]).
-    pub(crate) fn estimate_trigrams(
-        planning: &Trigrams,
-        pinned: &Pinned<'_>,
-        stopped: &dyn Fn() -> bool,
-    ) -> Result<u64, ReadError> {
-        let (tree, frequencies) = ranked(planning, pinned, stopped)?;
-        Ok(
-            select(&tree, &frequencies, u64::from(pinned.live().len()), stopped)?
-                .1
-                .saturating_add(u64::from(pinned.uncovered().len()))
-                .min(u64::from(pinned.live().len())),
-        )
+        Ok(plan_trigrams(grep.planning_trigrams(), pinned, stopped)?.0)
     }
 
     /// Reads only the selected keys. Missing sources conservatively admit all.
@@ -111,17 +120,8 @@ impl GrepAtom {
         pinned: &Pinned<'_>,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Self, ReadError> {
-        Self::read_selected(&explain(&grep, pinned, stopped)?.selected, pinned, stopped)
-    }
-
-    /// [`GrepAtom::read`] for any uncapped trigram query.
-    pub(crate) fn read_trigrams(
-        planning: &Trigrams,
-        pinned: &Pinned<'_>,
-        stopped: &dyn Fn() -> bool,
-    ) -> Result<Self, ReadError> {
-        let (selected, _) = select_ranked(planning, pinned, stopped)?;
-        Self::read_selected(&selected, pinned, stopped)
+        let (_, report) = plan_trigrams(grep.planning_trigrams(), pinned, stopped)?;
+        Self::read_selected(&report.selected, pinned, stopped)
     }
 
     pub(crate) fn read_selected(
@@ -270,30 +270,11 @@ pub struct GrepReport {
     pub read_keys: Vec<[u8; 3]>,
 }
 
+#[cfg(test)]
 pub(crate) fn explain(
     grep: &Grep,
     pinned: &Pinned<'_>,
     stopped: &dyn Fn() -> bool,
 ) -> Result<GrepReport, ReadError> {
-    let (selected, frequencies) = select_ranked(grep.planning_trigrams(), pinned, stopped)?;
-    let frequencies = frequencies.into_iter().collect();
-    let read_keys = selected.keys().into_iter().collect();
-    Ok(GrepReport {
-        derived: grep.planning_trigrams().clone(),
-        selected,
-        frequencies,
-        read_keys,
-    })
-}
-
-/// The children to read for `planning`, and the frequencies that chose
-/// them.
-fn select_ranked(
-    planning: &Trigrams,
-    pinned: &Pinned<'_>,
-    stopped: &dyn Fn() -> bool,
-) -> Result<(Trigrams, BTreeMap<[u8; 3], u64>), ReadError> {
-    let (tree, frequencies) = ranked(planning, pinned, stopped)?;
-    let selected = select(&tree, &frequencies, u64::from(pinned.live().len()), stopped)?.0;
-    Ok((selected, frequencies))
+    Ok(plan_trigrams(grep.planning_trigrams(), pinned, stopped)?.1)
 }

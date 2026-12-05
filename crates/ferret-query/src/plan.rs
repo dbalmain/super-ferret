@@ -29,7 +29,7 @@ use ferret_catalog::{Catalog, NameId};
 use ferret_index::{Advance, Certainty, Cursor, Pinned};
 use ferret_verify::MatchStats;
 
-use crate::content::ReadAtom;
+use crate::content::{AtomEstimate, ReadAtom};
 use crate::expr::{Node, Test, Truth};
 use crate::query::{Cmp, MetaTest, Query};
 use crate::verify::{Probed, Readers};
@@ -265,7 +265,7 @@ impl Query {
         }
         let atoms = self.estimate_atoms(pinned, &stopped)?;
 
-        let plan = self.plan_from_estimates(catalog, index, pinned, &atoms, &stopped)?;
+        let plan = self.plan_from_estimates(catalog, index, u64::from(live), &atoms)?;
         let bounds = plan.root;
         if options.uncovered_limit.is_some() && bounds.maybe > u64::from(live) / 4 {
             return Err(RunError::ScanRequired {
@@ -281,7 +281,7 @@ impl Query {
             Side::Names
         };
 
-        let read_atoms = self.read_atoms(pinned, &stopped, &plan.greps)?;
+        let read_atoms = self.read_atoms(pinned, &stopped, &atoms)?;
         let (ids, docs) = match driver {
             Some(tree) => {
                 let top = pinned
@@ -310,9 +310,9 @@ impl Query {
             regex_time: Duration::ZERO,
             atoms: atoms
                 .iter()
-                .map(|&(estimate, certainty, _)| AtomReport {
-                    estimate,
-                    certainty,
+                .map(|est| AtomReport {
+                    estimate: est.possible,
+                    certainty: est.certainty,
                 })
                 .collect(),
             uncovered,
@@ -338,13 +338,13 @@ impl Query {
         Ok(stats)
     }
 
-    /// Each content atom's estimate: documents, certainty and the cost of
-    /// reading its postings.
+    /// Each content atom's estimate: documents, certainty, maybe bound and
+    /// any trigram plan already ranked.
     fn estimate_atoms(
         &self,
         pinned: &Pinned<'_>,
         stopped: &dyn Fn() -> bool,
-    ) -> Result<Vec<(u64, Certainty, u64)>, RunError> {
+    ) -> Result<Vec<AtomEstimate>, RunError> {
         self.atoms
             .iter()
             .map(|text| {
@@ -357,24 +357,23 @@ impl Query {
             .map_err(RunError::Index)
     }
 
-    /// Reads each content atom's postings, each grep atom as `greps` planned
-    /// it.
+    /// Reads each content atom's postings, reusing any trigram tree `atoms`
+    /// already selected.
     fn read_atoms(
         &self,
         pinned: &Pinned<'_>,
         stopped: &dyn Fn() -> bool,
-        greps: &[crate::GrepReport],
+        atoms: &[AtomEstimate],
     ) -> Result<Vec<ReadAtom>, RunError> {
-        let mut grep_plans = greps.iter();
         self.atoms
             .iter()
-            .map(|atom| {
-                let grep_plan = if matches!(atom, crate::ContentAtom::Grep(_)) {
-                    grep_plans.next()
-                } else {
-                    None
-                };
-                atom.read(pinned, stopped, grep_plan)
+            .zip(atoms)
+            .map(|(atom, est)| {
+                atom.read(
+                    pinned,
+                    stopped,
+                    est.plan.as_ref().map(|plan| &plan.selected),
+                )
             })
             .collect::<Result<Vec<_>, _>>()
             .map_err(RunError::Index)
@@ -386,7 +385,7 @@ impl Query {
         &self,
         catalog: &Catalog,
         index: &NameIndex,
-        atoms: &[(u64, Certainty, u64)],
+        atoms: &[AtomEstimate],
         live: u32,
     ) -> Result<Option<&Node<Test>>, RunError> {
         let driver = self
@@ -578,9 +577,9 @@ fn checked(stopped: &dyn Fn() -> bool) -> Result<(), RunError> {
 /// An upper bound on the documents a content-only tree can yield, from the
 /// atoms' estimates: an AND by its smallest positive child, an OR by its
 /// sum, a NOT by every live document.
-fn estimate(tree: &Node<Test>, atoms: &[(u64, Certainty, u64)], live: u64) -> u64 {
+fn estimate(tree: &Node<Test>, atoms: &[AtomEstimate], live: u64) -> u64 {
     match tree {
-        Node::Leaf(Test::Content(i)) => atoms[*i].0,
+        Node::Leaf(Test::Content(i)) => atoms[*i].possible,
         Node::Leaf(_) | Node::Not(_) => live,
         Node::And(all) => all
             .iter()
