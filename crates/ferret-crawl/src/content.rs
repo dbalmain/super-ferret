@@ -38,8 +38,8 @@ mod held;
 
 use held::Held;
 
-/// Search stream of an explicit path: `stream_file_with_growth` with growth
-/// accepted. The caller publishes the opening-size prefix only after this
+/// Search stream of an explicit path, accepting growth of an unchanged inode
+/// (D123). The caller publishes the opening-size prefix only after this
 /// function accepts its closing stat.
 pub fn stream_search_file(
     path: &std::path::Path,
@@ -47,12 +47,11 @@ pub fn stream_search_file(
     each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
     stopped: &dyn Fn() -> bool,
 ) -> Result<ferret_catalog::Stat, ContentFault> {
-    stream_file_with_growth(
+    stream_search_named(
         Named::follow(rustix::fs::CWD, path.as_os_str()),
         cap,
         each,
         stopped,
-        true,
     )
 }
 
@@ -73,7 +72,7 @@ pub fn stream_search_listed(
         open: OFlags::NOFOLLOW,
         check: AtFlags::SYMLINK_NOFOLLOW,
     };
-    stream_file_with_growth(named, cap, each, stopped, true)
+    stream_search_named(named, cap, each, stopped)
 }
 
 /// [`stream_search_listed`] without the changed-during-read check: reads
@@ -140,18 +139,16 @@ impl<'a> Named<'a> {
     }
 }
 
-fn stream_file_with_growth(
+fn stream_search_named(
     named: Named<'_>,
     cap: Option<u64>,
     each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
     stopped: &dyn Fn() -> bool,
-    accept_growth: bool,
 ) -> Result<ferret_catalog::Stat, ContentFault> {
     let (file, current) = open_named(&named, cap, stopped)?;
     checked_file(
         file,
         current,
-        accept_growth,
         &mut |first| check_read_name(named.directory, named.name, named.check, first),
         &mut |file, size| pass_extent(file, size, each, stopped),
     )
@@ -221,19 +218,13 @@ fn regular_file(fd: OwnedFd) -> Result<(File, ferret_catalog::Stat), ContentFaul
 fn checked_file(
     mut file: File,
     current: ferret_catalog::Stat,
-    accept_growth: bool,
     check_name: &mut dyn FnMut(&ferret_catalog::Stat) -> Result<(), ContentFault>,
     pass: &mut dyn FnMut(&mut File, u64) -> Result<(), ContentFault>,
 ) -> Result<ferret_catalog::Stat, ContentFault> {
     pass(&mut file, current.size)?;
-    if accept_growth {
-        let after = bracket_search(&file, &current)?;
-        check_name(&current)?;
-        Ok(after)
-    } else {
-        bracket(&file, &current, ferret_catalog::Content::Binary)?;
-        Ok(current)
-    }
+    let after = bracket_search(&file, &current)?;
+    check_name(&current)?;
+    Ok(after)
 }
 
 /// A descriptor's nonzero link count can belong to an alias after this name
@@ -453,23 +444,9 @@ impl Documents {
         out: &mut Vec<u8>,
         stopped: &dyn Fn() -> bool,
     ) -> Result<ferret_catalog::Stat, ContentFault> {
-        self.read_current_name_with_growth(catalog, name, out, stopped, true)
-    }
-
-    /// [`Documents::read_search_name`] when `accept_growth` is true. Strict
-    /// reads (`false`) reject a file that changes during the read as
-    /// [`ContentFault::Changed`] and return the opening stat.
-    pub(crate) fn read_current_name_with_growth(
-        &mut self,
-        catalog: &Catalog,
-        name: NameId,
-        out: &mut Vec<u8>,
-        stopped: &dyn Fn() -> bool,
-        accept_growth: bool,
-    ) -> Result<ferret_catalog::Stat, ContentFault> {
         out.clear();
         let (cap, limiter) = (self.config.size_cap, self.limiter.clone());
-        let current = self.current(catalog, name, stopped, accept_growth, &mut |file, size| {
+        let current = self.current(catalog, name, stopped, &mut |file, size| {
             out.clear();
             read_all(file, size, cap, limiter.as_deref(), out, stopped)
         });
@@ -491,21 +468,8 @@ impl Documents {
         each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
         stopped: &dyn Fn() -> bool,
     ) -> Result<ferret_catalog::Stat, ContentFault> {
-        self.stream_current_name_with_growth(catalog, name, each, stopped, true)
-    }
-
-    /// [`Documents::stream_search_name`] when `accept_growth` is true. Strict
-    /// reads (`false`) reject a file that changes during the read.
-    pub(crate) fn stream_current_name_with_growth(
-        &mut self,
-        catalog: &Catalog,
-        name: NameId,
-        each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
-        stopped: &dyn Fn() -> bool,
-        accept_growth: bool,
-    ) -> Result<ferret_catalog::Stat, ContentFault> {
         let (cap, limiter) = (self.config.size_cap, self.limiter.clone());
-        self.current(catalog, name, stopped, accept_growth, &mut |file, size| {
+        self.current(catalog, name, stopped, &mut |file, size| {
             if stopped() {
                 return Err(ContentFault::Cancelled);
             }
@@ -532,17 +496,17 @@ impl Documents {
 
     /// The current version of the file `name` names, read by `pass` (given
     /// the file at its start and the size to read), bracketed by two stats
-    /// of the open file: the first must show a regular file before `pass`
-    /// sees a byte, and the second the same version as the first.
+    /// of the open file and a closing name check: the first must show a
+    /// regular file before `pass` sees a byte, and the second the same
+    /// non-shrinking inode (D123).
     ///
     /// The calls, for a file in a held directory: `openat`, `fstat`, the
-    /// reads, `fstat`, and (for search) one no-follow `fstatat`, then `close`.
+    /// reads, `fstat`, one no-follow `fstatat`, then `close`.
     fn current(
         &mut self,
         catalog: &Catalog,
         name: NameId,
         stopped: &dyn Fn() -> bool,
-        accept_growth: bool,
         pass: &mut dyn FnMut(&mut File, u64) -> Result<(), ContentFault>,
     ) -> Result<ferret_catalog::Stat, ContentFault> {
         if stopped() {
@@ -565,7 +529,6 @@ impl Documents {
                 checked_file(
                     file,
                     current,
-                    accept_growth,
                     &mut |first| {
                         check_read_name(
                             dir,
