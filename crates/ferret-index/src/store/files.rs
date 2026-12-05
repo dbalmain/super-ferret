@@ -58,22 +58,12 @@ fn open_segment(
     })?;
     let bytes = file.metadata()?.len();
     let segment = Segment::open(file)?;
-    let matches = if tri {
-        entry.matches_trigrams(
-            &segment.info(),
-            &segment.digest(),
-            bytes,
-            manifest.trigram_version,
-        )
+    let version = if tri {
+        manifest.trigram_version
     } else {
-        entry.matches(
-            &segment.info(),
-            &segment.digest(),
-            bytes,
-            manifest.tokenizer_version,
-        )
+        manifest.tokenizer_version
     };
-    if !matches {
+    if !entry.matches_opened(&segment.info(), &segment.digest(), bytes, version, tri) {
         return Err(ReadError::Head.into());
     }
     Ok(Arc::new(segment))

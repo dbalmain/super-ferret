@@ -6,7 +6,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use ferret_policy::GrepSelection;
-use ferret_query::find::EntrySource;
 use ferret_query::line_grep::{self, Plan};
 
 use crate::cli::Exit;
@@ -248,25 +247,10 @@ impl<'a> Execution<'a> {
         for input in inputs {
             if let Input::Directory(path) = input {
                 if let Some(anchors) = live.filter(|anchors| anchors.walks(path)) {
-                    if let Err(error) = anchors.validate(path) {
-                        return Err(runtime.failure(&format!("{}: {error}", path.display())));
-                    }
+                    sources::refuse_live(path, anchors).map_err(|error| runtime.failure(&error))?;
                 } else if let Some(pin) = pin {
-                    let mut source = sources::Directory::new(
-                        path,
-                        Some(&pin.catalog().tree()),
-                        cwd,
-                        false,
-                        false,
-                    )
-                    .map_err(|error| runtime.failure(&error.to_string()))?;
-                    if let Some(Err(error)) = source.next(true) {
-                        return Err(runtime.failure(&format!(
-                        "{}: {}; refresh the index with ferret index DIR, or use -u to search current files",
-                        error.path.display(),
-                        error.error
-                    )));
-                    }
+                    sources::refuse_catalog(path, &pin.catalog().tree(), cwd)
+                        .map_err(|error| runtime.failure(&error))?;
                     if let Some((docs, budget)) = reachable {
                         match documents_below(
                             pin.catalog(),

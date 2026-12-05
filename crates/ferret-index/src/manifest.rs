@@ -111,41 +111,40 @@ impl SegmentEntry {
         self.bytes + self.trigram_bytes + self.pair_bytes
     }
 
-    /// Whether the trigram head agrees with its own manifest facts.
-    pub fn matches_trigrams(
+    /// Whether `info` is the head recorded for one file of this entry.
+    /// `trigrams` selects that file's counts, digest and byte length.
+    pub(crate) fn matches_opened(
         &self,
         info: &Info,
         digest: &[u8; 16],
         bytes: u64,
         version: u32,
+        trigrams: bool,
     ) -> bool {
+        let (count, pairs, recorded, recorded_bytes) = if trigrams {
+            (
+                self.trigram_keys,
+                self.trigram_pairs,
+                self.trigram_digest,
+                self.trigram_bytes,
+            )
+        } else {
+            (self.terms, self.pairs, self.digest, self.bytes)
+        };
         (
             info.first,
             info.last,
             info.terms,
             info.pairs,
             info.tokenizer_version,
-        ) == (
-            self.first,
-            self.last,
-            self.trigram_keys,
-            self.trigram_pairs,
-            version,
-        ) && *digest == self.trigram_digest
-            && bytes == self.trigram_bytes
+        ) == (self.first, self.last, count, pairs, version)
+            && *digest == recorded
+            && bytes == recorded_bytes
     }
 
     /// Whether an opened segment's head is the one this entry names.
     pub fn matches(&self, info: &Info, digest: &[u8; 16], bytes: u64, tokenizer: u32) -> bool {
-        (
-            info.first,
-            info.last,
-            info.terms,
-            info.pairs,
-            info.tokenizer_version,
-        ) == (self.first, self.last, self.terms, self.pairs, tokenizer)
-            && *digest == self.digest
-            && bytes == self.bytes
+        self.matches_opened(info, digest, bytes, tokenizer, false)
     }
 }
 

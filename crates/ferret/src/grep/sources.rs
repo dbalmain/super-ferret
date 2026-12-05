@@ -51,6 +51,29 @@ impl Directory {
     }
 }
 
+/// `{path}: {error}` when live anchors do not validate.
+pub(super) fn refuse_live(path: &Path, anchors: &live::Anchors) -> Result<(), String> {
+    anchors
+        .validate(path)
+        .map(|_| ())
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// The catalog refusal both hosts print before any output.
+pub(super) fn refuse_catalog(path: &Path, tree: &Tree, cwd: &Path) -> Result<(), String> {
+    if let Some(Err(error)) = Directory::new(path, Some(tree), cwd, false, false)
+        .map_err(|error| error.to_string())?
+        .next(true)
+    {
+        return Err(format!(
+            "{}: {}; refresh the index with ferret index DIR, or use -u to search current files",
+            error.path.display(),
+            error.error
+        ));
+    }
+    Ok(())
+}
+
 /// A walk of the live tree below directory operand `path`. Under live
 /// `policy`, each listed directory stays open with its hidden names, which
 /// [`live::Policy`] reads the directory's ignore files through (D132).

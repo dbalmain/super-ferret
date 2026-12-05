@@ -11,11 +11,14 @@
 //! A new structure is a `Source` variant, a `Candidates` variant and their
 //! arms; the planner does not change.
 
+use std::fs::File;
+use std::sync::Arc;
+
 use crate::cursor::{Certainty, Cursor, Or, PairProbe, Probe};
 use crate::live::DocSet;
 use crate::pair::PairKeys;
 use crate::postings;
-use crate::segment::ReadError;
+use crate::segment::{ReadError, Segment};
 use crate::store::View;
 
 /// One content atom at the index level: byte strings, never paths.
@@ -69,39 +72,27 @@ impl Source<'_> {
         if stopped() {
             return Err(ReadError::Cancelled);
         }
+        // Term and trigram estimates are the same dictionary sum. The
+        // cancellation check stays between those reads.
+        let summed = |segments: &[Arc<Segment<File>>], key: &[u8]| -> Result<Estimate, ReadError> {
+            let mut docs = 0;
+            for segment in segments {
+                if stopped() {
+                    return Err(ReadError::Cancelled);
+                }
+                if let Some(entry) = segment.entry(key)? {
+                    docs += u64::from(entry.df);
+                }
+            }
+            Ok(Estimate {
+                docs,
+                enumerable: true,
+                bytes: 0,
+            })
+        };
         match (self, atom) {
-            (Self::Postings(view), Atom::Term(term)) => {
-                let mut docs = 0;
-                for segment in view.segments() {
-                    if stopped() {
-                        return Err(ReadError::Cancelled);
-                    }
-                    if let Some(entry) = segment.entry(term)? {
-                        docs += u64::from(entry.df);
-                    }
-                }
-                Ok(Some(Estimate {
-                    docs,
-                    enumerable: true,
-                    bytes: 0,
-                }))
-            }
-            (Self::Trigrams(view), Atom::Trigram(key)) => {
-                let mut docs = 0;
-                for segment in view.trigrams() {
-                    if stopped() {
-                        return Err(ReadError::Cancelled);
-                    }
-                    if let Some(entry) = segment.entry(key)? {
-                        docs += u64::from(entry.df);
-                    }
-                }
-                Ok(Some(Estimate {
-                    docs,
-                    enumerable: true,
-                    bytes: 0,
-                }))
-            }
+            (Self::Postings(view), Atom::Term(term)) => Ok(Some(summed(view.segments(), term)?)),
+            (Self::Trigrams(view), Atom::Trigram(key)) => Ok(Some(summed(view.trigrams(), key)?)),
             (Self::Pairs(view), Atom::Pairs(_)) => Ok(Some(Estimate {
                 docs: view
                     .manifest()
