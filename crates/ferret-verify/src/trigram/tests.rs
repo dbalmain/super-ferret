@@ -825,12 +825,13 @@ fn assert_covers(tally: &Tally) {
     assert!(tally.filtered_windowed > n / 5, "{tally:?}");
 }
 
-/// 3,400 patterns × 9 documents: 30,600 cases, inside the default suite's
-/// budget in debug (about 16 s, most of it compiling the led patterns).
+/// 400 patterns × 9 documents: 3,600 cases in the default suite (about 2 s in
+/// debug); the ignored twin below runs 30,000 patterns in release.
 #[test]
 fn every_match_satisfies_the_derived_query() {
-    let tally = run_property(3_400, 0x9e37_79b9_7f4a_7c15);
-    assert!(tally.checked >= 30_000, "{tally:?}");
+    let n = 400;
+    let tally = run_property(n, 0x9e37_79b9_7f4a_7c15);
+    assert!(tally.checked >= n * DOCS * 9 / 10, "{tally:?}");
     assert_covers(&tally);
 }
 
