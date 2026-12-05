@@ -73,8 +73,13 @@ impl Extracted {
     }
 }
 
+/// Byte charge for one document's pair-filter slot in a write buffer.
+pub(crate) fn filter_bytes(filter: Option<&PairFilter>) -> usize {
+    filter.map_or(0, PairFilter::len) + size_of::<(u32, Option<PairFilter>)>()
+}
+
 /// One reader's state, reused from document to document.
-struct Extractor {
+pub(crate) struct Extractor {
     /// Whether to build each document's pair filter.
     filters: bool,
     keys: KeySet,
@@ -85,7 +90,7 @@ struct Extractor {
 }
 
 impl Extractor {
-    fn new(filters: bool) -> Self {
+    pub(crate) fn new(filters: bool) -> Self {
         Self {
             filters,
             keys: KeySet::new(),
@@ -95,16 +100,11 @@ impl Extractor {
         }
     }
 
-    fn extract(
-        &mut self,
-        read: &mut Reader<'_>,
-        doc: u32,
-        out: &mut Extracted,
-    ) -> Result<(), Fault> {
-        self.bytes.clear();
-        read(doc, &mut self.bytes)?;
-        out.len = self.bytes.len() as u64;
-        self.keys.distinct(&self.bytes, &mut out.keys);
+    /// Extracts one document's distinct trigram keys, capped distinct terms,
+    /// and pair filter from `bytes` into `out`.
+    pub(crate) fn extract_bytes(&mut self, doc: u32, bytes: &[u8], out: &mut Extracted) {
+        out.len = bytes.len() as u64;
+        self.keys.distinct(bytes, &mut out.keys);
         out.text.clear();
         out.ends.clear();
         out.hashes.clear();
@@ -114,9 +114,9 @@ impl Extractor {
         let last = &mut self.last;
         let (text, ends, hashes) = (&mut out.text, &mut out.ends, &mut out.hashes);
         // One tokenize pass serves the term index and the pair filter.
-        let pairs = PairFilter::with_terms(
+        out.pairs = PairFilter::with_terms(
             self.filters,
-            &self.bytes,
+            bytes,
             &mut self.scratch,
             &mut out.pair_keys,
             |token| {
@@ -140,8 +140,22 @@ impl Extractor {
                 }
             },
         );
-        out.pairs = pairs;
-        Ok(())
+    }
+
+    fn extract(
+        &mut self,
+        read: &mut Reader<'_>,
+        doc: u32,
+        out: &mut Extracted,
+    ) -> Result<(), Fault> {
+        let mut bytes = std::mem::take(&mut self.bytes);
+        bytes.clear();
+        let result = read(doc, &mut bytes);
+        if result.is_ok() {
+            self.extract_bytes(doc, &bytes, out);
+        }
+        self.bytes = bytes;
+        result
     }
 }
 

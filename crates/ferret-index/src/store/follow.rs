@@ -289,8 +289,7 @@ impl Pass {
                     self.inverter.add_hashed(doc, hash, term)?;
                 }
                 if let Some(pairs) = &mut self.pairs {
-                    self.pair_bytes += extracted.pairs.as_ref().map_or(0, PairFilter::len)
-                        + size_of::<(u32, Option<PairFilter>)>();
+                    self.pair_bytes += crate::extract::filter_bytes(extracted.pairs.as_ref());
                     pairs.push((doc, extracted.pairs.clone()));
                 }
                 self.followed.docs += 1;

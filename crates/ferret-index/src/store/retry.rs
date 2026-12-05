@@ -6,6 +6,7 @@ use super::files::retire;
 use super::follow::{Filters, drain_buffers, write_drained};
 use super::paced::PacedInput;
 use super::*;
+use crate::extract::{Extracted, Extractor, filter_bytes};
 use crate::regular;
 
 impl IndexWriter {
@@ -233,9 +234,8 @@ struct Recovery {
     pairs: Vec<WrittenPair>,
     filters: Filters,
     filter_bytes: usize,
-    /// Tokenizer buffers and pair keys reused across recovered documents.
-    scratch: ferret_text::Scratch,
-    keys: Vec<u64>,
+    extractor: Extractor,
+    extracted: Extracted,
     start: usize,
     next_number: u64,
 }
@@ -248,8 +248,8 @@ impl Recovery {
             pairs: Vec::new(),
             filters: filters.then(Vec::new),
             filter_bytes: 0,
-            scratch: ferret_text::Scratch::default(),
-            keys: Vec::new(),
+            extractor: Extractor::new(filters),
+            extracted: Extracted::default(),
             start: 0,
             next_number,
         }
@@ -262,38 +262,27 @@ impl Recovery {
         bytes: &[u8],
         budget: &Budget,
     ) -> Result<(), Error> {
-        let distinct = writer.trigrams.distinct_count(bytes);
+        self.extractor
+            .extract_bytes(doc, bytes, &mut self.extracted);
         if self.start < self.docs.len()
             && (PairBuffer::full(
                 &self.terms,
                 &writer.trigrams,
                 self.filter_bytes,
                 budget.buffer,
-            ) || !PairBuffer::fits(writer.trigrams.len(), distinct))
+            ) || !PairBuffer::fits(writer.trigrams.len(), self.extracted.keys.len()))
         {
             self.flush(writer, budget)?;
         }
-        let mut error = None;
-        let terms = &mut self.terms;
-        // One tokenize pass serves the term index and the pair filter.
-        let filter = PairFilter::with_terms(
-            self.filters.is_some(),
-            bytes,
-            &mut self.scratch,
-            &mut self.keys,
-            |token| {
-                if let Err(fault) = terms.add(doc, ferret_text::cap(token.bytes)) {
-                    error = Some(fault);
-                }
-            },
-        );
-        if let Some(error) = error {
-            return Err(error.into());
+        writer
+            .trigrams
+            .add_keys(doc, &self.extracted.keys, usize::MAX, |_| {})?;
+        for (hash, term) in self.extracted.terms() {
+            self.terms.add_hashed(doc, hash, term)?;
         }
-        writer.trigrams.add(doc, bytes)?;
         if let Some(filters) = &mut self.filters {
-            self.filter_bytes +=
-                filter.as_ref().map_or(0, PairFilter::len) + size_of::<(u32, Option<PairFilter>)>();
+            let filter = self.extracted.pairs.take();
+            self.filter_bytes += filter_bytes(filter.as_ref());
             filters.push((doc, filter));
         }
         self.docs.push(doc);
