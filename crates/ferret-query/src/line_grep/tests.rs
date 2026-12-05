@@ -668,13 +668,13 @@ fn fixed_folded_and_repeated_profiles_are_sound_over_original_bytes() {
             panic!("search")
         };
         for &bytes in documents {
-            let result = scan(
+            let result = scan_lines(
                 &plan,
                 &mut &bytes[..],
                 bytes.len() as u64,
                 &mut Vec::new(),
                 &|| false,
-                |_, _| Ok(()),
+                |_| Ok(()),
             )
             .unwrap();
             if bytes == expected_positive {
@@ -773,14 +773,14 @@ fn executed_line_profile_is_sound_over_original_bom_and_invalid_bytes() {
         };
         for &original in documents {
             let mut selected = Vec::new();
-            let result = scan(
+            let result = scan_lines(
                 &plan,
                 &mut &original[..],
                 original.len() as u64,
                 &mut Vec::new(),
                 &|| false,
-                |number, line| {
-                    selected.push((number, line.to_vec()));
+                |line| {
+                    selected.push((line.number, line.bytes.to_vec()));
                     Ok(())
                 },
             )
@@ -814,26 +814,26 @@ fn long_lines_tiny_reads_and_cancelled_reads_use_the_shared_stream() {
     bytes.extend(std::iter::repeat_n(b'x', 100_000));
     bytes.extend_from_slice(b"red\nred");
     let mut lines = Vec::new();
-    scan(
+    scan_lines(
         &plan,
         &mut Tiny(&bytes),
         u64::MAX,
         &mut Vec::new(),
         &|| false,
-        |n, line| {
-            lines.push((n, line.len()));
+        |line| {
+            lines.push((line.number, line.bytes.len()));
             Ok(())
         },
     )
     .unwrap();
     assert_eq!(lines, [(1, 100_003), (2, 3)]);
-    let result = scan(
+    let result = scan_lines(
         &plan,
         &mut &b"red\n"[..],
         4,
         &mut Vec::new(),
         &|| true,
-        |_, _| panic!("cancelled"),
+        |_| panic!("cancelled"),
     );
     assert!(result.is_err());
 }
@@ -873,14 +873,9 @@ fn binary_sentinel_stops_before_another_read_or_buffer_growth() {
             };
             let mut source = Source { bytes, reads: 0 };
             let mut buffer = Vec::new();
-            let result = scan(
-                &plan,
-                &mut source,
-                u64::MAX,
-                &mut buffer,
-                &|| false,
-                |_, _| Ok(()),
-            )
+            let result = scan_lines(&plan, &mut source, u64::MAX, &mut buffer, &|| false, |_| {
+                Ok(())
+            })
             .unwrap();
             assert!(
                 result.matched && result.binary,

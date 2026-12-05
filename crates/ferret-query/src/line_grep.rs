@@ -317,22 +317,6 @@ impl std::error::Error for ScanError {
     }
 }
 
-/// Emit selected records with 1-based line numbers after stripping one
-/// initial UTF-8 BOM. Line mode searches without LF terminators; multiline
-/// mode buffers the checked input. The host owns publication and retry policy.
-pub fn scan(
-    plan: &Plan,
-    input: &mut dyn Read,
-    size: u64,
-    buffer: &mut Vec<u8>,
-    stopped: &dyn Fn() -> bool,
-    mut emit: impl FnMut(u64, &[u8]) -> io::Result<()>,
-) -> Result<InputResult, ScanError> {
-    scan_lines(plan, input, size, buffer, stopped, |line| {
-        emit(line.number, line.bytes)
-    })
-}
-
 /// A rendered line is either selected data (possibly one -o fragment) or
 /// context from the same checked input attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

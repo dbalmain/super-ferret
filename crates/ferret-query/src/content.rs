@@ -46,7 +46,7 @@ use ferret_verify::{Grep, Text, TextMatcher};
 
 /// A `text:ARG` atom with every term it needs read from the index.
 #[derive(Debug)]
-pub struct TextAtom {
+pub(crate) struct TextAtom {
     text: Text,
     /// The whole token's answer, when the argument is one run. `None`
     /// inside: no source answers terms.
@@ -64,7 +64,7 @@ pub struct TextAtom {
 /// Whether the term index cannot answer `text`: its argument holds a
 /// base64-like run, whose tokens the indexer leaves out
 /// ([`ferret_text::tokenize_terms`]). The same detector decides both.
-pub fn answered_by_trigrams(text: &Text) -> bool {
+pub(crate) fn answered_by_trigrams(text: &Text) -> bool {
     has_base64_run(text.arg())
 }
 
@@ -131,19 +131,11 @@ impl TextAtom {
     }
 
     /// The documents [`TextAtom::cursor`] may yield, uncovered ones
-    /// included, and whether every one it yields from the index is Yes:
-    /// read from the dictionaries alone, never a postings list, so that
-    /// the planner can choose before it reads one. Dead documents count;
-    /// it is an upper bound. Checks cancellation for every unit and segment.
-    pub fn estimate(
-        text: &Text,
-        pinned: &Pinned<'_>,
-        stopped: &dyn Fn() -> bool,
-    ) -> Result<(u64, Certainty), ReadError> {
-        let (docs, certainty, _) = Self::bounds(text, pinned, stopped)?;
-        Ok((docs, certainty))
-    }
-
+    /// included, whether every one it yields from the index is Yes, and
+    /// how many may need verification: read from the dictionaries alone,
+    /// never a postings list, so that the planner can choose before it
+    /// reads one. Dead documents count; it is an upper bound. Checks
+    /// cancellation for every unit and segment.
     pub(crate) fn bounds(
         text: &Text,
         pinned: &Pinned<'_>,
@@ -206,11 +198,6 @@ impl TextAtom {
             possible
         };
         Ok((possible, certainty, maybe))
-    }
-
-    /// What the verifier checks a Maybe document against.
-    pub fn text(&self) -> &Text {
-        &self.text
     }
 
     /// The atom's cursor tree over `pinned`, uncovered documents included
@@ -276,7 +263,7 @@ pub(crate) fn phrase_cursor<'a>(
 
 /// A compiled content predicate. The verifier owns each predicate's meaning.
 #[derive(Clone, Debug)]
-pub enum ContentAtom {
+pub(crate) enum ContentAtom {
     Text(Text),
     Grep(Grep),
 }

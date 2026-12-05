@@ -13,7 +13,7 @@ use ferret_index::{
 use ferret_verify::{Text, TextMatcher};
 
 use super::Scratch;
-use crate::TextAtom;
+use crate::content::{TextAtom, answered_by_trigrams};
 
 /// A run of 69 bytes that caps to `a`×61: `𠀀` is a four-byte letter with
 /// no case, so it neither ends the run nor splits it.
@@ -287,8 +287,8 @@ fn a_blob_argument_is_screened_by_trigrams_and_verified() {
         .collect();
     let fixture = Fixture::with_docs("blob", docs, 15, &[], &[]);
     let text = Text::new(BLOB.as_bytes(), false).unwrap();
-    assert!(crate::answered_by_trigrams(&text));
-    assert!(!crate::answered_by_trigrams(
+    assert!(answered_by_trigrams(&text));
+    assert!(!answered_by_trigrams(
         &Text::new(b"harbour", false).unwrap()
     ));
 

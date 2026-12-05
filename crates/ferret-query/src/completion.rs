@@ -54,9 +54,9 @@ impl Gate {
     }
 }
 
-/// Tasks the [`completion_groups`] producer may run ahead of the workers, per
-/// worker. A few per worker keep the queue from emptying between the
-/// producer's wakes; the backlog is paths. Held capture batches are bounded
+/// Tasks the [`completion_groups_with_handoff`] producer may run ahead of the
+/// workers, per worker. A few per worker keep the queue from emptying between
+/// the producer's wakes; the backlog is paths. Held capture batches are bounded
 /// by `HANDOFF_BYTES` per worker; a larger group travels alone (D93).
 const FEED_PER_THREAD: usize = 4;
 
@@ -403,32 +403,13 @@ pub enum GroupSchedule {
 /// bounded or spilled groups. A stop wakes the feed and the budget and reaches
 /// active reads. The producer receives the same stop predicate and must poll
 /// it during filtering or traversal before returning its next task.
-pub fn completion_groups<Task: Send, State, Group: Send>(
-    schedule: GroupSchedule,
-    stopped: &(dyn Fn() -> bool + Sync),
-    next: impl FnMut(&dyn Fn() -> bool) -> Option<(u64, Task)> + Send,
-    make: impl Fn() -> State + Sync,
-    work: impl Fn(&mut State, Task, &dyn Fn() -> bool) -> Group + Sync,
-    weight: impl Fn(&Group) -> u64 + Sync,
-    emit: impl FnMut(Group) -> ControlFlow<()>,
-) {
-    completion_groups_with_handoff(
-        schedule,
-        stopped,
-        next,
-        make,
-        |state, task, stopped, _, _| work(state, task, stopped),
-        weight,
-        emit,
-    )
-}
-
-/// Like [`completion_groups`], with handoffs during an active task. A handoff
-/// flushes that worker's held batch first and uses the same bounded queue.
-/// The final boolean tells `work` whether publication runs concurrently. On
-/// the single-thread and spawn-fallback paths handoffs publish synchronously;
-/// callers must not wait for that same task to supply more data in that case.
-/// A failed handoff means the publisher stopped and the task must unwind.
+///
+/// Supports handoffs during an active task: a handoff flushes that worker's
+/// held batch first and uses the same bounded queue. The final boolean tells
+/// `work` whether publication runs concurrently. On the single-thread and
+/// spawn-fallback paths handoffs publish synchronously; callers must not wait
+/// for that same task to supply more data in that case. A failed handoff means
+/// the publisher stopped and the task must unwind.
 pub fn completion_groups_with_handoff<Task: Send, State, Group: Send>(
     schedule: GroupSchedule,
     stopped: &(dyn Fn() -> bool + Sync),
@@ -527,7 +508,8 @@ pub fn completion_groups_with_handoff<Task: Send, State, Group: Send>(
 }
 
 /// A worker's way to the caller: its slot of held groups, and the bounded
-/// queue of handoffs. Shared by [`completion_groups`] and [`lane_groups`].
+/// queue of handoffs. Shared by [`completion_groups_with_handoff`] and
+/// [`lane_groups`].
 /// Weight bounds allocations, not publication effects: a zero-weight group
 /// may print a count or diagnostic, and is held and swept like any other.
 pub struct Lane<'g, Group> {
@@ -570,7 +552,7 @@ impl<'g, Group> Lane<'g, Group> {
     }
 
     /// Holds a completed group of `bytes`, or hands batches over now (see
-    /// [`completion_groups`]). Breaks once the caller has gone.
+    /// [`completion_groups_with_handoff`]). Breaks once the caller has gone.
     pub fn hand(&self, group: Group, bytes: u64) -> ControlFlow<()> {
         let handoffs = lock(self.slot).add(group, bytes);
         // Send outside the slot lock: the caller takes that lock to collect,
@@ -649,7 +631,8 @@ fn collect<Group>(
     }
 }
 
-/// Like [`completion_groups`], for workers that find their own tasks: `run`
+/// Like [`completion_groups_with_handoff`], for workers that find their own
+/// tasks: `run`
 /// gets one [`Lane`] per worker and the stop predicate, starts its workers,
 /// and returns once they have all finished. The caller emits groups in
 /// completion order meanwhile, under the same handoff and input bounds.

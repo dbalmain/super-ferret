@@ -7,8 +7,7 @@
 //! Knows nothing about any structure's on-disk format — adding a structure
 //! must not require reading this crate.
 //!
-//! - `content`: [`TextAtom`], a `text:ARG` compiled into the index's cursor
-//!   tree.
+//! - `content`: `TextAtom`, a `text:ARG` compiled into the index's cursor tree.
 //! - `query`: [`Query`], parsing and the plan ([`Strategy`],
 //!   [`Query::explain`]).
 //! - `pattern`: globs lowered to regexes; the literal a glob or regex
@@ -121,7 +120,7 @@ mod verify;
 mod tests;
 
 pub use budget::IN_FLIGHT_BYTES;
-pub use content::{ContentAtom, TextAtom, answered_by_trigrams};
+pub(crate) use content::ContentAtom;
 pub use grep::{GrepAtom, GrepReport};
 pub use name_index::{NameEstimate, NameIndex, NamePlan};
 pub use plan::{
@@ -135,6 +134,5 @@ pub use verify::{Fork, KEPT_BUFFER, Readers};
 
 /// Shared bounded scheduling for completed grep file groups.
 pub use completion::{
-    GroupSchedule, Lane, Reservation, completion_groups, completion_groups_with_handoff,
-    lane_groups,
+    GroupSchedule, Lane, Reservation, completion_groups_with_handoff, lane_groups,
 };

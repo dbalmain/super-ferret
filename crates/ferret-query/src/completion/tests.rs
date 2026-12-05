@@ -37,12 +37,12 @@ fn completion_child(name: &str) -> bool {
 fn indexed_run_is_stolen_while_its_head_is_blocked() {
     let published = AtomicUsize::new(0);
     let mut tasks = (0..RUN_TASKS).map(|task| (1, task));
-    completion_groups(
+    completion_groups_with_handoff(
         GroupSchedule::Indexed(2),
         &|| false,
         |_| tasks.next(),
         || (),
-        |_, task, _| {
+        |_, task, _, _, _| {
             if task == 0 {
                 let deadline = Instant::now() + Duration::from_secs(3);
                 while published.load(Ordering::Acquire) < RUN_TASKS - 1 {
@@ -76,12 +76,12 @@ fn completion_queue_bounds_captures_and_releases_blocked_senders() {
     let prepared = AtomicUsize::new(0);
     let mut tasks = (0..256).map(|task| (1, task));
     let mut emitted = 0;
-    completion_groups(
+    completion_groups_with_handoff(
         GroupSchedule::Streaming(threads),
         &|| false,
         |_| tasks.next(),
         || (),
-        |_, task, _| {
+        |_, task, _, _, _| {
             prepared.fetch_add(1, Ordering::Release);
             task
         },
@@ -244,7 +244,7 @@ fn a_first_task_hit_reaches_a_worker_while_the_producer_blocks() {
     for schedule in [GroupSchedule::Streaming(2), GroupSchedule::Indexed(2)] {
         let cancelled = AtomicBool::new(false);
         let mut calls = 0;
-        completion_groups(
+        completion_groups_with_handoff(
             schedule,
             &|| cancelled.load(Ordering::Acquire),
             |stopped| {
@@ -258,7 +258,7 @@ fn a_first_task_hit_reaches_a_worker_while_the_producer_blocks() {
                 None
             },
             || (),
-            |_, (), _| cancelled.store(true, Ordering::Release),
+            |_, (), _, _, _| cancelled.store(true, Ordering::Release),
             |_| 0,
             |()| ControlFlow::Continue(()),
         );
@@ -279,12 +279,12 @@ fn completion_queue_bounds_small_groups_by_batch() {
     let threads = 4;
     let prepared = AtomicUsize::new(0);
     let mut tasks = (0..1024).map(|task| (1, task));
-    completion_groups(
+    completion_groups_with_handoff(
         GroupSchedule::Streaming(threads),
         &|| false,
         |_| tasks.next(),
         || (),
-        |_, task, _| {
+        |_, task, _, _, _| {
             prepared.fetch_add(1, Ordering::Release);
             task
         },
@@ -319,12 +319,12 @@ fn group_completed_while_the_caller_is_idle_publishes_before_a_slow_task() {
     let waited_out = AtomicBool::new(false);
     let mut tasks = (0..3).map(|task| (1, task));
     let mut emitted = Vec::new();
-    completion_groups(
+    completion_groups_with_handoff(
         GroupSchedule::Streaming(2),
         &|| false,
         |_| tasks.next(),
         || (),
-        |_, task, _| {
+        |_, task, _, _, _| {
             // Tasks 0 and 2 finish only once something is published;
             // task 1 is the fast one its worker holds.
             if task != 1 {
@@ -374,12 +374,12 @@ fn group_held_while_the_caller_is_busy_publishes_before_a_slow_task() {
     };
     let mut tasks = (0..4).map(|task| (1, task));
     let mut emitted = Vec::new();
-    completion_groups(
+    completion_groups_with_handoff(
         GroupSchedule::Streaming(2),
         &|| false,
         |_| tasks.next(),
         || (),
-        |_, task, _| {
+        |_, task, _, _, _| {
             match task {
                 // Task 0 keeps the caller busy, below.
                 0 => {}
@@ -458,12 +458,12 @@ fn groups_use_parallel_workers_and_preserve_each_payload() {
     let barrier = Barrier::new(4);
     let mut emitted = Vec::new();
     let mut tasks = (0..80).map(|at| (1, at));
-    completion_groups(
+    completion_groups_with_handoff(
         GroupSchedule::Streaming(4),
         &|| false,
         move |_| tasks.next(),
         || false,
-        |started, at, _| {
+        |started, at, _, _, _| {
             if !*started {
                 *started = true;
                 barrier.wait();
@@ -495,12 +495,12 @@ fn a_group_emission_break_cancels_in_progress_work() {
     }
     let mut emitted = Vec::new();
     let mut tasks = (0..80).map(|at| (1, at));
-    completion_groups(
+    completion_groups_with_handoff(
         GroupSchedule::Streaming(4),
         &|| false,
         move |_| tasks.next(),
         || (),
-        |_, at, stopped| {
+        |_, at, stopped, _, _| {
             if at != 0 {
                 while !stopped() {
                     std::thread::yield_now();
@@ -539,12 +539,12 @@ fn spawn_failure_still_emits_every_group() {
         let mut tasks = (0..32).map(|task| (1, task));
         let mut emitted = Vec::new();
         let on_caller = AtomicUsize::new(0);
-        completion_groups(
+        completion_groups_with_handoff(
             GroupSchedule::Streaming(threads),
             &|| false,
             |_| tasks.next(),
             || (),
-            |_, task, _| {
+            |_, task, _, _, _| {
                 if std::thread::current().id() == caller {
                     on_caller.fetch_add(1, Ordering::Relaxed);
                 }
