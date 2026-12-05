@@ -4987,6 +4987,7 @@ Case, all options: the index is ASCII-folded.
 
 - Case-insensitive queries need nothing more, because `required_literals` emits
   Unicode case variants as OR alternatives.
+Deleted 2026-12-05 (dead2): no caller.
 - Case-sensitive queries use the folded screen, and verification filters. The
   extra candidates were not measured.
 - An exact-case SA would double A.

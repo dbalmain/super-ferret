@@ -1,5 +1,4 @@
-//! The query tree: what every match of a regex contains, and the
-//! required-literal variant `ferret-bench` measures through the same fold.
+//! The query tree: what every match of a regex contains.
 
 use std::collections::BTreeSet;
 
@@ -147,19 +146,8 @@ impl Trigrams {
     }
 }
 
-/// Folded byte strings that every regex match must satisfy. An alternative
-/// with no useful literal remains `All`; no branch may be dropped.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum RequiredLiterals {
-    All,
-    None,
-    Literal(Vec<u8>),
-    And(Vec<RequiredLiterals>),
-    Or(Vec<RequiredLiterals>),
-}
-
-/// The fold saves strings at exactly the same points for both consumers.
-/// Trigrams retain their shipped simplification and key budget.
+/// The fold saves strings here. [`Trigrams`] applies its simplification and
+/// key budget on top.
 pub(super) trait Facts: Clone {
     fn all() -> Self;
     fn and(parts: impl IntoIterator<Item = Self>) -> Self;
@@ -179,54 +167,5 @@ impl Facts for Trigrams {
     }
     fn string(bytes: &[u8]) -> Self {
         string_trigrams(bytes)
-    }
-}
-
-impl Facts for RequiredLiterals {
-    fn all() -> Self {
-        Self::All
-    }
-    fn and(parts: impl IntoIterator<Item = Self>) -> Self {
-        let mut flat = Vec::new();
-        for part in parts {
-            match part {
-                Self::All => {}
-                Self::None => return Self::None,
-                Self::And(inner) => flat.extend(inner),
-                other => flat.push(other),
-            }
-        }
-        Self::collect(flat, Self::All, Self::And)
-    }
-    fn or(parts: impl IntoIterator<Item = Self>) -> Self {
-        let mut flat = Vec::new();
-        for part in parts {
-            match part {
-                Self::None => {}
-                Self::All => return Self::All,
-                Self::Or(inner) => flat.extend(inner),
-                other => flat.push(other),
-            }
-        }
-        Self::collect(flat, Self::None, Self::Or)
-    }
-    fn string(bytes: &[u8]) -> Self {
-        if bytes.len() < 3 {
-            Self::All
-        } else {
-            Self::Literal(bytes.to_vec())
-        }
-    }
-}
-
-impl RequiredLiterals {
-    fn collect(mut flat: Vec<Self>, identity: Self, node: fn(Vec<Self>) -> Self) -> Self {
-        flat.sort();
-        flat.dedup();
-        match flat.len() {
-            0 => identity,
-            1 => flat.pop().unwrap_or(identity),
-            _ => node(flat),
-        }
     }
 }

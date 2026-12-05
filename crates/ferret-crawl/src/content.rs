@@ -10,12 +10,13 @@
 //! [`ContentFault`], which the index records as unreadable and retries on full
 //! passes.
 //!
-//! Query verification uses [`Documents::read_current_name`] instead: the same
-//! checked directory walk, with the file bracketed against its current stat.
-//! It returns that stat so the host can keep current path answers separate
-//! from cacheable catalog-version content facts. With held directories, each
-//! directory is checked only when opened, then reused even after a rename
-//! for the reader's lifetime (D135).
+//! Query verification uses [`Documents::read_search_name`] and
+//! [`Documents::stream_search_name`]: the same checked directory walk,
+//! accepting growth of an unchanged inode (D123). Each returns the closing
+//! stat so the host can keep current path answers separate from cacheable
+//! catalog-version content facts. With held directories, each directory is
+//! checked only when opened, then reused even after a rename for the
+//! reader's lifetime (D135).
 //!
 //! [`Documents`] maps each DocId to one name by a single scan of the names,
 //! built per pass.
@@ -37,29 +38,9 @@ mod held;
 
 use held::Held;
 
-/// Streams an explicit regular file or live-fallback file, using the same
-/// current-version bracket as catalogued candidates. `None` imposes no policy
-/// size cap. Zero reported size selects an EOF read so virtual-file content
-/// is visible; nonzero sizes bound reads. Both retain the closing fstat against
-/// the opening version, even after an early stop. The caller owns retry and
-/// publication of buffered output.
-pub fn stream_file(
-    path: &std::path::Path,
-    cap: Option<u64>,
-    each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
-    stopped: &dyn Fn() -> bool,
-) -> Result<ferret_catalog::Stat, ContentFault> {
-    stream_file_with_growth(
-        Named::follow(rustix::fs::CWD, path.as_os_str()),
-        cap,
-        each,
-        stopped,
-        false,
-    )
-}
-
-/// Search-only form of [`stream_file`]. The caller publishes the
-/// opening-size prefix only after this function accepts its closing stat.
+/// Search stream of an explicit path: `stream_file_with_growth` with growth
+/// accepted. The caller publishes the opening-size prefix only after this
+/// function accepts its closing stat.
 pub fn stream_search_file(
     path: &std::path::Path,
     cap: Option<u64>,
@@ -434,17 +415,6 @@ impl Documents {
         Ok(())
     }
 
-    /// Checks the file's version through its own name, with one no-follow
-    /// stat and no content read. Held directories are checked only on open.
-    pub fn check_name(&mut self, catalog: &Catalog, name: NameId) -> Result<(), ContentFault> {
-        let stat = self.stat_name(catalog, name)?;
-        let recorded = catalog.inode(catalog.name(name).child).stat;
-        recorded
-            .same_version(&stat)
-            .then_some(())
-            .ok_or(ContentFault::Changed)
-    }
-
     /// The current regular file's stat through a checked directory descriptor.
     /// A changed file is observed. Directories are checked when opened; held
     /// descriptors keep serving their old paths after a rename (D135).
@@ -471,23 +441,11 @@ impl Documents {
         Ok(catalog_stat(&stat))
     }
 
-    /// A stable current-byte read for a query's Maybe candidate, bracketed
-    /// against the opened file's current stat rather than the catalog key.
-    /// Returns that stat so the host can distinguish cacheable catalog bytes
-    /// from a path-specific changed version. Follow still uses `read_name`.
-    /// Bounded by the policy size cap, with fallible allocation and host
-    /// cancellation between 256 KiB read chunks.
-    pub fn read_current_name(
-        &mut self,
-        catalog: &Catalog,
-        name: NameId,
-        out: &mut Vec<u8>,
-        stopped: &dyn Fn() -> bool,
-    ) -> Result<ferret_catalog::Stat, ContentFault> {
-        self.read_current_name_with_growth(catalog, name, out, stopped, false)
-    }
-
-    /// Search-only version of [`Documents::read_current_name`].
+    /// Search read of a catalogued name. Growth of an unchanged inode is
+    /// accepted (D123). Returns the closing stat so the host can distinguish
+    /// cacheable catalog bytes from a path-specific changed version. Follow
+    /// still uses `read_name`. Bounded by the policy size cap, with fallible
+    /// allocation and host cancellation between 256 KiB read chunks.
     pub fn read_search_name(
         &mut self,
         catalog: &Catalog,
@@ -498,7 +456,10 @@ impl Documents {
         self.read_current_name_with_growth(catalog, name, out, stopped, true)
     }
 
-    fn read_current_name_with_growth(
+    /// [`Documents::read_search_name`] when `accept_growth` is true. Strict
+    /// reads (`false`) reject a shrink or a replaced inode as
+    /// [`ContentFault::Changed`] and return the opening stat.
+    pub(crate) fn read_current_name_with_growth(
         &mut self,
         catalog: &Catalog,
         name: NameId,
@@ -518,22 +479,11 @@ impl Documents {
         current
     }
 
-    /// [`Documents::read_current_name`], handing the bytes to `each`
-    /// as a reader instead of collecting them: `each` reads as much as it
-    /// needs, with the document's size, and should stop between reads once
+    /// [`Documents::read_search_name`], handing the bytes to `each` as a
+    /// reader instead of collecting them: `each` reads as much as it needs,
+    /// with the document's size, and should stop between reads once
     /// `stopped` says so, failing. `each` is called once, and only for a
-    /// regular file.
-    pub fn stream_current_name(
-        &mut self,
-        catalog: &Catalog,
-        name: NameId,
-        each: &mut dyn FnMut(&mut dyn Read, u64) -> io::Result<()>,
-        stopped: &dyn Fn() -> bool,
-    ) -> Result<ferret_catalog::Stat, ContentFault> {
-        self.stream_current_name_with_growth(catalog, name, each, stopped, false)
-    }
-
-    /// Search-only version of [`Documents::stream_current_name`].
+    /// regular file. Growth of an unchanged inode is accepted (D123).
     pub fn stream_search_name(
         &mut self,
         catalog: &Catalog,
@@ -544,7 +494,9 @@ impl Documents {
         self.stream_current_name_with_growth(catalog, name, each, stopped, true)
     }
 
-    fn stream_current_name_with_growth(
+    /// [`Documents::stream_search_name`] when `accept_growth` is true. Strict
+    /// reads (`false`) reject a file that changes during the read.
+    pub(crate) fn stream_current_name_with_growth(
         &mut self,
         catalog: &Catalog,
         name: NameId,
