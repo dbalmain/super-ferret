@@ -7,7 +7,6 @@ use ferret_text::trigram_key;
 use regex_syntax::hir::Class;
 
 use super::*;
-use crate::trigram::tree::Facts;
 
 // ── limits ──
 
@@ -57,14 +56,14 @@ type Strings = BTreeSet<Vec<u8>>;
 /// member of `prefix` and ends with a member of `suffix`, so either holds
 /// `""` whenever nothing better is known.
 #[derive(Clone, Debug)]
-pub(super) struct Info<Q = Trigrams> {
+struct Info {
     emptyable: bool,
     /// The finite set of folded byte strings the node matches, or unknown.
     /// While known, its string facts are not yet in `matches`.
     exact: Option<Strings>,
     prefix: Strings,
     suffix: Strings,
-    matches: Q,
+    matches: Trigrams,
 }
 
 /// The one folding rule: a byte folds as it does inside a key.
@@ -74,7 +73,7 @@ fn fold(bytes: &[u8]) -> Vec<u8> {
 
 /// `AND` of every key in `s`; `All` for a string under three bytes, which
 /// names no trigram.
-pub(super) fn string_trigrams(s: &[u8]) -> Trigrams {
+fn string_trigrams(s: &[u8]) -> Trigrams {
     Trigrams::and(
         s.windows(3)
             .map(|w| Trigrams::Key(trigram_key([w[0], w[1], w[2]]))),
@@ -83,33 +82,33 @@ pub(super) fn string_trigrams(s: &[u8]) -> Trigrams {
 
 /// `OR` over the set: any short member poisons it to `All`; the empty set is
 /// `None`.
-fn set_facts<Q: Facts>(set: &Strings) -> Q {
-    Q::or(set.iter().map(|s| Q::string(s)))
+fn set_facts(set: &Strings) -> Trigrams {
+    Trigrams::or(set.iter().map(|s| string_trigrams(s)))
 }
 
-fn single<Q: Facts>(set: Strings) -> Info<Q> {
+fn single(set: Strings) -> Info {
     let emptyable = set.contains(&[][..]);
     Info {
         emptyable,
         exact: Some(set),
         prefix: Strings::new(),
         suffix: Strings::new(),
-        matches: Q::all(),
+        matches: Trigrams::All,
     }
 }
 
-fn empty<Q: Facts>() -> Info<Q> {
+fn empty() -> Info {
     single(Strings::from([Vec::new()]))
 }
 
 /// A node about which nothing is known but whether it can be empty.
-fn unknown<Q: Facts>(emptyable: bool) -> Info<Q> {
+fn unknown(emptyable: bool) -> Info {
     Info {
         emptyable,
         exact: None,
         prefix: Strings::from([Vec::new()]),
         suffix: Strings::from([Vec::new()]),
-        matches: Q::all(),
+        matches: Trigrams::All,
     }
 }
 
@@ -119,12 +118,12 @@ fn product(left: &Strings, right: &Strings) -> Strings {
         .collect()
 }
 
-impl<Q: Facts> Info<Q> {
+impl Info {
     /// Makes `exact` unknown, saving its string facts into `matches` first, and
     /// its strings become the prefix and suffix sets.
-    fn release(mut self) -> Info<Q> {
+    fn release(mut self) -> Info {
         if let Some(exact) = self.exact.take() {
-            self.matches = Q::and([self.matches, set_facts(&exact)]);
+            self.matches = Trigrams::and([self.matches, set_facts(&exact)]);
             self.prefix = exact.clone();
             self.suffix = exact;
         }
@@ -141,9 +140,9 @@ impl<Q: Facts> Info<Q> {
     }
 }
 
-pub(super) fn finish<Q: Facts>(info: Info<Q>) -> Q {
+fn finish(info: Info) -> Trigrams {
     match &info.exact {
-        Some(exact) => Q::and([info.matches.clone(), set_facts(exact)]),
+        Some(exact) => Trigrams::and([info.matches.clone(), set_facts(exact)]),
         None => info.matches,
     }
 }
@@ -152,7 +151,7 @@ pub(super) fn derive(hir: &Hir, limits: &Limits, trims: &mut Trims) -> Trigrams 
     cap_keys(finish(fold_node(hir, limits, trims)), limits.keys, trims)
 }
 
-pub(super) fn fold_node<Q: Facts>(hir: &Hir, limits: &Limits, trims: &mut Trims) -> Info<Q> {
+fn fold_node(hir: &Hir, limits: &Limits, trims: &mut Trims) -> Info {
     let info = match hir.kind() {
         HirKind::Empty | HirKind::Look(_) => empty(),
         HirKind::Literal(literal) => single(Strings::from([fold(&literal.0)])),
@@ -178,12 +177,12 @@ pub(super) fn fold_node<Q: Facts>(hir: &Hir, limits: &Limits, trims: &mut Trims)
             let mut info = empty();
             let mut conjuncts = Vec::new();
             for part in parts {
-                conjuncts.push(std::mem::replace(&mut info.matches, Q::all()));
+                conjuncts.push(std::mem::replace(&mut info.matches, Trigrams::All));
                 let next = fold_node(part, limits, trims);
                 info = concat(info, next, limits, trims);
             }
             conjuncts.push(info.matches);
-            info.matches = Q::and(conjuncts);
+            info.matches = Trigrams::and(conjuncts);
             info
         }
         HirKind::Alternation(parts) => {
@@ -202,7 +201,7 @@ pub(super) fn fold_node<Q: Facts>(hir: &Hir, limits: &Limits, trims: &mut Trims)
 /// A class consumes one unit: a raw byte for `Class::Bytes`, one scalar's
 /// UTF-8 encoding for `Class::Unicode`. Folding merges at most an ASCII
 /// letter pair, so more than twice the cap of raw members cannot fit.
-fn fold_class<Q: Facts>(class: &Class, limits: &Limits, trims: &mut Trims) -> Info<Q> {
+fn fold_class(class: &Class, limits: &Limits, trims: &mut Trims) -> Info {
     let members: Option<Strings> = match class {
         Class::Bytes(set) => {
             let count: usize = set
@@ -242,7 +241,7 @@ fn fold_class<Q: Facts>(class: &Class, limits: &Limits, trims: &mut Trims) -> In
     }
 }
 
-fn concat<Q: Facts>(left: Info<Q>, right: Info<Q>, limits: &Limits, trims: &mut Trims) -> Info<Q> {
+fn concat(left: Info, right: Info, limits: &Limits, trims: &mut Trims) -> Info {
     let emptyable = left.emptyable && right.emptyable;
     if let (Some(l), Some(r)) = (&left.exact, &right.exact) {
         let exact = product(l, r);
@@ -252,7 +251,7 @@ fn concat<Q: Facts>(left: Info<Q>, right: Info<Q>, limits: &Limits, trims: &mut 
                 exact: Some(exact),
                 prefix: Strings::new(),
                 suffix: Strings::new(),
-                matches: Q::and([left.matches, right.matches]),
+                matches: Trigrams::and([left.matches, right.matches]),
             },
             limits,
             trims,
@@ -286,19 +285,14 @@ fn concat<Q: Facts>(left: Info<Q>, right: Info<Q>, limits: &Limits, trims: &mut 
             exact: None,
             prefix,
             suffix,
-            matches: Q::and([left.matches, right.matches, boundary]),
+            matches: Trigrams::and([left.matches, right.matches, boundary]),
         },
         limits,
         trims,
     )
 }
 
-fn alternate<Q: Facts>(
-    left: Info<Q>,
-    right: Info<Q>,
-    limits: &Limits,
-    trims: &mut Trims,
-) -> Info<Q> {
+fn alternate(left: Info, right: Info, limits: &Limits, trims: &mut Trims) -> Info {
     let emptyable = left.emptyable || right.emptyable;
     let info = match (left.exact, right.exact) {
         (Some(l), Some(r)) => Info {
@@ -306,7 +300,7 @@ fn alternate<Q: Facts>(
             exact: Some(l.union(&r).cloned().collect()),
             prefix: Strings::new(),
             suffix: Strings::new(),
-            matches: Q::or([left.matches, right.matches]),
+            matches: Trigrams::or([left.matches, right.matches]),
         },
         (l, r) => {
             let left = Info { exact: l, ..left }.release();
@@ -316,7 +310,7 @@ fn alternate<Q: Facts>(
                 exact: None,
                 prefix: left.prefix.union(&right.prefix).cloned().collect(),
                 suffix: left.suffix.union(&right.suffix).cloned().collect(),
-                matches: Q::or([left.matches, right.matches]),
+                matches: Trigrams::or([left.matches, right.matches]),
             }
         }
     };
@@ -330,13 +324,7 @@ const UNROLL: u32 = 8;
 /// `sub{min,max}` with `min ≥ 1`: every match is `min` or more copies, so it
 /// starts and ends with `sub` repeated `min` times. Unrolled as a
 /// concatenation while that is exact; otherwise released.
-fn repeat<Q: Facts>(
-    sub: Info<Q>,
-    min: u32,
-    max: Option<u32>,
-    limits: &Limits,
-    trims: &mut Trims,
-) -> Info<Q> {
+fn repeat(sub: Info, min: u32, max: Option<u32>, limits: &Limits, trims: &mut Trims) -> Info {
     let copies = min.min(UNROLL);
     let mut info = sub.clone();
     for _ in 1..copies {
@@ -366,7 +354,7 @@ fn last_edge(s: &[u8], length: usize) -> &[u8] {
 /// retains two bytes at each open edge; longer grams retain `edge_len` bytes
 /// so later concatenations can recover their boundary facts. Shortening a set
 /// to the cap then discards boundary keys only, which no saving could keep.
-fn simplify<Q: Facts>(mut info: Info<Q>, limits: &Limits, trims: &mut Trims) -> Info<Q> {
+fn simplify(mut info: Info, limits: &Limits, trims: &mut Trims) -> Info {
     if let Some(exact) = &info.exact {
         let shortest = exact.iter().map(Vec::len).min().unwrap_or(0);
         if exact.len() > limits.exact || shortest > limits.exact_len {

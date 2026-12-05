@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::trigram::fold::string_trigrams;
 
 /// What every match of a regex contains: necessary, never sufficient.
 ///
@@ -143,29 +142,5 @@ impl Trigrams {
             Trigrams::Key(_) => 1,
             Trigrams::And(parts) | Trigrams::Or(parts) => parts.iter().map(Trigrams::weight).sum(),
         }
-    }
-}
-
-/// The fold saves strings here. [`Trigrams`] applies its simplification and
-/// key budget on top.
-pub(super) trait Facts: Clone {
-    fn all() -> Self;
-    fn and(parts: impl IntoIterator<Item = Self>) -> Self;
-    fn or(parts: impl IntoIterator<Item = Self>) -> Self;
-    fn string(bytes: &[u8]) -> Self;
-}
-
-impl Facts for Trigrams {
-    fn all() -> Self {
-        Self::All
-    }
-    fn and(parts: impl IntoIterator<Item = Self>) -> Self {
-        Self::and(parts)
-    }
-    fn or(parts: impl IntoIterator<Item = Self>) -> Self {
-        Self::or(parts)
-    }
-    fn string(bytes: &[u8]) -> Self {
-        string_trigrams(bytes)
     }
 }
