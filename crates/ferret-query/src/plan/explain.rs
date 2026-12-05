@@ -120,7 +120,9 @@ impl Query {
         pinned: &Pinned<'_>,
     ) -> Result<ContentPlan, RunError> {
         let atoms = self.estimate_atoms(pinned, &|| false)?;
-        self.plan_from_estimates(catalog, index, u64::from(pinned.live().len()), &atoms)
+        Ok(self
+            .plan_from_estimates(catalog, index, u64::from(pinned.live().len()), &atoms)?
+            .0)
     }
 
     pub(super) fn plan_from_estimates(
@@ -129,7 +131,7 @@ impl Query {
         index: &NameIndex,
         live: u64,
         atoms: &[AtomEstimate],
-    ) -> Result<ContentPlan, RunError> {
+    ) -> Result<(ContentPlan, Option<crate::name_index::NameSelection>), RunError> {
         let mut estimate = Estimate {
             catalog,
             index,
@@ -147,8 +149,14 @@ impl Query {
         for _ in &self.meta {
             estimate.report("metadata", Bounds::all(live));
         }
+        let selection = (!self.names.is_empty() || self.driver.is_some())
+            .then(|| self.name_selection(catalog, index, None))
+            .transpose()?;
+        let name_hits = selection
+            .as_ref()
+            .map_or(u64::from(catalog.name_count()), |s| s.estimate.hits);
         let mut bounds = Bounds {
-            possible: self.name_estimate(catalog, index)?.min(live),
+            possible: name_hits.min(live),
             maybe: 0,
         };
         for tree in &self.residual {
@@ -165,11 +173,14 @@ impl Query {
             })
             .collect();
         let reports = estimate.reports;
-        Ok(ContentPlan {
-            root: bounds,
-            nodes: reports,
-            greps,
-        })
+        Ok((
+            ContentPlan {
+                root: bounds,
+                nodes: reports,
+                greps,
+            },
+            selection,
+        ))
     }
 }
 

@@ -215,15 +215,33 @@ impl Query {
         scope: Option<ferret_catalog::Handle<InoId>>,
         forced: Option<crate::NamePlan>,
         stopped: &dyn Fn() -> bool,
+        emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
+    ) -> Result<Stats, RunError> {
+        let selection = if scope.is_none() && self.names.is_empty() && self.driver.is_none() {
+            None
+        } else {
+            let mut selection = self.name_selection(catalog, index, scope)?;
+            if let Some(plan) = forced {
+                selection.estimate.plan = plan;
+            }
+            Some(selection)
+        };
+        self.run_selection(catalog, selection, scope, stopped, emit)
+    }
+
+    /// Runs name and metadata tests from an already-planned `selection` (or a
+    /// full name scan when `None`).
+    pub(crate) fn run_selection(
+        &self,
+        catalog: &Catalog,
+        selection: Option<crate::name_index::NameSelection>,
+        scope: Option<ferret_catalog::Handle<InoId>>,
+        stopped: &dyn Fn() -> bool,
         mut emit: impl FnMut(&Row<'_>) -> ControlFlow<()>,
     ) -> Result<Stats, RunError> {
-        if scope.is_none() && self.names.is_empty() && self.driver.is_none() {
+        let Some(selection) = selection else {
             return self.s1_run(catalog, stopped, emit);
-        }
-        let mut selection = self.name_selection(catalog, index, scope)?;
-        if let Some(plan) = forced {
-            selection.estimate.plan = plan;
-        }
+        };
         let mut run = Run {
             query: self,
             stopped,

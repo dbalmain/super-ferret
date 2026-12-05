@@ -265,7 +265,8 @@ impl Query {
         }
         let atoms = self.estimate_atoms(pinned, &stopped)?;
 
-        let plan = self.plan_from_estimates(catalog, index, u64::from(live), &atoms)?;
+        let (plan, name_selection) =
+            self.plan_from_estimates(catalog, index, u64::from(live), &atoms)?;
         let bounds = plan.root;
         if options.uncovered_limit.is_some() && bounds.maybe > u64::from(live) / 4 {
             return Err(RunError::ScanRequired {
@@ -274,7 +275,10 @@ impl Query {
             });
         }
 
-        let driver = self.content_driver(catalog, index, &atoms, live)?;
+        let name_hits = name_selection
+            .as_ref()
+            .map_or(u64::from(catalog.name_count()), |s| s.estimate.hits);
+        let driver = self.content_driver(&atoms, live, name_hits);
         let side = if driver.is_some() {
             Side::Content
         } else {
@@ -288,7 +292,7 @@ impl Query {
                     .top(compile(tree, &read_atoms, pinned, &stopped).map_err(RunError::Index)?);
                 content_candidates(top, content.docs, checked_cursors, &mut advance, &stopped)?
             }
-            None => self.name_candidates(catalog, index, &stopped)?,
+            None => self.name_candidates(catalog, name_selection, &stopped)?,
         };
         let width = read_atoms.len();
         let table = probe(
@@ -383,22 +387,18 @@ impl Query {
     /// no document-less row holds, when its rows undercut the name side's.
     fn content_driver(
         &self,
-        catalog: &Catalog,
-        index: &NameIndex,
         atoms: &[AtomEstimate],
         live: u32,
-    ) -> Result<Option<&Node<Test>>, RunError> {
-        let driver = self
+        name_hits: u64,
+    ) -> Option<&Node<Test>> {
+        let (tree, estimate) = self
             .residual
             .iter()
             .filter(|tree| tree.is_content() && !tree.holds_without_document())
             .map(|tree| (tree, estimate(tree, atoms, u64::from(live))))
-            .min_by_key(|&(_, estimate)| estimate);
-        let Some((tree, estimate)) = driver else {
-            return Ok(None);
-        };
+            .min_by_key(|&(_, estimate)| estimate)?;
         let rows = estimate.saturating_mul(INODES_PER_DOC.0) / INODES_PER_DOC.1;
-        Ok((rows <= self.name_estimate(catalog, index)?).then_some(tree))
+        (rows <= name_hits).then_some(tree)
     }
 
     /// The name side's candidates: rows and their documents, sorted
@@ -406,11 +406,11 @@ impl Query {
     fn name_candidates(
         &self,
         catalog: &Catalog,
-        index: &NameIndex,
+        selection: Option<crate::name_index::NameSelection>,
         stopped: &dyn Fn() -> bool,
     ) -> Result<(Vec<NameId>, Vec<u32>), RunError> {
         let (mut ids, mut docs) = (Vec::new(), Vec::new());
-        self.s1_indexed(catalog, index, None, None, stopped, |row| {
+        self.run_selection(catalog, selection, None, stopped, |row| {
             ids.push(row.name);
             if let Some(doc) = catalog.doc(row.inode) {
                 docs.push(doc.0);
@@ -423,16 +423,6 @@ impl Query {
         docs.dedup();
         checked(stopped)?;
         Ok((ids, docs))
-    }
-
-    /// The name side's row estimate: the name index's count for a name test,
-    /// else every name.
-    fn name_estimate(&self, catalog: &Catalog, index: &NameIndex) -> Result<u64, RunError> {
-        if self.names.is_empty() && self.driver.is_none() {
-            return Ok(u64::from(catalog.name_count()));
-        }
-        let selection = self.name_selection(catalog, index, None)?;
-        Ok(selection.estimate.hits)
     }
 
     /// Every residual conjunct, ANDed.

@@ -1000,3 +1000,78 @@ fn content_query_stops_inside_a_disjoint_cursor_advance() {
         }
     }
 }
+
+#[test]
+fn mixed_content_query_selects_names_once_and_picks_cheaper_driver() {
+    use ferret_index::{Budget, CatalogView, IndexWriter};
+    let mut files = vec![("rare.rs".to_string(), 16u64, 1u8)];
+    for i in 1..20u8 {
+        files.push((format!("f{i:02}.txt"), 16, i + 1));
+    }
+    let refs: Vec<(&str, u64, u8)> = files
+        .iter()
+        .map(|(name, size, hash)| (name.as_str(), *size, *hash))
+        .collect();
+    let fx = fixture("single-name-select", &refs);
+    let unique_doc = (0..fx.live.bound())
+        .find(|&d| fx.catalog.doc_hash(ferret_catalog::DocId(d)) == Some([2; 16]))
+        .unwrap();
+    let catalog = CatalogView {
+        incarnation: [7; 16],
+        live: &fx.live,
+    };
+    let mut writer = IndexWriter::open(&fx._scratch.0.join("content"), &catalog).unwrap();
+    writer
+        .follow(&catalog, &Budget::unbounded(), &mut |doc, out| {
+            if doc == unique_doc {
+                out.extend_from_slice(b"common unique");
+            } else {
+                out.extend_from_slice(b"common");
+            }
+            Ok(())
+        })
+        .unwrap();
+    let view = writer.view();
+    let pinned = Pinned::new(Some(&view), &fx.live);
+    let content = Plan {
+        pinned: &pinned,
+        docs: &fx.docs,
+    };
+
+    for (args, expected_driver, expected_path) in [
+        (["rare.rs", "text:common"], crate::Side::Names, "/r/rare.rs"),
+        (
+            ["ext:txt", "text:unique"],
+            crate::Side::Content,
+            "/r/f01.txt",
+        ),
+    ] {
+        let before = fx.names.counters();
+        let query = Query::from_args(args, now()).unwrap();
+        let mut rows = Vec::new();
+        let stats = query
+            .run_content(
+                &fx.catalog,
+                &fx.names,
+                &content,
+                crate::Readers::One(&mut |_, _| panic!("exact terms should not read files")),
+                &crate::RunOptions {
+                    uncovered_limit: None,
+                    ..Default::default()
+                },
+                |row| {
+                    rows.push(String::from_utf8_lossy(row.path).into_owned());
+                    ControlFlow::Continue(())
+                },
+            )
+            .unwrap();
+        let after = fx.names.counters();
+        let report = stats.content.expect("content report");
+        assert_eq!(report.driver, expected_driver, "{args:?}");
+        assert!(stats.name_plan.is_none(), "{args:?}");
+        assert_eq!(rows, [expected_path], "{args:?}");
+        // One per-atom report select plus one combined selection (no duplicate
+        // selects for driver choice or name-side execution).
+        assert_eq!((after.0 + after.1) - (before.0 + before.1), 2, "{args:?}");
+    }
+}
