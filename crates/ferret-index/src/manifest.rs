@@ -111,40 +111,38 @@ impl SegmentEntry {
         self.bytes + self.trigram_bytes + self.pair_bytes
     }
 
-    /// Whether `info` is the head recorded for one file of this entry.
-    /// `trigrams` selects that file's counts, digest and byte length.
-    pub(crate) fn matches_opened(
+    fn matches_fields(
         &self,
-        info: &Info,
-        digest: &[u8; 16],
-        bytes: u64,
-        version: u32,
-        trigrams: bool,
+        (info, digest, bytes, version): (&Info, &[u8; 16], u64, u32),
+        (count, pairs, recorded, recorded_bytes): (u64, u64, [u8; 16], u64),
     ) -> bool {
-        let (count, pairs, recorded, recorded_bytes) = if trigrams {
-            (
-                self.trigram_keys,
-                self.trigram_pairs,
-                self.trigram_digest,
-                self.trigram_bytes,
-            )
-        } else {
-            (self.terms, self.pairs, self.digest, self.bytes)
-        };
-        (
-            info.first,
-            info.last,
-            info.terms,
-            info.pairs,
-            info.tokenizer_version,
-        ) == (self.first, self.last, count, pairs, version)
+        let head = (info.first, info.last, info.terms, info.pairs);
+        head == (self.first, self.last, count, pairs)
+            && info.tokenizer_version == version
             && *digest == recorded
             && bytes == recorded_bytes
     }
 
     /// Whether an opened segment's head is the one this entry names.
     pub fn matches(&self, info: &Info, digest: &[u8; 16], bytes: u64, tokenizer: u32) -> bool {
-        self.matches_opened(info, digest, bytes, tokenizer, false)
+        let expect = (self.terms, self.pairs, self.digest, self.bytes);
+        self.matches_fields((info, digest, bytes, tokenizer), expect)
+    }
+
+    pub(crate) fn matches_trigrams(
+        &self,
+        info: &Info,
+        digest: &[u8; 16],
+        bytes: u64,
+        version: u32,
+    ) -> bool {
+        let expect = (
+            self.trigram_keys,
+            self.trigram_pairs,
+            self.trigram_digest,
+            self.trigram_bytes,
+        );
+        self.matches_fields((info, digest, bytes, version), expect)
     }
 }
 
