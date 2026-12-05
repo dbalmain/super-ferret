@@ -279,6 +279,8 @@ impl Query {
             .as_ref()
             .map_or(u64::from(catalog.name_count()), |s| s.estimate.hits);
         let driver = self.content_driver(&atoms, live, name_hits);
+        // Content drives: free the name rows before reading postings.
+        let name_selection = name_selection.filter(|_| driver.is_none());
         let side = if driver.is_some() {
             Side::Content
         } else {
