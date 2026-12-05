@@ -17,7 +17,7 @@ mod pair;
 
 pub use pair::{PAIR_VERSION, pair_keys, phrase_keys, terms_and_pair_keys};
 
-pub use blob::{BASE64_MIN, has_base64_run, tokenize_terms};
+pub use blob::{has_base64_run, tokenize_terms};
 
 /// Change when the token contract changes; indexes must rebuild on a change.
 pub const TOKENIZER_VERSION: u32 = 1;

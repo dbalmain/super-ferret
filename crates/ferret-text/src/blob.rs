@@ -14,7 +14,7 @@ use std::ops::Range;
 use crate::{Scratch, Token, tokenize};
 
 /// The shortest run, excluding padding, that the blob detector reports.
-pub const BASE64_MIN: usize = 20;
+const BASE64_MIN: usize = 20;
 
 /// [`tokenize`], less every token whose run overlaps a base64-like span:
 /// the tokens the content term index holds. Order and spellings are
