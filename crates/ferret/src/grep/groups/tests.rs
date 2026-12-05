@@ -647,8 +647,13 @@ fn duplicate_records_require_fresh_stats_and_current_results_stay_local() {
     assert_eq!(lock(&cache).entries.len(), 1);
 }
 
-#[test]
-fn cached_context_replays_kinds_gaps_and_each_paths_heading() {
+fn replay_cached(
+    args: &[&str],
+    bytes: &'static [u8],
+    filename: bool,
+    aliases: [(u32, &str); 2],
+    mut check: impl FnMut(&str, &[u8], &ferret_query::line_grep::InputResult),
+) -> Cache {
     let streams = Cell::new(0);
     let stats = Cell::new(0);
     let read = |_: NameId, request: ReadRequest<'_>| {
@@ -656,24 +661,19 @@ fn cached_context_replays_kinds_gaps_and_each_paths_heading() {
             ReadRequest::Stat => stats.set(stats.get() + 1),
             ReadRequest::Stream(each, _) => {
                 streams.set(streams.get() + 1);
-                let bytes = b"red\na\nb\nc\nd\ne\nred\n";
                 each(&mut &bytes[..], bytes.len() as u64).unwrap();
             }
             ReadRequest::Bytes(_, _) => panic!("stream expected"),
         }
         ReadOutcome::Stable(ReadVersion::Catalogued)
     };
-    let mut worker = Worker::new(
-        plan(&["--heading", "-nC1", "red"]),
-        PathBuf::new(),
-        Some(Box::new(read)),
-    );
+    let mut worker = Worker::new(plan(args), PathBuf::new(), Some(Box::new(read)));
     let cache = Mutex::new(Cache::default());
-    for (name, path) in [(0, "copy-a"), (1, "copy-b")] {
+    for (name, path) in aliases {
         let Observed::Ready(mut group) = worker
             .prepare(
                 &Job::Checked(path.into(), NameId(name), 0),
-                true,
+                filename,
                 &cache,
                 true,
                 (&|| false, &mut io::sink(), None),
@@ -684,60 +684,47 @@ fn cached_context_replays_kinds_gaps_and_each_paths_heading() {
         };
         let mut actual = Vec::new();
         group.output.write_to(&mut actual).unwrap();
-        assert_eq!(
-            actual,
-            format!("{path}\n1:red\n2-a\n--\n6-e\n7:red\n").as_bytes()
-        );
+        check(path, &actual, &group.result);
     }
     assert_eq!(streams.get(), 1);
     assert_eq!(stats.get(), 1);
+    cache.into_inner().unwrap()
+}
+
+#[test]
+fn cached_context_replays_kinds_gaps_and_each_paths_heading() {
+    replay_cached(
+        &["--heading", "-nC1", "red"],
+        b"red\na\nb\nc\nd\ne\nred\n",
+        true,
+        [(0, "copy-a"), (1, "copy-b")],
+        |path, actual, _| {
+            assert_eq!(
+                actual,
+                format!("{path}\n1:red\n2-a\n--\n6-e\n7:red\n").as_bytes()
+            );
+        },
+    );
 }
 
 #[test]
 fn multiline_cache_replays_original_cross_line_highlights() {
-    let streams = Cell::new(0);
-    let stats = Cell::new(0);
-    let read = |_: NameId, request: ReadRequest<'_>| {
-        match request {
-            ReadRequest::Stat => stats.set(stats.get() + 1),
-            ReadRequest::Stream(each, _) => {
-                streams.set(streams.get() + 1);
-                let bytes = b"red\nblue\n";
-                each(&mut &bytes[..], bytes.len() as u64).unwrap();
-            }
-            ReadRequest::Bytes(_, _) => panic!("stream expected"),
-        }
-        ReadOutcome::Stable(ReadVersion::Catalogued)
-    };
-    let mut worker = Worker::new(
-        plan(&["-Un", "--color=always", "red\\nblue"]),
-        PathBuf::new(),
-        Some(Box::new(read)),
+    let cache = replay_cached(
+        &["-Un", "--color=always", "red\\nblue"],
+        b"red\nblue\n",
+        false,
+        [(0, "copy-a"), (1, "copy-b")],
+        |_, actual, _| {
+            assert_eq!(
+                actual,
+                b"\x1b[0m\x1b[32m1\x1b[0m:\x1b[0m\x1b[1m\x1b[31mred\x1b[0m\n\x1b[0m\x1b[32m2\x1b[0m:\x1b[0m\x1b[1m\x1b[31mblue\x1b[0m\n"
+            );
+        },
     );
-    let cache = Mutex::new(Cache::default());
-    for (name, path) in [(0, "copy-a"), (1, "copy-b")] {
-        let Observed::Ready(mut group) = worker
-            .prepare(
-                &Job::Checked(path.into(), NameId(name), 0),
-                false,
-                &cache,
-                true,
-                (&|| false, &mut io::sink(), None),
-            )
-            .unwrap()
-        else {
-            panic!("ready")
-        };
-        let mut actual = Vec::new();
-        group.output.write_to(&mut actual).unwrap();
-        assert_eq!(actual, b"\x1b[0m\x1b[32m1\x1b[0m:\x1b[0m\x1b[1m\x1b[31mred\x1b[0m\n\x1b[0m\x1b[32m2\x1b[0m:\x1b[0m\x1b[1m\x1b[31mblue\x1b[0m\n");
-    }
-    assert_eq!(streams.get(), 1);
-    assert_eq!(stats.get(), 1);
     // Two owned lines carry one cross-line highlight each. The shared
     // cache ledger must account for both allocated Range payloads.
     assert_eq!(
-        lock(&cache).bytes,
+        cache.bytes,
         std::mem::size_of::<Cached>()
             + 2 * std::mem::size_of::<Record>()
             + 7
@@ -747,45 +734,18 @@ fn multiline_cache_replays_original_cross_line_highlights() {
 
 #[test]
 fn replacement_cache_retains_source_boundaries_and_expanded_highlights() {
-    let streams = Cell::new(0);
-    let stats = Cell::new(0);
-    let read = |_: NameId, request: ReadRequest<'_>| {
-        match request {
-            ReadRequest::Stat => stats.set(stats.get() + 1),
-            ReadRequest::Stream(each, _) => {
-                streams.set(streams.get() + 1);
-                let bytes = b"a\nred\nblue\nz\n";
-                each(&mut &bytes[..], bytes.len() as u64).unwrap();
-            }
-            ReadRequest::Bytes(_, _) => panic!("stream expected"),
-        }
-        ReadOutcome::Stable(ReadVersion::Catalogued)
-    };
-    let mut worker = Worker::new(
-        plan(&["-UnC1", "--color=always", "-r", "<$2/$1>", "(red)\\n(blue)"]),
-        PathBuf::new(),
-        Some(Box::new(read)),
+    replay_cached(
+        &["-UnC1", "--color=always", "-r", "<$2/$1>", "(red)\\n(blue)"],
+        b"a\nred\nblue\nz\n",
+        false,
+        [(0, "copy"), (1, "copy")],
+        |_, actual, _| {
+            assert_eq!(
+                actual,
+                b"\x1b[0m\x1b[32m1\x1b[0m-a\n\x1b[0m\x1b[32m2\x1b[0m:\x1b[0m\x1b[1m\x1b[31m<blue/red>\x1b[0m\n\x1b[0m\x1b[32m4\x1b[0m-z\n"
+            );
+        },
     );
-    let cache = Mutex::new(Cache::default());
-    for name in [0, 1] {
-        let Observed::Ready(mut group) = worker
-            .prepare(
-                &Job::Checked("copy".into(), NameId(name), 0),
-                false,
-                &cache,
-                true,
-                (&|| false, &mut io::sink(), None),
-            )
-            .unwrap()
-        else {
-            panic!("ready")
-        };
-        let mut actual = Vec::new();
-        group.output.write_to(&mut actual).unwrap();
-        assert_eq!(actual, b"\x1b[0m\x1b[32m1\x1b[0m-a\n\x1b[0m\x1b[32m2\x1b[0m:\x1b[0m\x1b[1m\x1b[31m<blue/red>\x1b[0m\n\x1b[0m\x1b[32m4\x1b[0m-z\n");
-    }
-    assert_eq!(streams.get(), 1);
-    assert_eq!(stats.get(), 1);
 }
 
 // A later quiet hit must stop a read already in progress, before the
@@ -1166,54 +1126,24 @@ fn quiet_hit_cancels_opaque_listing() {
 
 #[test]
 fn json_cached_aliases_retain_offsets_submatches_and_their_own_paths() {
-    let streams = Cell::new(0);
-    let stats = Cell::new(0);
-    let read = |_: NameId, request: ReadRequest<'_>| {
-        match request {
-            ReadRequest::Stat => stats.set(stats.get() + 1),
-            ReadRequest::Stream(each, _) => {
-                streams.set(streams.get() + 1);
-                let bytes = b"blue\nred red\n";
-                each(&mut &bytes[..], bytes.len() as u64).unwrap();
-            }
-            ReadRequest::Bytes(_, _) => panic!("stream expected"),
-        }
-        ReadOutcome::Stable(ReadVersion::Catalogued)
-    };
-    let mut worker = Worker::new(
-        plan(&["--json", "-B1", "red"]),
-        PathBuf::new(),
-        Some(Box::new(read)),
+    replay_cached(
+        &["--json", "-B1", "red"],
+        b"blue\nred red\n",
+        false,
+        [(0, "first"), (1, "second")],
+        |path, actual, result| {
+            let text = std::str::from_utf8(actual).unwrap();
+            assert_eq!(
+                text.matches(&format!(r#""path":{{"text":"{path}"}}"#))
+                    .count(),
+                2
+            );
+            assert!(text.contains(r#""absolute_offset":5"#));
+            assert!(text.contains(r#""start":4,"end":7"#));
+            assert_eq!(result.stats.matched_lines, 1);
+            assert_eq!(result.stats.matches, 2);
+        },
     );
-    let cache = Mutex::new(Cache::default());
-    for (name, path) in [(0, "first"), (1, "second")] {
-        let Observed::Ready(mut group) = worker
-            .prepare(
-                &Job::Checked(path.into(), NameId(name), 0),
-                false,
-                &cache,
-                true,
-                (&|| false, &mut io::sink(), None),
-            )
-            .unwrap()
-        else {
-            panic!("ready")
-        };
-        let mut actual = Vec::new();
-        group.output.write_to(&mut actual).unwrap();
-        let text = String::from_utf8(actual).unwrap();
-        assert_eq!(
-            text.matches(&format!(r#""path":{{"text":"{path}"}}"#))
-                .count(),
-            2
-        );
-        assert!(text.contains(r#""absolute_offset":5"#));
-        assert!(text.contains(r#""start":4,"end":7"#));
-        assert_eq!(group.result.stats.matched_lines, 1);
-        assert_eq!(group.result.stats.matches, 2);
-    }
-    assert_eq!(streams.get(), 1);
-    assert_eq!(stats.get(), 1);
 }
 
 // A checked reader can panic after streaming has acquired the publisher.

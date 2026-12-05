@@ -905,6 +905,66 @@ fn full_batch_releases_collection_lock_before_running_child() {
     assert_eq!(state.errors + effects.state.errors, 0);
 }
 
+#[derive(Clone)]
+struct GateHandshake {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    started: std::sync::mpsc::SyncSender<()>,
+    await_started: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
+    release: std::sync::mpsc::SyncSender<()>,
+    await_release: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
+    triggered: Arc<std::sync::atomic::AtomicBool>,
+    pause_on: fn(&[u8]) -> bool,
+}
+
+impl GateHandshake {
+    fn new(pause_on: fn(&[u8]) -> bool) -> Self {
+        let (started, await_started) = std::sync::mpsc::sync_channel(1);
+        let (release, await_release) = std::sync::mpsc::sync_channel(1);
+        Self {
+            bytes: Arc::new(Mutex::new(Vec::new())),
+            started,
+            await_started: Arc::new(Mutex::new(await_started)),
+            release,
+            await_release: Arc::new(Mutex::new(await_release)),
+            triggered: Arc::default(),
+            pause_on,
+        }
+    }
+}
+
+impl Effects for GateHandshake {
+    fn print(&mut self, _: &Path, _: bool) -> io::Result<()> {
+        Ok(())
+    }
+    fn error(&mut self, error: &WalkError) {
+        panic!("{error:?}");
+    }
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if (self.pause_on)(bytes) && !self.triggered.swap(true, Ordering::SeqCst) {
+            self.started.send(()).map_err(io::Error::other)?;
+            self.await_release
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .map_err(io::Error::other)?;
+        }
+        self.bytes.lock().unwrap().extend_from_slice(bytes);
+        Ok(())
+    }
+    fn capture(&mut self, _: &mut Command, sink: &mut dyn Write) -> io::Result<bool> {
+        // The batch captures its own output, and only afterwards tries to
+        // commit it - proving capture happens before the gate is taken.
+        self.await_started
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .map_err(io::Error::other)?;
+        sink.write_all(b"B")?;
+        self.release.send(()).map_err(io::Error::other)?;
+        Ok(true)
+    }
+}
+
 #[test]
 fn batch_commit_shares_the_entry_record_gate() {
     // An entry record and a batch must share a gate so a batch write cannot
@@ -914,64 +974,10 @@ fn batch_commit_shares_the_entry_record_gate() {
     // gate, even though the batch finishes capturing its own output first.
     use crate::find::output::{EntryEffects, Record};
     use std::sync::atomic::AtomicBool as StdAtomicBool;
-    use std::sync::mpsc::sync_channel;
-    use std::time::Duration;
-
-    #[derive(Clone)]
-    struct Handshake {
-        bytes: Arc<Mutex<Vec<u8>>>,
-        entry_started: std::sync::mpsc::SyncSender<()>,
-        await_entry_started: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
-        release_entry: std::sync::mpsc::SyncSender<()>,
-        await_release_entry: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
-        triggered: Arc<StdAtomicBool>,
-    }
-    impl Effects for Handshake {
-        fn print(&mut self, _: &Path, _: bool) -> io::Result<()> {
-            Ok(())
-        }
-        fn error(&mut self, error: &WalkError) {
-            panic!("{error:?}");
-        }
-        fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-            if bytes.first() == Some(&b'A') && !self.triggered.swap(true, Ordering::SeqCst) {
-                self.entry_started.send(()).map_err(io::Error::other)?;
-                self.await_release_entry
-                    .lock()
-                    .unwrap()
-                    .recv_timeout(Duration::from_secs(5))
-                    .map_err(io::Error::other)?;
-            }
-            self.bytes.lock().unwrap().extend_from_slice(bytes);
-            Ok(())
-        }
-        fn capture(&mut self, _: &mut Command, sink: &mut dyn Write) -> io::Result<bool> {
-            // The batch captures its own output, and only afterwards tries to
-            // commit it - proving capture happens before the gate is taken.
-            self.await_entry_started
-                .lock()
-                .unwrap()
-                .recv_timeout(Duration::from_secs(5))
-                .map_err(io::Error::other)?;
-            sink.write_all(b"B")?;
-            self.release_entry.send(()).map_err(io::Error::other)?;
-            Ok(true)
-        }
-    }
 
     let gate = Arc::new(Mutex::new(()));
     let quit = Arc::new(StdAtomicBool::new(false));
-    let (entry_started, await_entry_started) = sync_channel(1);
-    let (release_entry, await_release_entry) = sync_channel(1);
-    let bytes = Arc::new(Mutex::new(Vec::new()));
-    let host = Handshake {
-        bytes: bytes.clone(),
-        entry_started,
-        await_entry_started: Arc::new(Mutex::new(await_entry_started)),
-        release_entry,
-        await_release_entry: Arc::new(Mutex::new(await_release_entry)),
-        triggered: Arc::default(),
-    };
+    let host = GateHandshake::new(|bytes| bytes.first() == Some(&b'A'));
     let a_len = 200 * 1024; // exceeds OutputBuffer's 64 KiB memory limit
 
     std::thread::scope(|scope| {
@@ -1004,7 +1010,7 @@ fn batch_commit_shares_the_entry_record_gate() {
         assert!(batch.join().unwrap());
     });
 
-    let bytes = bytes.lock().unwrap();
+    let bytes = host.bytes.lock().unwrap();
     let at = bytes.iter().position(|&b| b == b'B').unwrap();
     assert_eq!(at, a_len, "the batch's write split the entry's record");
     assert_eq!(bytes.len(), at + 1);
@@ -1020,70 +1026,14 @@ fn spilled_printf_record_shares_the_entry_record_gate() {
     // the printf record has been written.
     use crate::find::printf::Format;
     use std::sync::atomic::AtomicBool as StdAtomicBool;
-    use std::sync::mpsc::sync_channel;
-    use std::time::Duration;
-
-    #[derive(Clone)]
-    struct Handshake {
-        bytes: Arc<Mutex<Vec<u8>>>,
-        output_started: std::sync::mpsc::SyncSender<()>,
-        await_output_started: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
-        release_output: std::sync::mpsc::SyncSender<()>,
-        await_release_output: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
-        triggered: Arc<StdAtomicBool>,
-    }
-    impl Effects for Handshake {
-        fn print(&mut self, _: &Path, _: bool) -> io::Result<()> {
-            Ok(())
-        }
-        fn error(&mut self, error: &WalkError) {
-            panic!("{error:?}");
-        }
-        fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-            // Every call to `write` here is a chunk of the spilled printf
-            // record; the batch's own output goes through `capture`, never
-            // `write`, until its single final commit. Pause on the very
-            // first chunk so the batch can run concurrently while the
-            // printf record still holds the gate.
-            if !self.triggered.swap(true, Ordering::SeqCst) {
-                self.output_started.send(()).map_err(io::Error::other)?;
-                self.await_release_output
-                    .lock()
-                    .unwrap()
-                    .recv_timeout(Duration::from_secs(5))
-                    .map_err(io::Error::other)?;
-            }
-            self.bytes.lock().unwrap().extend_from_slice(bytes);
-            Ok(())
-        }
-        fn capture(&mut self, _: &mut Command, sink: &mut dyn Write) -> io::Result<bool> {
-            // The batch captures its own output, and only afterwards tries
-            // to commit it against the shared gate - proving capture still
-            // happens before the gate is taken.
-            self.await_output_started
-                .lock()
-                .unwrap()
-                .recv_timeout(Duration::from_secs(5))
-                .map_err(io::Error::other)?;
-            sink.write_all(b"B")?;
-            self.release_output.send(()).map_err(io::Error::other)?;
-            Ok(true)
-        }
-    }
 
     let gate = Arc::new(Mutex::new(()));
     let quit = Arc::new(StdAtomicBool::new(false));
-    let (output_started, await_output_started) = sync_channel(1);
-    let (release_output, await_release_output) = sync_channel(1);
-    let bytes = Arc::new(Mutex::new(Vec::new()));
-    let host = Handshake {
-        bytes: bytes.clone(),
-        output_started,
-        await_output_started: Arc::new(Mutex::new(await_output_started)),
-        release_output,
-        await_release_output: Arc::new(Mutex::new(await_release_output)),
-        triggered: Arc::default(),
-    };
+    // Every call to `write` here is a chunk of the spilled printf record; the
+    // batch's own output goes through `capture`, never `write`, until its
+    // single final commit. Pause on the very first chunk so the batch can run
+    // concurrently while the printf record still holds the gate.
+    let host = GateHandshake::new(|_| true);
 
     // A width-padded `%p` well past the 64 KiB in-memory cap forces the
     // record to spill, so `write_to` makes several `write` calls instead of
@@ -1133,7 +1083,7 @@ fn spilled_printf_record_shares_the_entry_record_gate() {
         assert!(batch.join().unwrap());
     });
 
-    let bytes = bytes.lock().unwrap();
+    let bytes = host.bytes.lock().unwrap();
     let at = bytes.iter().position(|&b| b == b'B').unwrap();
     assert_eq!(
         at, record_len,

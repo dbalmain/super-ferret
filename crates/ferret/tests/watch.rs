@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use fixture::HANG;
+use fixture::{HANG, fixture_daemons, terminate_fixture_daemons, wait};
 
 const FERRET: &str = env!("CARGO_BIN_EXE_ferret");
 const DAEMON: &str = env!("CARGO_BIN_EXE_ferretd");
@@ -366,40 +366,6 @@ impl Drop for Tree {
             .arg(&self.base)
             .status();
         let _ = fs::remove_dir_all(&self.base);
-    }
-}
-fn fixture_daemons(base: &Path) -> Vec<u32> {
-    let prefix = base.as_os_str().as_encoded_bytes();
-    fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let pid = entry.file_name().to_string_lossy().parse::<u32>().ok()?;
-            let command = fs::read(entry.path().join("cmdline")).ok()?;
-            (command.starts_with(DAEMON.as_bytes())
-                && command.windows(prefix.len()).any(|part| part == prefix))
-            .then_some(pid)
-        })
-        .collect()
-}
-fn terminate_fixture_daemons(base: &Path) {
-    for pid in fixture_daemons(base) {
-        let _ = Command::new("kill").arg(pid.to_string()).status();
-    }
-    let until = Instant::now() + Duration::from_secs(2);
-    while !fixture_daemons(base).is_empty() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    for pid in fixture_daemons(base) {
-        let _ = Command::new("kill").arg("-9").arg(pid.to_string()).status();
-    }
-}
-fn wait(mut predicate: impl FnMut() -> bool) {
-    let until = Instant::now() + HANG;
-    while !predicate() {
-        assert!(Instant::now() < until, "deadline exceeded");
-        std::thread::sleep(Duration::from_millis(10));
     }
 }
 fn records(output: Output, delimiter: u8) -> Vec<Vec<u8>> {

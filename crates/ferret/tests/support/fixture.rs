@@ -9,7 +9,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const DAEMON: &str = env!("CARGO_BIN_EXE_ferretd");
 
 /// How long a fixture waits for a step that should finish before calling it a
 /// hang. Every wait that guards against a hang, rather than asserting a
@@ -244,5 +246,50 @@ pub fn ready(stream: UnixStream) -> (BufReader<UnixStream>, String) {
             return (reader, hello);
         }
         assert!(hello.contains("\"state\":\"loading\""), "{hello}");
+    }
+}
+
+/// PIDs of `ferretd` processes whose command line contains `base`.
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
+pub fn fixture_daemons(base: &Path) -> Vec<u32> {
+    let prefix = base.as_os_str().as_encoded_bytes();
+    fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_string_lossy().parse::<u32>().ok()?;
+            let command = fs::read(entry.path().join("cmdline")).ok()?;
+            (command.starts_with(DAEMON.as_bytes())
+                && command.windows(prefix.len()).any(|part| part == prefix))
+            .then_some(pid)
+        })
+        .collect()
+}
+
+/// Signal TERM, wait up to two seconds, then signal KILL for any remaining
+/// `ferretd` belonging to `base`.
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
+pub fn terminate_fixture_daemons(base: &Path) {
+    for pid in fixture_daemons(base) {
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
+    let until = Instant::now() + Duration::from_secs(2);
+    while !fixture_daemons(base).is_empty() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for pid in fixture_daemons(base) {
+        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+}
+
+/// Poll `condition` until it returns true or [`HANG`] elapses.
+#[track_caller]
+#[allow(dead_code)] // Integration binaries use different subsets of these entry points.
+pub fn wait(mut condition: impl FnMut() -> bool) {
+    let until = Instant::now() + HANG;
+    while !condition() {
+        assert!(Instant::now() < until, "deadline exceeded");
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
