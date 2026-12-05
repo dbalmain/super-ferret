@@ -374,6 +374,23 @@ enum Atom {
     Content(ContentAtom),
 }
 
+const GREP_BYTES: &[u8] = GREP_PREFIX.as_bytes();
+
+/// Prefixes [`parse_atom`] recognises, shared with [`embedded_operator`].
+const ATOM_PREFIXES: &[&[u8]] = &[
+    b"name-term:",
+    b"re:",
+    b"ext:",
+    b"path:",
+    b"size:",
+    b"mtime:",
+    b"type:",
+    GREP_BYTES,
+    b"text:",
+    b"content:",
+    b"name:",
+];
+
 /// Shell quotes are already gone. An operator word alone is valid phrase
 /// content; a later atom prefix distinguishes an embedded query (D71 A).
 fn embedded_operator(arg: &[u8]) -> bool {
@@ -382,24 +399,9 @@ fn embedded_operator(arg: &[u8]) -> bool {
         [b"AND".as_slice(), b"OR", b"NOT"]
             .iter()
             .any(|op| w.eq_ignore_ascii_case(op))
-    }) && words().skip(1).any(|w| {
-        [
-            b"case:".as_slice(),
-            b"name:",
-            b"name-term:",
-            b"re:",
-            b"ext:",
-            b"path:",
-            b"size:",
-            b"mtime:",
-            b"type:",
-            b"text:",
-            b"content:",
-            GREP_PREFIX.as_bytes(),
-        ]
-        .iter()
-        .any(|prefix| w.starts_with(prefix))
-    })
+    }) && words()
+        .skip(1)
+        .any(|w| w.starts_with(b"case:") || ATOM_PREFIXES.iter().any(|p| w.starts_with(p)))
 }
 
 impl Atom {
@@ -423,73 +425,68 @@ fn parse_atom(atom: &[u8], fold: bool, arg: &[u8]) -> Result<Atom, ParseError> {
     if atom.is_empty() {
         return Err(ParseError::Empty(text()));
     }
-    let value = |prefix: &[u8]| -> Result<Option<&[u8]>, ParseError> {
-        match atom.strip_prefix(prefix) {
-            Some([]) => Err(ParseError::Empty(text())),
-            other => Ok(other),
-        }
+    let Some((prefix, v)) = ATOM_PREFIXES
+        .iter()
+        .find_map(|&p| atom.strip_prefix(p).map(|v| (p, v)))
+    else {
+        return word(atom, fold, arg);
     };
-    if let Some(v) = value(b"name-term:")? {
-        let token = ferret_text::normalize_token(v).ok_or_else(|| ParseError::Term(text()))?;
-        return Ok(Atom::Name(NameTest::Term(token), None));
+    if v.is_empty() {
+        return Err(ParseError::Empty(text()));
     }
-    if let Some(v) = value(b"re:")? {
-        let pattern = std::str::from_utf8(v).map_err(|_| ParseError::NotUtf8(arg.to_vec()))?;
-        let regex = Regex::new(pattern, fold).map_err(|e| ParseError::Regex(text(), e))?;
-        let literal = regex_literal(pattern, fold);
-        return Ok(Atom::Name(
-            NameTest::Regex(regex, pattern.to_string()),
-            literal,
-        ));
-    }
-    if let Some(v) = value(b"ext:")? {
-        let mut suffix = b".".to_vec();
-        suffix.extend(v);
-        return Ok(Atom::Name(
-            NameTest::Ext(suffix.clone(), fold),
-            Some(suffix),
-        ));
-    }
-    if let Some(v) = value(b"path:")? {
-        return Ok(Atom::Path(PathTest::Substring(Finder::new(v, fold))));
-    }
-    if let Some(v) = value(b"size:")? {
-        return parse_size(v)
-            .map(Atom::Meta)
-            .ok_or_else(|| ParseError::Size(text()));
-    }
-    if let Some(v) = value(b"mtime:")? {
-        return parse_age(v)
-            .map(Atom::Meta)
-            .ok_or_else(|| ParseError::Age(text()));
-    }
-    if let Some(v) = value(b"type:")? {
-        let kind = match v {
-            b"f" | b"file" => Kind::File,
-            b"d" | b"dir" => Kind::Dir,
-            b"l" | b"link" => Kind::Symlink,
-            _ => return Err(ParseError::Type(text())),
-        };
-        return Ok(Atom::Meta(MetaTest::Type(kind)));
-    }
-    if let Some(v) = value(GREP_PREFIX.as_bytes())? {
-        let pattern = std::str::from_utf8(v).map_err(|_| ParseError::NotUtf8(arg.to_vec()))?;
-        return GrepFlags {
-            case_insensitive: false,
+    match prefix {
+        b"name-term:" => {
+            let token = ferret_text::normalize_token(v).ok_or_else(|| ParseError::Term(text()))?;
+            Ok(Atom::Name(NameTest::Term(token), None))
         }
-        .compile(pattern)
-        .map(|grep| Atom::Content(ContentAtom::Grep(grep)))
-        .map_err(|e| ParseError::Grep(text(), e));
-    }
-    if let Some(v) = value(b"text:")?.or(value(b"content:")?) {
-        return Text::new(v, !fold)
+        b"re:" => {
+            let pattern = std::str::from_utf8(v).map_err(|_| ParseError::NotUtf8(arg.to_vec()))?;
+            let regex = Regex::new(pattern, fold).map_err(|e| ParseError::Regex(text(), e))?;
+            let literal = regex_literal(pattern, fold);
+            Ok(Atom::Name(
+                NameTest::Regex(regex, pattern.to_string()),
+                literal,
+            ))
+        }
+        b"ext:" => {
+            let mut suffix = b".".to_vec();
+            suffix.extend(v);
+            Ok(Atom::Name(
+                NameTest::Ext(suffix.clone(), fold),
+                Some(suffix),
+            ))
+        }
+        b"path:" => Ok(Atom::Path(PathTest::Substring(Finder::new(v, fold)))),
+        b"size:" => parse_size(v)
+            .map(Atom::Meta)
+            .ok_or_else(|| ParseError::Size(text())),
+        b"mtime:" => parse_age(v)
+            .map(Atom::Meta)
+            .ok_or_else(|| ParseError::Age(text())),
+        b"type:" => {
+            let kind = match v {
+                b"f" | b"file" => Kind::File,
+                b"d" | b"dir" => Kind::Dir,
+                b"l" | b"link" => Kind::Symlink,
+                _ => return Err(ParseError::Type(text())),
+            };
+            Ok(Atom::Meta(MetaTest::Type(kind)))
+        }
+        GREP_BYTES => {
+            let pattern = std::str::from_utf8(v).map_err(|_| ParseError::NotUtf8(arg.to_vec()))?;
+            GrepFlags {
+                case_insensitive: false,
+            }
+            .compile(pattern)
+            .map(|grep| Atom::Content(ContentAtom::Grep(grep)))
+            .map_err(|e| ParseError::Grep(text(), e))
+        }
+        b"text:" | b"content:" => Text::new(v, !fold)
             .map(|text| Atom::Content(ContentAtom::Text(text)))
-            .ok_or_else(|| ParseError::Text(text()));
+            .ok_or_else(|| ParseError::Text(text())),
+        b"name:" => word(v, fold, arg),
+        _ => unreachable!("every entry in ATOM_PREFIXES is matched"),
     }
-    if let Some(v) = value(b"name:")? {
-        return word(v, fold, arg);
-    }
-    word(atom, fold, arg)
 }
 
 /// A word or glob: the meaning of an argument with no prefix, and of
