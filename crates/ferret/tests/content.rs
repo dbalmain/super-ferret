@@ -555,7 +555,7 @@ fn oracle(seed: u64, files: usize, queries: usize) {
     engine.follow_content(&Budget::unbounded()).unwrap();
     let pin = engine.pin();
     let live = ferret::engine::live_documents(pin.catalog());
-    assert!(pin.content().unwrap().uncovered(&live).is_empty());
+    assert!(pin.content().unwrap().uncovered_set(&live).is_empty());
     check(&pin, &mut rng, queries, "full");
 }
 

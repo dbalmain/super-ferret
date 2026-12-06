@@ -1219,7 +1219,7 @@ fn a_pin_pairs_its_catalog_view_with_the_content_view_published_beside_it() {
     engine.attach_content(&tree.index()).unwrap();
     let empty = engine.pin();
     let live = ferret::engine::live_documents(empty.catalog());
-    assert_eq!(empty.content().unwrap().uncovered(&live).len(), 2);
+    assert_eq!(empty.content().unwrap().uncovered_set(&live).len(), 2);
 
     let followed = engine.follow_content(&Budget::unbounded()).unwrap();
     assert_eq!((followed.docs, followed.unreadable), (2, 0));
@@ -1233,7 +1233,8 @@ fn a_pin_pairs_its_catalog_view_with_the_content_view_published_beside_it() {
     engine.refresh(request(&engine, &tree), &options()).unwrap();
     let refreshed = engine.pin();
     let live = ferret::engine::live_documents(refreshed.catalog());
-    let uncovered = refreshed.content().unwrap().uncovered(&live);
+    let uncovered = refreshed.content().unwrap().uncovered_set(&live);
+    let uncovered = uncovered.range(0, uncovered.bound()).collect::<Vec<_>>();
     assert_eq!(uncovered.len(), 1, "only the new document");
     assert!(
         content_docs(&refreshed, b"alpha").is_empty(),
@@ -1346,7 +1347,14 @@ fn a_pin_pairs_its_catalog_view_with_the_content_view_published_beside_it() {
     engine.attach_content(&tree.index()).unwrap();
     assert_eq!(content_docs(&engine.pin(), b"gamma"), uncovered);
     let live = ferret::engine::live_documents(engine.pin().catalog());
-    assert!(engine.pin().content().unwrap().uncovered(&live).is_empty());
+    assert!(
+        engine
+            .pin()
+            .content()
+            .unwrap()
+            .uncovered_set(&live)
+            .is_empty()
+    );
 }
 
 /// Review of P1: grep's walk takes each entry's NameId from the catalog

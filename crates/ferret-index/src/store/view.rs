@@ -286,8 +286,9 @@ impl View {
         Ok(None)
     }
 
-    /// [`View::uncovered`] as a set, built without an intermediate list:
-    /// during a first build it holds every live document.
+    /// The live documents this view does not cover: the unreadable ones,
+    /// and every live one at or above the frontier. During a first build it
+    /// holds every live document.
     pub fn uncovered_set(&self, live: &DocSet) -> DocSet {
         match self.uncovered_set_until(live, &|| false) {
             Some(set) => set,
@@ -303,16 +304,6 @@ impl View {
             self.manifest.unreadable.iter().copied(),
             stopped,
         )
-    }
-
-    /// The live documents this view does not cover, ascending: the
-    /// unreadable ones, and every live one at or above the frontier.
-    pub fn uncovered(&self, live: &DocSet) -> Vec<u32> {
-        let unreadable = self.manifest.unreadable.iter().copied();
-        unreadable
-            .filter(|&doc| live.contains(doc))
-            .chain(live.range(self.manifest.frontier, live.bound()))
-            .collect()
     }
 
     /// Bytes of every segment file.

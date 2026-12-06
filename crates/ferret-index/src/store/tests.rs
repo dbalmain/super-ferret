@@ -222,7 +222,7 @@ fn a_clean_build_answers_every_word() {
     assert_eq!(asked, catalog.live.range(0, 300).collect::<Vec<_>>());
     // Dead documents were never read, so the segments hold only live ones.
     assert_eq!(raw(&view), catalog.truth(&corpus));
-    assert!(view.uncovered(&catalog.live).is_empty());
+    assert!(view.uncovered_set(&catalog.live).is_empty());
     assert_eq!(view.manifest().segments.len(), 1);
     assert_eq!(
         (view.manifest().frontier, view.manifest().high_water),
@@ -344,7 +344,7 @@ fn a_document_dies_and_another_is_born_between_passes() {
         answers(&view, &second),
         rebuild("churn-pair", &second, &corpus)
     );
-    assert!(view.uncovered(&second.live).is_empty());
+    assert!(view.uncovered_set(&second.live).is_empty());
 }
 
 #[test]
@@ -364,7 +364,7 @@ fn a_tokenizer_version_change_rebuilds_through_coverage() {
     let view = writer.view();
     assert!(view.manifest().segments.is_empty());
     assert_eq!(view.manifest().tokenizer_version, TERM_VERSION);
-    assert_eq!(view.uncovered(&catalog.live).len(), 49);
+    assert_eq!(view.uncovered_set(&catalog.live).len(), 49);
     assert_eq!(dir.files(), named(&view), "the old segments are removed");
     let asked = follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
     assert_eq!(asked.len(), 49);
@@ -417,7 +417,7 @@ fn an_index_built_before_t1_is_rebuilt() {
 
     let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
     assert!(writer.view().manifest().segments.is_empty());
-    assert_eq!(writer.view().uncovered(&catalog.live).len(), 20);
+    assert_eq!(writer.view().uncovered_set(&catalog.live).len(), 20);
     follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
     assert_eq!(writer.view().manifest().tokenizer_version, TERM_VERSION);
     assert_eq!(answers(&writer.view(), &catalog), catalog.truth(&corpus));
@@ -536,7 +536,7 @@ fn the_dead_fraction_trigger_drops_a_dead_segment_and_rewrites_a_thinned_one() {
     assert_eq!(ranges, [(0, 9), (20, 29), (30, 39)]);
     assert_eq!(answers(&view, &catalog), catalog.truth(&corpus));
     assert!(
-        view.uncovered(&catalog.live).is_empty(),
+        view.uncovered_set(&catalog.live).is_empty(),
         "the dropped range is not re-covered"
     );
     assert_eq!(dir.files(), named(&view));
@@ -589,7 +589,11 @@ fn budgeted_follow_leaves_unreadables_for_full_pass_retry_and_prunes_dead_ones()
     assert_eq!(asked, (0..20).collect::<Vec<_>>());
     let view = writer.view();
     assert_eq!(view.manifest().unreadable, [3, 12]);
-    assert_eq!(view.uncovered(&first.live), [3, 12]);
+    let uncovered = view.uncovered_set(&first.live);
+    assert_eq!(
+        uncovered.range(0, uncovered.bound()).collect::<Vec<_>>(),
+        [3, 12]
+    );
     assert_eq!(answers(&view, &first), first.truth(&corpus));
 
     // A budgeted follow chunk must not spend the full-pass retry again.
@@ -983,7 +987,7 @@ fn legacy_manifests_and_changed_trigram_version_rebuild_all_structures() {
         let mut writer = open_writer(&dir.0, &catalog.view()).unwrap();
         assert!(writer.view().segments().is_empty());
         assert!(writer.view().trigrams().is_empty());
-        assert_eq!(writer.view().uncovered(&catalog.live).len(), 40);
+        assert_eq!(writer.view().uncovered_set(&catalog.live).len(), 40);
         assert_eq!(dir.files(), named(&writer.view()));
         follow_all(&mut writer, &catalog, &corpus, &Budget::unbounded()).unwrap();
         assert_trigrams(&writer.view(), &catalog, &corpus);
@@ -2419,7 +2423,7 @@ fn closing_wave_can_drop_all_dead_runs_beside_live_outputs() {
     }
     assert_eq!(raw(&writer.view()), catalog.truth(&corpus));
     assert_trigrams(&writer.view(), &catalog, &corpus);
-    assert!(writer.view().uncovered(&catalog.live).is_empty());
+    assert!(writer.view().uncovered_set(&catalog.live).is_empty());
     assert_eq!(dir.files(), named(&writer.view()));
 }
 
@@ -2517,7 +2521,7 @@ fn a_full_pass_retries_unreadables_and_restores_postings_without_rehashing() {
     assert_eq!(asked, [1]);
     let view = writer.view();
     assert!(view.manifest().unreadable.is_empty());
-    assert!(view.uncovered(&catalog.live).is_empty());
+    assert!(view.uncovered_set(&catalog.live).is_empty());
     assert_eq!(view.lookup(b"xylophone").unwrap(), [1]);
     assert_eq!(view.lookup(b"shared").unwrap(), [0, 1, 2]);
     assert_eq!(old.lookup(b"shared").unwrap(), [0, 2]);
@@ -2632,7 +2636,7 @@ fn retry_does_not_purge_dead_postings_with_revocable_revival_permissions() {
     assert_eq!(writer.view().lookup(b"retained").unwrap(), [0, 1, 2]);
     assert_eq!(writer.view().manifest().segments[0].docs, 3);
     assert_eq!(writer.view().lookup(b"recovered").unwrap(), [1]);
-    assert!(writer.view().uncovered(&catalog.live).is_empty());
+    assert!(writer.view().uncovered_set(&catalog.live).is_empty());
     writer
         .merge_all(&catalog.view(), &Budget::unbounded())
         .unwrap();
