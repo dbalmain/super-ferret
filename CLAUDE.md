@@ -22,7 +22,7 @@ slices and before handing them off:
 nix develop --command python3 tests/extended.py
 ```
 
-The runner builds in release, requires the ten named correctness and GNU
+The runner builds in release, requires the nine named correctness and GNU
 differential tests to be collected, then runs and times each. The checked
 verification and steady-follow measurements are `ferret-bench verify-100k`
 and `ferret-bench steady-content-follow`; fault-pass timing stays an ignored
@@ -31,7 +31,7 @@ it by name. Measured on 2026-11-07 on the Ryzen 9 9955HX: **10 passed in
 145.194 s** of serial test wall time; release compilation is additional.
 Since the D148 timezone sweep (2026-11-18) the GNU differential alone takes
 about 215 s, and the gate about 335-345 s.
-The ordinary gate has 11 ignored tests.
+The ordinary gate has 10 ignored tests.
 
 The dev shell supplies the pinned GNU findutils 4.11.0 differential oracle via
 `FERRET_GNU_FIND`. Missing or different oracle versions fail the tests.

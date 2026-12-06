@@ -17,7 +17,6 @@ EXPECTED = {
     ("ferret", "lib", "protocol::tests::mutation_fuzz_long"),
     ("content", "test", "text_queries_equal_the_oracle_at_every_coverage_long"),
     ("find_cli", "test", "exec_batch_sizes_against_pinned_gnu"),
-    ("find_cli", "test", "regex_dialects_against_pinned_gnu"),
     ("watch", "test", "generated_bursts_long"),
 }
 # The private crawl measurement stays local and needs an external catalog.
