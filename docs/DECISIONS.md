@@ -9277,7 +9277,7 @@ same class as the order difference above, and accepted with it.
 
 ## D160 — Whether a content query keeps one name select per name atom
 
-**Status: open.** Found by the 2026-12-05 survey of ferret-query. A content
+**Status: decided C (2026-12-06).** Found by the 2026-12-05 survey of ferret-query. A content
 query with a top-level name atom (`readme text:foo`) now selects the
 combined name conjunction once (built 2026-12-05). It still runs one more
 name-index `select` per top-level name atom, so the plan's node lines in the
@@ -9303,6 +9303,8 @@ Options:
 Recommendation: A. The log contract stays and the full-table scan goes for
 atoms with a term key. The fact that would change it: nothing reads
 per-node name bounds from the query log, in which case C.
+
+Dave (2026-12-06, in chat): C.
 
 ## D161 — Whether the find regex matrix runs once or twice in the extended gate
 

@@ -139,10 +139,8 @@ impl Query {
             live,
             reports: Vec::new(),
         };
-        for test in &self.names {
-            let bounds = estimate.name(test)?;
-            estimate.report("name", bounds);
-        }
+        // Top-level name atoms get no node line of their own (D160): the
+        // conjunction below bounds them together in one name-table pass.
         for _ in &self.paths {
             estimate.report("path", Bounds::all(live));
         }

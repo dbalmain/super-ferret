@@ -1070,8 +1070,8 @@ fn mixed_content_query_selects_names_once_and_picks_cheaper_driver() {
         assert_eq!(report.driver, expected_driver, "{args:?}");
         assert!(stats.name_plan.is_none(), "{args:?}");
         assert_eq!(rows, [expected_path], "{args:?}");
-        // One per-atom report select plus one combined selection (no duplicate
-        // selects for driver choice or name-side execution).
-        assert_eq!((after.0 + after.1) - (before.0 + before.1), 2, "{args:?}");
+        // One combined selection: no per-atom report select (D160) and no
+        // duplicate for driver choice or name-side execution.
+        assert_eq!((after.0 + after.1) - (before.0 + before.1), 1, "{args:?}");
     }
 }
