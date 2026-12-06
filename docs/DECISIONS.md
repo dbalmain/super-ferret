@@ -9306,7 +9306,7 @@ per-node name bounds from the query log, in which case C.
 
 ## D161 — Whether the find regex matrix runs once or twice in the extended gate
 
-**Status: open.** Found by the 2026-12-05 survey of the tests. The extended
+**Status: decided B (2026-12-06).** Found by the 2026-12-05 survey of the tests. The extended
 gate runs the generated `-regex` dialect matrix (about 1,350 expressions over
 13 dialects, counted from the generator) twice against pinned GNU find: once
 in-process through `Plan::parse` and `plan.run`
@@ -9329,3 +9329,7 @@ Recommendation: B. The per-expression match bytes are already compared to
 GNU in-process; the CLI test's own value is the process boundary, which two
 cases cover. The fact that would change it: a past bug that only the CLI
 matrix caught.
+
+Dave (2026-12-06, in chat): agrees with B. "The more work we can leave to
+deterministic code rather than AI the better, and part of that is making the
+verification run as quickly as possible, or only when it makes sense."
