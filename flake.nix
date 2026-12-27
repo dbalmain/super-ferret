@@ -71,6 +71,8 @@
     in {
       packages.${system} = { inherit rustfmt fmt findutils ferret agent-rg; default = ferret; };
       devShells.${system}.default = pkgs.mkShell {
+        # Stop generic Linux binaries from running through the host's nix-ld.
+        NIX_LD = "/nix-ld-disabled";
         packages = [ findutils pkgs.python3 ];
         FERRET_PYTHON = "${pkgs.python3}/bin/python3";
         FERRET_RG = "${ripgrep}/bin/rg";
